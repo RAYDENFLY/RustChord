@@ -1,0 +1,19 @@
+[package]
+name = "bitchord-lyrics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bitchord-settings = { path = "../settings" }
+bitchord-streaming = { path = "../streaming" }
+async-trait.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+url.workspace = true

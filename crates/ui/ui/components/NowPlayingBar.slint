@@ -1,0 +1,510 @@
+import { ThemeTokens } from "../tokens.slint";
+import { VectorIcon, IconPaths } from "../icons.slint";
+
+component DockIconButton inherits Rectangle {
+    in property <string> icon-path;
+    in property <length> icon-size: 16px;
+    in property <bool> active: false;
+    in property <bool> primary: false;
+    in property <color> active-color: ThemeTokens.accent;
+    callback clicked();
+
+    width: primary ? 38px : 32px;
+    height: primary ? 38px : 32px;
+    border-radius: primary ? 19px : ThemeTokens.radius-pill;
+    background: primary
+        ? (touch.pressed
+            ? @linear-gradient(135deg, ThemeTokens.accent-pressed 0%, ThemeTokens.accent-grad-end 100%)
+            : (touch.has-hover
+                ? @linear-gradient(135deg, ThemeTokens.accent-hover 0%, ThemeTokens.accent 100%)
+                : @linear-gradient(135deg, ThemeTokens.accent-grad-start 0%, ThemeTokens.accent-grad-end 100%)))
+        : (active
+            ? ThemeTokens.bg-active-nav
+            : (touch.has-hover ? ThemeTokens.glass-bg-elevated : transparent));
+    border-width: primary ? 1px : (active ? 1px : 0px);
+    border-color: primary ? #FFFFFF26 : (active ? ThemeTokens.accent : transparent);
+    drop-shadow-blur: primary ? (touch.has-hover ? 18px : 12px) : 0px;
+    drop-shadow-color: primary ? ThemeTokens.accent-glow : transparent;
+
+    animate background, drop-shadow-blur { duration: ThemeTokens.dur-fast; easing: ThemeTokens.ease-out; }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: parent.width * (touch.pressed && !ThemeTokens.reduced-motion ? (primary ? 0.92 : 0.96) : 1.0);
+        height: self.width;
+        background: transparent;
+        animate width, height {
+            duration: ThemeTokens.dur-fast;
+            easing: primary ? ThemeTokens.ease-spring : ThemeTokens.ease-out;
+        }
+
+        if !primary: VectorIcon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            path-data: icon-path;
+            icon-size: root.icon-size;
+            icon-color: active ? root.active-color : ThemeTokens.text-primary;
+            animate icon-color { duration: ThemeTokens.dur-fast; }
+        }
+
+        if primary: Image {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: root.icon-size;
+            height: root.icon-size;
+            visible: false;
+        }
+        if primary: VectorIcon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            path-data: IconPaths.play;
+            icon-size: root.icon-size;
+            icon-color: ThemeTokens.accent-text;
+            opacity: root.icon-path == IconPaths.play ? 1.0 : 0.0;
+            animate opacity { duration: ThemeTokens.dur-fast; easing: ThemeTokens.ease-out; }
+        }
+        if primary: VectorIcon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            path-data: IconPaths.pause;
+            icon-size: root.icon-size;
+            icon-color: ThemeTokens.accent-text;
+            opacity: root.icon-path == IconPaths.pause ? 1.0 : 0.0;
+            animate opacity { duration: ThemeTokens.dur-fast; easing: ThemeTokens.ease-out; }
+        }
+    }
+}
+
+export component NowPlayingBar inherits Rectangle {
+    in property <string> track-title: "Tidak Memutar";
+    in property <string> track-subtitle: "Pilih lagu untuk diputar";
+    in property <string> quality-badge: "";
+    in property <bool> is-playing: false;
+    in property <bool> shuffle-enabled: false;
+    in property <int> repeat-mode: 0; // 0=Mati, 1=Semua, 2=Satu
+    in property <float> progress: 0.0;
+    in property <string> elapsed-text: "0:00";
+    in property <string> duration-text: "0:00";
+    in property <float> volume: 0.75;
+    in property <bool> muted: false;
+    in property <string> active-panel: "none";
+    in property <bool> is-favorite: false;
+    in property <image> track-artwork;
+    in property <image> ambient-artwork;
+    in property <bool> has-track-artwork: false;
+    in property <bool> compact-width: false;
+
+    callback toggle-play();
+    callback previous-track();
+    callback next-track();
+    callback toggle-shuffle();
+    callback cycle-repeat();
+    callback seek-requested(float);
+    callback volume-changed(float);
+    callback toggle-mute();
+    callback toggle-panel(string);
+    callback toggle-favorite();
+    callback open-mini-player();
+    callback toggle-fullscreen();
+
+    height: ThemeTokens.nowplaying-height;
+    border-radius: 22px;
+    background: ThemeTokens.is-dark ? #FFFFFF0F : #FFFFFFC8;
+    border-width: 1px;
+    border-color: ThemeTokens.is-dark ? #FFFFFF1F : #00000018;
+    drop-shadow-blur: 28px;
+    drop-shadow-offset-y: 10px;
+    drop-shadow-color: ThemeTokens.glass-shadow-dock;
+    clip: true;
+
+    // Rust-blurred 64x64 cover art backdrop + linear glass sheen
+    if root.has-track-artwork: Image {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        source: root.ambient-artwork;
+        image-fit: cover;
+        opacity: ThemeTokens.is-dark ? 0.30 : 0.12;
+        animate opacity { duration: ThemeTokens.dur-ambient; easing: ThemeTokens.ease-in-out; }
+    }
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        background: ThemeTokens.glass-sheen;
+    }
+
+    // Top specular glass highlight edge (rgba(255,255,255,0.18))
+    Rectangle {
+        x: 24px;
+        y: 1px;
+        width: max(0px, parent.width - 48px);
+        height: 1px;
+        background: ThemeTokens.is-dark ? #FFFFFF2E : #FFFFFFD8;
+    }
+
+    HorizontalLayout {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 14px;
+
+        // Zone 1 (Left): Cover + Title/Artist + Favorit
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            min-width: 160px;
+            spacing: 12px;
+            alignment: start;
+
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 48px;
+                    height: 48px;
+                    border-radius: ThemeTokens.radius-sm;
+                    background: ThemeTokens.bg-artwork;
+                    border-width: 1px;
+                    border-color: art-ta.has-hover ? ThemeTokens.glass-border-hover : ThemeTokens.glass-border;
+                    clip: true;
+
+                    art-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.toggle-fullscreen(); }
+                    }
+
+                    if root.has-track-artwork: Image {
+                        width: 100%;
+                        height: 100%;
+                        source: root.track-artwork;
+                        image-fit: cover;
+                    }
+
+                    if !root.has-track-artwork: VectorIcon {
+                        x: 14px;
+                        y: 14px;
+                        icon-size: 20px;
+                        path-data: IconPaths.songs;
+                        icon-color: ThemeTokens.text-tertiary;
+                    }
+
+                    Rectangle {
+                        opacity: art-ta.has-hover ? 1.0 : 0.0;
+                        background: #00000078;
+                        animate opacity { duration: 150ms; }
+                        VectorIcon {
+                            x: 15px;
+                            y: 15px;
+                            icon-size: 18px;
+                            path-data: IconPaths.fullscreen-enter;
+                            icon-color: #FFFFFF;
+                        }
+                    }
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+
+                title-ta := TouchArea {
+                    height: 18px;
+                    mouse-cursor: pointer;
+                    clicked => { root.toggle-fullscreen(); }
+                    Text {
+                        width: 100%;
+                        text: root.track-title;
+                        font-size: 13px;
+                        font-weight: 600;
+                        color: title-ta.has-hover ? ThemeTokens.accent : ThemeTokens.text-primary;
+                        overflow: elide;
+                        vertical-alignment: center;
+                        animate color { duration: 150ms; }
+                    }
+                }
+                Text {
+                    text: root.track-subtitle;
+                    font-size: 11px;
+                    color: ThemeTokens.text-secondary;
+                    overflow: elide;
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                DockIconButton {
+                    icon-path: root.is-favorite ? IconPaths.heart-filled : IconPaths.heart-outline;
+                    icon-size: 16px;
+                    active: root.is-favorite;
+                    clicked => { root.toggle-favorite(); }
+                }
+            }
+        }
+
+        // Zone 2 (Center): Full Transport + Elastic Glass Scrubber
+        VerticalLayout {
+            horizontal-stretch: 2;
+            min-width: 240px;
+            max-width: 500px;
+            alignment: center;
+            spacing: 5px;
+
+            HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+
+                DockIconButton {
+                    icon-path: IconPaths.shuffle;
+                    icon-size: 15px;
+                    active: root.shuffle-enabled;
+                    clicked => { root.toggle-shuffle(); }
+                }
+                DockIconButton {
+                    icon-path: IconPaths.previous;
+                    icon-size: 18px;
+                    clicked => { root.previous-track(); }
+                }
+                DockIconButton {
+                    icon-path: root.is-playing ? IconPaths.pause : IconPaths.play;
+                    icon-size: 18px;
+                    primary: true;
+                    clicked => { root.toggle-play(); }
+                }
+                DockIconButton {
+                    icon-path: IconPaths.next;
+                    icon-size: 18px;
+                    clicked => { root.next-track(); }
+                }
+                DockIconButton {
+                    icon-path: root.repeat-mode == 2 ? IconPaths.repeat-one : IconPaths.repeat;
+                    icon-size: 15px;
+                    active: root.repeat-mode > 0;
+                    clicked => { root.cycle-repeat(); }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+
+                Text {
+                    text: root.elapsed-text;
+                    font-size: 11px;
+                    font-weight: 500;
+                    color: ThemeTokens.text-secondary;
+                    vertical-alignment: center;
+                    width: 38px;
+                    horizontal-alignment: right;
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Rectangle {
+                        height: 16px;
+                        background: transparent;
+
+                        seek-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                if (parent.width > 0px) {
+                                    root.seek-requested(clamp(self.mouse-x / parent.width, 0.0, 1.0));
+                                }
+                            }
+                            moved => {
+                                if (self.pressed && parent.width > 0px) {
+                                    root.seek-requested(clamp(self.mouse-x / parent.width, 0.0, 1.0));
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            y: (seek-touch.has-hover || seek-touch.pressed) ? 5px : 6px;
+                            height: (seek-touch.has-hover || seek-touch.pressed) ? 6px : 4px;
+                            width: 100%;
+                            border-radius: self.height / 2;
+                            background: ThemeTokens.track-bg;
+                            animate y, height { duration: ThemeTokens.dur-fast; easing: ThemeTokens.ease-out; }
+
+                            // Explicit x: 0px so fill ALWAYS starts from the left edge (never centered!)
+                            Rectangle {
+                                x: 0px;
+                                y: 0px;
+                                height: 100%;
+                                width: parent.width * clamp(root.progress, 0.0, 1.0);
+                                border-radius: parent.border-radius;
+                                background: (seek-touch.has-hover || seek-touch.pressed) ? ThemeTokens.accent : ThemeTokens.text-primary;
+                                animate background { duration: ThemeTokens.dur-fast; }
+                            }
+                        }
+
+                        Rectangle {
+                            property <float> p: clamp(root.progress, 0.0, 1.0);
+                            x: clamp(parent.width * p - self.width / 2, 0px, max(0px, parent.width - self.width));
+                            y: (parent.height - self.height) / 2;
+                            width: (seek-touch.has-hover || seek-touch.pressed) ? 12px : 6px;
+                            height: self.width;
+                            border-radius: self.width / 2;
+                            opacity: (seek-touch.has-hover || seek-touch.pressed) ? 1.0 : 0.0;
+                            background: #FFFFFF;
+                            border-width: 1.5px;
+                            border-color: ThemeTokens.accent;
+                            animate width, height, opacity { duration: ThemeTokens.dur-fast; easing: ThemeTokens.ease-out; }
+                        }
+                    }
+                }
+
+                Text {
+                    text: root.duration-text;
+                    font-size: 11px;
+                    font-weight: 500;
+                    color: ThemeTokens.text-secondary;
+                    vertical-alignment: center;
+                    width: 38px;
+                }
+            }
+        }
+
+        // Zone 3 (Right): Quality Pill + Queue/Lyrics/Audio/Mini + Volume
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            min-width: 170px;
+            alignment: end;
+            spacing: 4px;
+
+            if root.quality-badge != "" && !root.compact-width: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 24px;
+                    border-radius: ThemeTokens.radius-pill;
+                    background: qual-ta.has-hover ? ThemeTokens.glass-bg-hover : ThemeTokens.glass-bg-elevated;
+                    border-width: 1px;
+                    border-color: qual-ta.has-hover ? ThemeTokens.glass-border-hover : ThemeTokens.glass-border;
+                    animate background, border-color { duration: 150ms; }
+                    qual-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.toggle-panel("track-info"); }
+                    }
+                    HorizontalLayout {
+                        padding-left: 9px;
+                        padding-right: 9px;
+                        Text {
+                            text: root.quality-badge;
+                            font-size: 10px;
+                            font-weight: 600;
+                            color: qual-ta.has-hover ? ThemeTokens.text-primary : ThemeTokens.text-secondary;
+                            vertical-alignment: center;
+                            max-width: 110px;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                DockIconButton {
+                    icon-path: IconPaths.queue;
+                    icon-size: 15px;
+                    active: root.active-panel == "queue";
+                    clicked => { root.toggle-panel("queue"); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                DockIconButton {
+                    icon-path: IconPaths.lyrics;
+                    icon-size: 15px;
+                    active: root.active-panel == "lyrics";
+                    clicked => { root.toggle-panel("lyrics"); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                DockIconButton {
+                    icon-path: IconPaths.audio-output;
+                    icon-size: 15px;
+                    active: root.active-panel == "audio-output";
+                    clicked => { root.toggle-panel("audio-output"); }
+                }
+            }
+            if !root.compact-width: VerticalLayout {
+                alignment: center;
+                DockIconButton {
+                    icon-path: IconPaths.mini-window;
+                    icon-size: 15px;
+                    clicked => { root.open-mini-player(); }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                DockIconButton {
+                    icon-path: root.muted || root.volume <= 0.001 ? IconPaths.volume-mute : IconPaths.volume-high;
+                    icon-size: 16px;
+                    clicked => { root.toggle-mute(); }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: root.compact-width ? 54px : 76px;
+                    height: 16px;
+                    background: transparent;
+
+                    vol-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            if (parent.width > 0px) {
+                                root.volume-changed(clamp(self.mouse-x / parent.width, 0.0, 1.0));
+                            }
+                        }
+                        moved => {
+                            if (self.pressed && parent.width > 0px) {
+                                root.volume-changed(clamp(self.mouse-x / parent.width, 0.0, 1.0));
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        y: (vol-touch.has-hover || vol-touch.pressed) ? 5.5px : 6.5px;
+                        height: (vol-touch.has-hover || vol-touch.pressed) ? 5px : 3px;
+                        width: 100%;
+                        border-radius: self.height / 2;
+                        background: ThemeTokens.track-bg;
+                        animate y, height { duration: 150ms; }
+
+                        Rectangle {
+                            height: 100%;
+                            width: parent.width * (root.muted ? 0.0 : clamp(root.volume, 0.0, 1.0));
+                            border-radius: parent.border-radius;
+                            background: (vol-touch.has-hover || vol-touch.pressed) ? ThemeTokens.text-primary : ThemeTokens.text-secondary;
+                        }
+                    }
+
+                    Rectangle {
+                        x: clamp((parent.width - self.width) * (root.muted ? 0.0 : clamp(root.volume, 0.0, 1.0)), 0px, max(0px, parent.width - self.width));
+                        y: 3px;
+                        width: 10px;
+                        height: 10px;
+                        border-radius: 5px;
+                        opacity: (vol-touch.has-hover || vol-touch.pressed) ? 1.0 : 0.0;
+                        background: #FFFFFF;
+                        animate opacity { duration: 150ms; }
+                    }
+                }
+            }
+        }
+    }
+}

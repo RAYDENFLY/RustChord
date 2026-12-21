@@ -1,0 +1,662 @@
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rusqlite::{Connection, OptionalExtension, Row, params};
+
+use crate::StorageError;
+use crate::migrations::run_migrations;
+use crate::models::{
+    AlbumSummary, ArtistSummary, PlaybackSessionState, PlaylistRecord, ScrobbleOutboxItem,
+    StoredTrack, TrackSort,
+};
+
+fn now_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+#[derive(Clone)]
+pub struct LibraryDatabase {
+    conn: Arc<Mutex<Connection>>,
+}
+
+impl LibraryDatabase {
+    pub fn open(path: &Path) -> Result<Self, StorageError> {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let conn = Connection::open(path)?;
+        run_migrations(&conn)?;
+        Ok(Self {
+            conn: Arc::new(Mutex::new(conn)),
+        })
+    }
+
+    pub fn open_in_memory() -> Result<Self, StorageError> {
+        let conn = Connection::open_in_memory()?;
+        run_migrations(&conn)?;
+        Ok(Self {
+            conn: Arc::new(Mutex::new(conn)),
+        })
+    }
+
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, Connection>, StorageError> {
+        self.conn.lock().map_err(|_| StorageError::LockPoisoned)
+    }
+
+    pub fn add_library_folder(&self, path: &str) -> Result<(), StorageError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT OR IGNORE INTO library_folders(path, added_at_secs) VALUES (?1, ?2)",
+            params![path, now_secs()],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_library_folder(&self, path: &str) -> Result<(), StorageError> {
+        let conn = self.lock()?;
+        conn.execute("DELETE FROM library_folders WHERE path = ?1", params![path])?;
+        Ok(())
+    }
+
+    pub fn list_library_folders(&self) -> Result<Vec<String>, StorageError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare("SELECT path FROM library_folders ORDER BY path ASC")?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn upsert_track(&self, t: &StoredTrack) -> Result<(), StorageError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO tracks (
+                track_key, source_id, source_kind, external_id, file_path, file_mtime_secs,
+                title, artist, album, album_artist, track_number, disc_number, year, genre,
+                duration_secs, codec, bitrate_kbps, sample_rate_hz, bit_depth, artwork_key,
+                play_count, date_added_secs, last_played_secs
+             ) VALUES (
+                ?1, ?2, ?3, ?4, ?5, ?6,
+                ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
+                ?15, ?16, ?17, ?18, ?19, ?20,
+                ?21, ?22, ?23
+             )
+             ON CONFLICT(track_key) DO UPDATE SET
+                file_path = COALESCE(excluded.file_path, tracks.file_path),
+                file_mtime_secs = COALESCE(excluded.file_mtime_secs, tracks.file_mtime_secs),
+                title = excluded.title,
+                artist = excluded.artist,
+                album = excluded.album,
+                album_artist = COALESCE(excluded.album_artist, tracks.album_artist),
+                track_number = COALESCE(excluded.track_number, tracks.track_number),
+                disc_number = COALESCE(excluded.disc_number, tracks.disc_number),
+                year = COALESCE(excluded.year, tracks.year),
+                genre = COALESCE(excluded.genre, tracks.genre),
+                duration_secs = COALESCE(excluded.duration_secs, tracks.duration_secs),
+                codec = COALESCE(excluded.codec, tracks.codec),
+                bitrate_kbps = COALESCE(excluded.bitrate_kbps, tracks.bitrate_kbps),
+                sample_rate_hz = COALESCE(excluded.sample_rate_hz, tracks.sample_rate_hz),
+                bit_depth = COALESCE(excluded.bit_depth, tracks.bit_depth),
+                artwork_key = COALESCE(excluded.artwork_key, tracks.artwork_key)",
+            params![
+                t.track_key,
+                t.source_id,
+                t.source_kind,
+                t.external_id,
+                t.file_path,
+                t.file_mtime_secs,
+                t.title,
+                t.artist,
+                t.album,
+                t.album_artist,
+                t.track_number,
+                t.disc_number,
+                t.year,
+                t.genre,
+                t.duration_secs,
+                t.codec,
+                t.bitrate_kbps,
+                t.sample_rate_hz,
+                t.bit_depth.map(i64::from),
+                t.artwork_key,
+                t.play_count,
+                t.date_added_secs,
+                t.last_played_secs,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_track_by_key(&self, track_key: &str) -> Result<Option<StoredTrack>, StorageError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare("SELECT * FROM tracks WHERE track_key = ?1")?;
+        stmt.query_row(params![track_key], map_track)
+            .optional()
+            .map_err(Into::into)
+    }
+
+    pub fn get_local_mtime(&self, file_path: &str) -> Result<Option<i64>, StorageError> {
+        let conn = self.lock()?;
+        conn.query_row(
+            "SELECT file_mtime_secs FROM tracks WHERE file_path = ?1",
+            params![file_path],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(Into::into)
+    }
+
+    pub fn remove_missing_local_files_under(
+        &self,
+        folder_prefix: &str,
+        present_paths: &std::collections::HashSet<String>,
+    ) -> Result<usize, StorageError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, file_path FROM tracks WHERE source_kind = 'local' AND file_path IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        let mut to_delete = Vec::new();
+        for row in rows {
+            let (id, p) = row?;
+            if p.starts_with(folder_prefix) && !present_paths.contains(&p) {
+                to_delete.push(id);
+            }
+        }
+        drop(stmt);
+        let count = to_delete.len();
+        for id in to_delete {
+            conn.execute("DELETE FROM tracks WHERE id = ?1", params![id])?;
+        }
+        Ok(count)
+    }
+
+    pub fn count_tracks(&self) -> Result<usize, StorageError> {
+        let conn = self.lock()?;
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM tracks", [], |r| r.get(0))?;
+        Ok(n.max(0) as usize)
+    }
+
+    pub fn query_tracks(
+        &self,
+        filter: &str,
+        sort: TrackSort,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<StoredTrack>, StorageError> {
+        let conn = self.lock()?;
+        let order = match sort {
+            TrackSort::TitleAsc => "title COLLATE NOCASE ASC",
+            TrackSort::ArtistAsc => {
+                "artist COLLATE NOCASE ASC, album COLLATE NOCASE ASC, track_number ASC"
+            }
+            TrackSort::AlbumAsc => "album COLLATE NOCASE ASC, disc_number ASC, track_number ASC",
+            TrackSort::DurationDesc => "COALESCE(duration_secs, 0) DESC",
+            TrackSort::DateAddedDesc => "date_added_secs DESC",
+            TrackSort::PlayCountDesc => "play_count DESC, last_played_secs DESC",
+        };
+        let trimmed = filter.trim();
+        let sql = if trimmed.is_empty() {
+            format!("SELECT * FROM tracks ORDER BY {order} LIMIT ?1 OFFSET ?2")
+        } else {
+            format!(
+                "SELECT * FROM tracks
+                 WHERE title LIKE ?1 OR artist LIKE ?1 OR album LIKE ?1
+                 ORDER BY {order} LIMIT ?2 OFFSET ?3"
+            )
+        };
+        let mut stmt = conn.prepare(&sql)?;
+        let mut out = Vec::new();
+        if trimmed.is_empty() {
+            let rows = stmt.query_map(params![limit as i64, offset as i64], map_track)?;
+            for r in rows {
+                out.push(r?);
+            }
+        } else {
+            let pattern = format!("%{trimmed}%");
+            let rows = stmt.query_map(params![pattern, limit as i64, offset as i64], map_track)?;
+            for r in rows {
+                out.push(r?);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn query_recently_played(&self, limit: usize) -> Result<Vec<StoredTrack>, StorageError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT * FROM tracks WHERE last_played_secs IS NOT NULL
+             ORDER BY last_played_secs DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit as i64], map_track)?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn query_albums(
+        &self,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<AlbumSummary>, StorageError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT album, MIN(COALESCE(album_artist, artist)) AS artist, MAX(year) AS yr,
+                    COUNT(*) AS cnt, SUM(COALESCE(duration_secs, 0)) AS dur,
+                    MAX(artwork_key) AS art
+             FROM tracks
+             WHERE TRIM(album) != ''
+             GROUP BY album
+             ORDER BY album COLLATE NOCASE ASC
+             LIMIT ?1 OFFSET ?2",
+        )?;
+        let rows = stmt.query_map(params![limit as i64, offset as i64], |r| {
+            Ok(AlbumSummary {
+                title: r.get(0)?,
+                artist: r.get(1)?,
+                year: r.get::<_, Option<u32>>(2)?,
+                track_count: r.get::<_, u32>(3)?,
+                total_duration_secs: r.get::<_, u32>(4)?,
+                artwork_key: r.get(5)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn query_artists(
+        &self,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<ArtistSummary>, StorageError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT artist, COUNT(DISTINCT album) AS albums, COUNT(*) AS tracks
+             FROM tracks
+             WHERE TRIM(artist) != ''
+             GROUP BY artist
+             ORDER BY artist COLLATE NOCASE ASC
+             LIMIT ?1 OFFSET ?2",
+        )?;
+        let rows = stmt.query_map(params![limit as i64, offset as i64], |r| {
+            Ok(ArtistSummary {
+                name: r.get(0)?,
+                album_count: r.get(1)?,
+                track_count: r.get(2)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn toggle_favorite(&self, track_key: &str) -> Result<bool, StorageError> {
+        let conn = self.lock()?;
+        let exists: bool = conn
+            .query_row(
+                "SELECT 1 FROM favorites WHERE track_key = ?1",
+                params![track_key],
+                |_| Ok(true),
+            )
+            .optional()?
+            .unwrap_or(false);
+        if exists {
+            conn.execute(
+                "DELETE FROM favorites WHERE track_key = ?1",
+                params![track_key],
+            )?;
+            Ok(false)
+        } else {
+            conn.execute(
+                "INSERT INTO favorites(track_key, added_at_secs) VALUES (?1, ?2)",
+                params![track_key, now_secs()],
+            )?;
+            Ok(true)
+        }
+    }
+
+    pub fn is_favorite(&self, track_key: &str) -> Result<bool, StorageError> {
+        let conn = self.lock()?;
+        Ok(conn
+            .query_row(
+                "SELECT 1 FROM favorites WHERE track_key = ?1",
+                params![track_key],
+                |_| Ok(true),
+            )
+            .optional()?
+            .unwrap_or(false))
+    }
+
+    pub fn query_favorites(
+        &self,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<StoredTrack>, StorageError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT t.* FROM tracks t
+             INNER JOIN favorites f ON f.track_key = t.track_key
+             ORDER BY f.added_at_secs DESC
+             LIMIT ?1 OFFSET ?2",
+        )?;
+        let rows = stmt.query_map(params![limit as i64, offset as i64], map_track)?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn record_play(&self, track_key: &str, played_at_secs: i64) -> Result<(), StorageError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "UPDATE tracks SET play_count = play_count + 1, last_played_secs = ?2 WHERE track_key = ?1",
+            params![track_key, played_at_secs],
+        )?;
+        conn.execute(
+            "INSERT INTO listening_history(track_key, played_at_secs) VALUES (?1, ?2)",
+            params![track_key, played_at_secs],
+        )?;
+        Ok(())
+    }
+
+    pub fn create_playlist(&self, name: &str) -> Result<i64, StorageError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO playlists(name, created_at_secs) VALUES (?1, ?2)",
+            params![name.trim(), now_secs()],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn rename_playlist(&self, playlist_id: i64, new_name: &str) -> Result<(), StorageError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "UPDATE playlists SET name = ?2 WHERE id = ?1",
+            params![playlist_id, new_name.trim()],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_playlist(&self, playlist_id: i64) -> Result<(), StorageError> {
+        let conn = self.lock()?;
+        conn.execute("DELETE FROM playlists WHERE id = ?1", params![playlist_id])?;
+        Ok(())
+    }
+
+    pub fn list_playlists(&self) -> Result<Vec<PlaylistRecord>, StorageError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT p.id, p.name, COUNT(pt.track_key) AS cnt, p.created_at_secs
+             FROM playlists p
+             LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id
+             GROUP BY p.id
+             ORDER BY p.created_at_secs DESC",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(PlaylistRecord {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                track_count: r.get(2)?,
+                created_at_secs: r.get(3)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn add_track_to_playlist(
+        &self,
+        playlist_id: i64,
+        track_key: &str,
+    ) -> Result<(), StorageError> {
+        let conn = self.lock()?;
+        let next_pos: i64 = conn.query_row(
+            "SELECT COALESCE(MAX(position) + 1, 0) FROM playlist_tracks WHERE playlist_id = ?1",
+            params![playlist_id],
+            |r| r.get(0),
+        )?;
+        conn.execute(
+            "INSERT INTO playlist_tracks(playlist_id, position, track_key) VALUES (?1, ?2, ?3)",
+            params![playlist_id, next_pos, track_key],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_track_from_playlist(
+        &self,
+        playlist_id: i64,
+        position: i64,
+    ) -> Result<(), StorageError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        tx.execute(
+            "DELETE FROM playlist_tracks WHERE playlist_id = ?1 AND position = ?2",
+            params![playlist_id, position],
+        )?;
+        tx.execute(
+            "UPDATE playlist_tracks SET position = position - 1 WHERE playlist_id = ?1 AND position > ?2",
+            params![playlist_id, position],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn duplicate_playlist(
+        &self,
+        playlist_id: i64,
+        new_name: &str,
+    ) -> Result<i64, StorageError> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT INTO playlists(name, created_at_secs) VALUES (?1, ?2)",
+            params![new_name.trim(), now_secs()],
+        )?;
+        let new_id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO playlist_tracks(playlist_id, position, track_key)
+             SELECT ?1, position, track_key FROM playlist_tracks WHERE playlist_id = ?2 ORDER BY position ASC",
+            params![new_id, playlist_id],
+        )?;
+        tx.commit()?;
+        Ok(new_id)
+    }
+
+    pub fn get_playlist_tracks(&self, playlist_id: i64) -> Result<Vec<StoredTrack>, StorageError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT t.* FROM tracks t
+             INNER JOIN playlist_tracks pt ON pt.track_key = t.track_key
+             WHERE pt.playlist_id = ?1
+             ORDER BY pt.position ASC",
+        )?;
+        let rows = stmt.query_map(params![playlist_id], map_track)?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn enqueue_scrobble(
+        &self,
+        provider: &str,
+        track_key: &str,
+        title: &str,
+        artist: &str,
+        album: &str,
+        duration_secs: Option<u32>,
+        played_at_secs: i64,
+    ) -> Result<(), StorageError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT OR IGNORE INTO scrobble_outbox
+             (provider, track_key, title, artist, album, duration_secs, played_at_secs, attempts)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0)",
+            params![
+                provider,
+                track_key,
+                title,
+                artist,
+                album,
+                duration_secs,
+                played_at_secs
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn pending_scrobbles(
+        &self,
+        provider: &str,
+        limit: usize,
+    ) -> Result<Vec<ScrobbleOutboxItem>, StorageError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, provider, track_key, title, artist, album, duration_secs, played_at_secs, attempts
+             FROM scrobble_outbox
+             WHERE provider = ?1 AND attempts < 10
+             ORDER BY played_at_secs ASC
+             LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![provider, limit as i64], |r| {
+            Ok(ScrobbleOutboxItem {
+                id: r.get(0)?,
+                provider: r.get(1)?,
+                track_key: r.get(2)?,
+                title: r.get(3)?,
+                artist: r.get(4)?,
+                album: r.get(5)?,
+                duration_secs: r.get(6)?,
+                played_at_secs: r.get(7)?,
+                attempts: r.get(8)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn mark_scrobble_sent(&self, id: i64) -> Result<(), StorageError> {
+        let conn = self.lock()?;
+        conn.execute("DELETE FROM scrobble_outbox WHERE id = ?1", params![id])?;
+        Ok(())
+    }
+
+    pub fn increment_scrobble_attempt(&self, id: i64) -> Result<(), StorageError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "UPDATE scrobble_outbox SET attempts = attempts + 1 WHERE id = ?1",
+            params![id],
+        )?;
+        Ok(())
+    }
+
+    pub fn record_search(&self, query: &str) -> Result<(), StorageError> {
+        let q = query.trim();
+        if q.is_empty() {
+            return Ok(());
+        }
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO search_history(query, searched_at_secs) VALUES (?1, ?2)
+             ON CONFLICT(query) DO UPDATE SET searched_at_secs = excluded.searched_at_secs",
+            params![q, now_secs()],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_search_history(&self, limit: usize) -> Result<Vec<String>, StorageError> {
+        let conn = self.lock()?;
+        let mut stmt = conn
+            .prepare("SELECT query FROM search_history ORDER BY searched_at_secs DESC LIMIT ?1")?;
+        let rows = stmt.query_map(params![limit as i64], |r| r.get(0))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn clear_search_history(&self) -> Result<(), StorageError> {
+        let conn = self.lock()?;
+        conn.execute("DELETE FROM search_history", [])?;
+        Ok(())
+    }
+
+    pub fn save_playback_session(
+        &self,
+        session: &PlaybackSessionState,
+    ) -> Result<(), StorageError> {
+        let json = serde_json::to_string(session)?;
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO playback_session(id, session_json, updated_at_secs) VALUES (1, ?1, ?2)
+             ON CONFLICT(id) DO UPDATE SET session_json = excluded.session_json, updated_at_secs = excluded.updated_at_secs",
+            params![json, session.updated_at_secs],
+        )?;
+        Ok(())
+    }
+
+    pub fn load_playback_session(&self) -> Result<Option<PlaybackSessionState>, StorageError> {
+        let conn = self.lock()?;
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT session_json FROM playback_session WHERE id = 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        raw.map(|s| serde_json::from_str(&s).map_err(StorageError::from))
+            .transpose()
+    }
+}
+
+fn map_track(r: &Row<'_>) -> rusqlite::Result<StoredTrack> {
+    Ok(StoredTrack {
+        id: r.get("id")?,
+        track_key: r.get("track_key")?,
+        source_id: r.get("source_id")?,
+        source_kind: r.get("source_kind")?,
+        external_id: r.get("external_id")?,
+        file_path: r.get("file_path")?,
+        file_mtime_secs: r.get("file_mtime_secs")?,
+        title: r.get("title")?,
+        artist: r.get("artist")?,
+        album: r.get("album")?,
+        album_artist: r.get("album_artist")?,
+        track_number: r.get("track_number")?,
+        disc_number: r.get("disc_number")?,
+        year: r.get("year")?,
+        genre: r.get("genre")?,
+        duration_secs: r.get("duration_secs")?,
+        codec: r.get("codec")?,
+        bitrate_kbps: r.get("bitrate_kbps")?,
+        sample_rate_hz: r.get("sample_rate_hz")?,
+        bit_depth: r.get::<_, Option<i64>>("bit_depth")?.map(|v| v as u8),
+        artwork_key: r.get("artwork_key")?,
+        play_count: r.get("play_count")?,
+        date_added_secs: r.get("date_added_secs")?,
+        last_played_secs: r.get("last_played_secs")?,
+    })
+}

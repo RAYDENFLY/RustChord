@@ -1,0 +1,187 @@
+import { ThemeTokens } from "../tokens.slint";
+import { VectorIcon, IconPaths } from "../icons.slint";
+
+component IconActionButton inherits Rectangle {
+    in property <string> icon-path;
+    in property <bool> enabled: true;
+    in property <length> btn-size: 28px;
+    callback clicked();
+
+    width: btn-size;
+    height: btn-size;
+    border-radius: ThemeTokens.radius-sm;
+    background: enabled && touch.has-hover ? ThemeTokens.bg-hover : transparent;
+    animate background { duration: 100ms; }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    VectorIcon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        path-data: icon-path;
+        icon-size: 16px;
+        icon-color: enabled ? ThemeTokens.text-primary : ThemeTokens.text-tertiary;
+    }
+}
+
+export component TopBar inherits Rectangle {
+    in property <string> page-title: "Listen Now";
+    in property <bool> can-go-back: false;
+    in property <bool> can-go-forward: false;
+    in-out property <string> search-query: "";
+    in property <bool> is-dark: true;
+    in property <bool> compact-view: false;
+
+    callback go-back();
+    callback go-forward();
+    callback search-changed(string);
+    callback toggle-theme();
+    callback toggle-compact-view();
+    callback open-settings();
+
+    public function focus-search() {
+        search-input.focus();
+    }
+
+    height: ThemeTokens.topbar-height;
+    background: ThemeTokens.bg-bar;
+
+    // Bottom hairline border
+    Rectangle {
+        y: parent.height - 1px;
+        width: 100%;
+        height: 1px;
+        background: ThemeTokens.border-subtle;
+    }
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 12px;
+
+        // Back / Forward + Page Title
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+
+            VerticalLayout {
+                alignment: center;
+                IconActionButton {
+                    icon-path: IconPaths.chevron-left;
+                    enabled: can-go-back;
+                    clicked => { root.go-back(); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                IconActionButton {
+                    icon-path: IconPaths.chevron-right;
+                    enabled: can-go-forward;
+                    clicked => { root.go-forward(); }
+                }
+            }
+
+            Rectangle { width: 8px; }
+
+            Text {
+                text: page-title;
+                font-size: 16px;
+                font-weight: 600;
+                color: ThemeTokens.text-primary;
+                vertical-alignment: center;
+            }
+        }
+
+        Rectangle { horizontal-stretch: 1; }
+
+        // Search Input
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 240px;
+                height: 30px;
+                border-radius: ThemeTokens.radius-sm;
+                background: ThemeTokens.bg-input;
+                border-width: search-input.has-focus ? 1px : 0px;
+                border-color: ThemeTokens.border-focus;
+
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 6px;
+                    spacing: 6px;
+
+                    VerticalLayout {
+                        alignment: center;
+                        VectorIcon {
+                            path-data: IconPaths.search;
+                            icon-size: 14px;
+                            icon-color: ThemeTokens.text-tertiary;
+                        }
+                    }
+
+                    search-input := TextInput {
+                        text <=> root.search-query;
+                        font-size: 12px;
+                        color: ThemeTokens.text-primary;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        edited => { root.search-changed(self.text); }
+                    }
+
+                    if root.search-query != "": VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 18px;
+                            height: 18px;
+                            border-radius: 9px;
+                            background: clear-touch.has-hover ? ThemeTokens.bg-hover : transparent;
+                            clear-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.search-query = "";
+                                    root.search-changed("");
+                                }
+                            }
+                            VectorIcon {
+                                x: 3px;
+                                y: 3px;
+                                path-data: IconPaths.close;
+                                icon-size: 12px;
+                                icon-color: ThemeTokens.text-secondary;
+                            }
+                        }
+                    }
+                }
+
+                if root.search-query == "" && !search-input.has-focus: Text {
+                    x: 28px;
+                    text: "Search (Ctrl+F)";
+                    font-size: 12px;
+                    color: ThemeTokens.text-tertiary;
+                    vertical-alignment: center;
+                    height: 100%;
+                }
+            }
+        }
+
+        // Theme & View Controls
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                spacing: 4px;
+                IconActionButton {
+                    icon-path: is-dark ? IconPaths.theme-sun : IconPaths.theme-moon;
+                    clicked => { root.toggle-theme(); }
+                }
+                IconActionButton {
+                    icon-path: IconPaths.settings;
+                    clicked => { root.open-settings(); }
+                }
+            }
+        }
+    }
+}

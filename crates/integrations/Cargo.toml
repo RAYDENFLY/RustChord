@@ -1,0 +1,21 @@
+[package]
+name = "bitchord-integrations"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bitchord-playback = { path = "../playback" }
+bitchord-storage = { path = "../storage" }
+md-5.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+souvlaki.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+wiremock = "0.6"

@@ -1,0 +1,136 @@
+// Centralized Burgundy-Dark Design Tokens for RustCord Desktop.
+// Spacing follows strict 4 / 8 / 12 / 16 / 24 / 32 scale; zero purple/blue hues.
+
+export global ThemeTokens {
+    in-out property <bool> is-dark: true;
+    in-out property <bool> reduced-motion: false;
+    in-out property <color> ambient-tint: #2A0A12;
+    in-out property <float> shimmer-phase: 0.0;
+    // 0.0..1.0 oscillating phase for 3-bar active playing equalizer indicator
+    in-out property <float> eq-bar-phase: 0.0;
+
+    // Base Surfaces (Linear Gradient #000000 -> #4C0909 in Dark mode)
+    out property <color> bg-start: is-dark ? #000000 : #F4F1F2;
+    out property <color> bg-end: is-dark ? #4C0909 : #EDE1E3;
+    out property <brush> bg-gradient: @linear-gradient(180deg, bg-start 0%, bg-end 100%);
+    out property <color> bg-window: bg-start;
+    out property <color> bg-sidebar: is-dark ? #FFFFFF0A : #FFFFFFC8;
+    out property <color> bg-bar: is-dark ? #15151AD8 : #F7F7FCE0;
+    out property <color> bg-panel: is-dark ? #14090CE0 : #F7F4F5E8;
+    out property <color> bg-elevated: is-dark ? #FFFFFF12 : #FFFFFFE6;
+    out property <color> bg-interactive: is-dark ? #FFFFFF1C : #E9E4E6;
+    out property <color> bg-hover: is-dark ? #FFFFFF14 : #0000000B;
+    out property <color> bg-active-nav: is-dark ? #C42A4028 : #C42A4018;
+    out property <color> bg-input: is-dark ? #FFFFFF0C : #FFFFFFC0;
+    out property <color> bg-input-focus: is-dark ? #FFFFFF16 : #FFFFFF;
+    out property <color> bg-artwork: is-dark ? #1A080A : #E7E2E4;
+
+    // Glass & Card Surface Tokens (rgba(255,255,255,0.05) + border rgba(255,255,255,0.09))
+    out property <color> glass-bg: is-dark ? #FFFFFF0D : #FFFFFFC4;
+    out property <color> glass-bg-elevated: is-dark ? #FFFFFF14 : #FFFFFFE4;
+    out property <color> glass-bg-hover: is-dark ? #FFFFFF1C : #FFFFFFF4;
+    out property <color> glass-dock-bg: is-dark ? #FFFFFF0F : #F7F7FCE6;
+    out property <brush> glass-sheen: is-dark
+        ? @linear-gradient(180deg, #FFFFFF1A 0%, #FFFFFF05 100%)
+        : @linear-gradient(180deg, #FFFFFFE6 0%, #FFFFFFA8 100%);
+    out property <color> glass-border: is-dark ? #FFFFFF1F : #00000016;
+    out property <color> glass-border-hover: is-dark ? #FFFFFF28 : #0000002E;
+    out property <color> glass-highlight-top: is-dark ? #FFFFFF26 : #FFFFFFD8;
+    out property <color> glass-shadow-card: is-dark ? #00000060 : #00000016;
+    out property <color> glass-shadow-dock: is-dark ? #00000080 : #00000024;
+    out property <color> shimmer-fill: is-dark
+        ? (shimmer-phase > 0.5 ? #FFFFFF12 : #FFFFFF09)
+        : (shimmer-phase > 0.5 ? #00000014 : #0000000A);
+
+    // Borders
+    out property <color> border-subtle: glass-border;
+    out property <color> border-strong: glass-border-hover;
+    out property <color> border-focus: #C42A40;
+
+    // Typography (WCAG AA compliant: white primary, rgba(255,255,255,0.65) secondary)
+    out property <color> text-primary: is-dark ? #FFFFFF : #161012;
+    out property <color> text-secondary: is-dark ? #FFFFFFA6 : #574F52;
+    out property <color> text-tertiary: is-dark ? #FFFFFF7A : #6C6366;
+    out property <color> text-on-scrim: #F6F4F5;
+
+    // Brighter Burgundy Crimson Accent (#C42A40 -> #8A1828) for contrast over #4C0909
+    out property <color> accent: #C42A40;
+    out property <color> accent-hover: #D9354D;
+    out property <color> accent-pressed: #7A1424;
+    out property <color> accent-grad-start: #C42A40;
+    out property <color> accent-grad-end: #8A1828;
+    out property <color> accent-glow: #C42A4066;
+    out property <color> accent-text: #FFFFFF;
+    out property <color> semantic-ok: is-dark ? #34D399 : #15803D;
+    out property <color> semantic-warn: is-dark ? #FBBF24 : #B45309;
+    out property <color> semantic-err: is-dark ? #F87171 : #B91C1C;
+    out property <color> track-bg: is-dark ? #FFFFFF26 : #0000001C;
+
+    // Typography Scale
+    out property <length> font-display: 32px;
+    out property <length> font-h1: 22px;
+    out property <length> font-h2: 18px;
+    out property <length> font-body: 13px;
+    out property <length> font-caption: 12px;
+    out property <length> font-micro: 10px;
+
+    // Strict Spacing Scale (4 / 8 / 12 / 16 / 24 / 32)
+    out property <length> space-1: 4px;
+    out property <length> space-2: 8px;
+    out property <length> space-3: 12px;
+    out property <length> space-4: 16px;
+    out property <length> space-6: 24px;
+    out property <length> space-8: 32px;
+
+    // Layout Metrics
+    out property <length> topbar-height: 56px;
+    out property <length> sidebar-width: 64px;
+    out property <length> nowplaying-height: 76px;
+    out property <length> sidepanel-width: 360px;
+    out property <length> content-max-width: 1600px;
+    out property <length> fullscreen-max-width: 1120px;
+
+    // Radii
+    out property <length> radius-xs: 6px;
+    out property <length> radius-sm: 8px;
+    out property <length> radius-md: 12px;
+    out property <length> radius-lg: 16px;
+    out property <length> radius-dock: 24px;
+    out property <length> radius-pill: 999px;
+
+    // Centralized Motion Tokens (collapses to 100ms fade when reduced-motion is enabled)
+    out property <easing> ease-out: cubic-bezier(0.22, 1.0, 0.36, 1.0);
+    out property <easing> ease-in-out: cubic-bezier(0.65, 0.0, 0.35, 1.0);
+    out property <easing> ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1.0);
+
+    out property <duration> dur-fast: reduced-motion ? 100ms : 150ms;
+    out property <duration> dur-tab-text: reduced-motion ? 100ms : 200ms;
+    out property <duration> dur-ui: reduced-motion ? 100ms : 200ms;
+    out property <duration> dur-base: reduced-motion ? 100ms : 250ms;
+    out property <duration> dur-page: reduced-motion ? 100ms : 300ms;
+    out property <duration> dur-sheet: reduced-motion ? 100ms : 300ms;
+    out property <duration> dur-spring: reduced-motion ? 100ms : 350ms;
+    out property <duration> dur-slow: reduced-motion ? 100ms : 400ms;
+    out property <duration> dur-popover-in: reduced-motion ? 100ms : 180ms;
+    out property <duration> dur-popover-out: reduced-motion ? 100ms : 120ms;
+    out property <duration> dur-ambient: reduced-motion ? 100ms : 600ms;
+
+    // Legacy Token Compatibility Aliases
+    out property <color> figma-bg-top: bg-window;
+    out property <color> figma-bg-mid: ambient-tint;
+    out property <color> figma-bg-bottom: bg-window;
+    out property <color> figma-card-surface: glass-bg;
+    out property <color> figma-pill-active: glass-bg-elevated;
+    out property <color> figma-pill-border: glass-border-hover;
+    out property <color> figma-np-pill: accent;
+    out property <color> figma-artwork-bg: bg-artwork;
+    out property <color> figma-artwork-border: glass-border;
+    out property <color> figma-text-hero: text-primary;
+    out property <color> figma-text-row: text-primary;
+    out property <color> figma-text-muted: text-secondary;
+    out property <color> figma-text-time: text-secondary;
+    out property <color> figma-text-lyric-dim: text-tertiary;
+    out property <color> figma-divider: glass-border;
+    out property <color> figma-settings-card: glass-bg;
+    out property <color> figma-settings-border: glass-border;
+}

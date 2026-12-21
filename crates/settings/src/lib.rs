@@ -1,0 +1,672 @@
+use std::collections::BTreeMap;
+use std::fmt;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+use tracing::{info, warn};
+
+/// Errors produced while resolving or writing application settings.
+#[derive(Debug, Error)]
+pub enum SettingsError {
+    #[error("failed to resolve configuration directory")]
+    ConfigDirUnavailable,
+    #[error("I/O error at {path}: {source}")]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("failed to serialize settings: {0}")]
+    Serialize(#[from] toml::ser::Error),
+}
+
+/// Visual theme preference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemePreference {
+    #[default]
+    Dark,
+    Light,
+    System,
+}
+
+/// Optional right-hand contextual panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SidePanelKind {
+    #[default]
+    None,
+    Queue,
+    Lyrics,
+    TrackInfo,
+    AudioOutput,
+}
+
+/// Persisted ecosystem integration preferences (secrets are stored via DPAPI, never in `settings.toml`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct IntegrationSettings {
+    pub lastfm_enabled: bool,
+    pub lastfm_endpoint: String,
+    pub listenbrainz_enabled: bool,
+    pub listenbrainz_endpoint: String,
+    pub discord_rpc_enabled: bool,
+    pub discord_app_id: String,
+    pub discord_privacy_hide_details: bool,
+    pub listen_together_server_url: Option<String>,
+    pub check_updates_on_startup: bool,
+}
+
+/// Persisted mini-player window geometry and behavior.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MiniPlayerSettings {
+    pub width: f32,
+    pub height: f32,
+    pub always_on_top: bool,
+}
+
+impl Default for MiniPlayerSettings {
+    fn default() -> Self {
+        Self {
+            width: 360.0,
+            height: 136.0,
+            always_on_top: true,
+        }
+    }
+}
+
+/// Persisted main window geometry and state.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowSettings {
+    pub width: f32,
+    pub height: f32,
+    pub maximized: bool,
+}
+
+impl Default for WindowSettings {
+    fn default() -> Self {
+        Self {
+            width: 1240.0,
+            height: 800.0,
+            maximized: false,
+        }
+    }
+}
+
+/// Persisted single EQ band configuration.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PersistedEqBand {
+    pub enabled: bool,
+    pub filter_type: String,
+    pub frequency_hz: f32,
+    pub gain_db: f32,
+    pub q: f32,
+}
+
+impl Default for PersistedEqBand {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            filter_type: "Peaking".to_string(),
+            frequency_hz: 1000.0,
+            gain_db: 0.0,
+            q: 1.41,
+        }
+    }
+}
+
+/// Persisted EQ & IEM profile (separate from global audio config).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PersistedEqProfile {
+    pub enabled: bool,
+    pub graphic_mode: bool,
+    pub preset: String,
+    pub preamp_db: f32,
+    pub auto_preamp: bool,
+    pub iem_model: Option<String>,
+    pub target_curve: Option<String>,
+    pub bands: Vec<PersistedEqBand>,
+}
+
+/// Per-device audio output, DSP, and EQ configuration.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DeviceAudioProfile {
+    pub device_id: String,
+    pub exclusive_mode: bool,
+    pub bit_perfect_profile: bool,
+    pub preferred_sample_rate_hz: Option<u32>,
+    pub preferred_channels: Option<u16>,
+    pub loudness_enabled: bool,
+    pub loudness_intensity: f32,
+    pub limiter_enabled: bool,
+    pub limiter_ceiling_db: f32,
+    pub crossfade_enabled: bool,
+    pub crossfade_secs: f32,
+    pub eq: PersistedEqProfile,
+}
+
+impl Default for DeviceAudioProfile {
+    fn default() -> Self {
+        Self {
+            device_id: String::new(),
+            exclusive_mode: false,
+            bit_perfect_profile: false,
+            preferred_sample_rate_hz: None,
+            preferred_channels: None,
+            loudness_enabled: false,
+            loudness_intensity: 0.4,
+            limiter_enabled: false,
+            limiter_ceiling_db: -0.3,
+            crossfade_enabled: false,
+            crossfade_secs: 4.0,
+            eq: PersistedEqProfile::default(),
+        }
+    }
+}
+
+/// Persisted audio output & volume preferences.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AudioPreferences {
+    /// Linear UI volume in `0.0..=1.0`.
+    pub volume: f32,
+    pub muted: bool,
+    pub preferred_device: Option<String>,
+    pub bit_perfect_exclusive: bool,
+    pub autoplay_enabled: bool,
+    pub device_profiles: BTreeMap<String, DeviceAudioProfile>,
+}
+
+impl Default for AudioPreferences {
+    fn default() -> Self {
+        Self {
+            volume: 0.75,
+            muted: false,
+            preferred_device: None,
+            bit_perfect_exclusive: false,
+            autoplay_enabled: true,
+            device_profiles: BTreeMap::new(),
+        }
+    }
+}
+
+impl AudioPreferences {
+    pub fn device_profile(&self, device_id: &str) -> Option<&DeviceAudioProfile> {
+        self.device_profiles.get(device_id)
+    }
+
+    pub fn save_device_profile(&mut self, profile: DeviceAudioProfile) {
+        if !profile.device_id.is_empty() {
+            self.device_profiles
+                .insert(profile.device_id.clone(), profile);
+        }
+    }
+}
+
+/// Persisted UI layout preferences.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UiPreferences {
+    pub active_panel: SidePanelKind,
+    pub compact_sidebar: bool,
+}
+
+impl Default for UiPreferences {
+    fn default() -> Self {
+        Self {
+            active_panel: SidePanelKind::None,
+            compact_sidebar: false,
+        }
+    }
+}
+
+/// Supported proxy transport protocols.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyProtocol {
+    #[default]
+    Http,
+    Https,
+    Socks5,
+}
+
+/// Per-source proxy routing mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ProxyMode {
+    #[default]
+    Inherit,
+    Direct,
+    Custom,
+}
+
+/// Proxy endpoint configuration. Passwords are never serialized to `settings.toml`
+/// and are always redacted in `Debug` output.
+#[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ProxyConfig {
+    pub enabled: bool,
+    pub protocol: ProxyProtocol,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    #[serde(skip)]
+    pub password: String,
+}
+
+impl fmt::Debug for ProxyConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProxyConfig")
+            .field("enabled", &self.enabled)
+            .field("protocol", &self.protocol)
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("username", &self.username)
+            .field(
+                "password",
+                &if self.password.is_empty() {
+                    ""
+                } else {
+                    "<REDACTED>"
+                },
+            )
+            .finish()
+    }
+}
+
+/// Per-source proxy override entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct SourceProxyOverride {
+    pub mode: ProxyMode,
+    pub config: ProxyConfig,
+}
+
+/// Global and per-source proxy configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ProxySettings {
+    pub global: ProxyConfig,
+    pub youtube_music: SourceProxyOverride,
+    pub addons: BTreeMap<String, SourceProxyOverride>,
+}
+
+/// Persisted Addon configuration preserving original ID, installation URL, and settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct PersistedAddonConfig {
+    pub id: String,
+    pub install_url: String,
+    pub enabled: bool,
+    pub picked_quality: Option<String>,
+    pub custom_settings: BTreeMap<String, String>,
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    pub auth_required: bool,
+}
+
+/// Music source configuration (YouTube Music + ordered Addons).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SourceSettings {
+    pub youtube_music_enabled: bool,
+    pub youtube_music_priority: u8,
+    pub addons: Vec<PersistedAddonConfig>,
+}
+
+impl Default for SourceSettings {
+    fn default() -> Self {
+        Self {
+            youtube_music_enabled: true,
+            youtube_music_priority: 3,
+            addons: Vec::new(),
+        }
+    }
+}
+
+impl SourceSettings {
+    pub fn move_addon(&mut self, index: usize, delta: isize) -> bool {
+        let new_idx = index as isize + delta;
+        if index >= self.addons.len() || new_idx < 0 || new_idx as usize >= self.addons.len() {
+            return false;
+        }
+        self.addons.swap(index, new_idx as usize);
+        true
+    }
+
+    pub fn set_addon_enabled(&mut self, id: &str, enabled: bool) -> bool {
+        if let Some(a) = self.addons.iter_mut().find(|a| a.id == id) {
+            a.enabled = enabled;
+            return true;
+        }
+        false
+    }
+
+    pub fn remove_addon(&mut self, id: &str) -> bool {
+        let before = self.addons.len();
+        self.addons.retain(|a| a.id != id);
+        self.addons.len() != before
+    }
+}
+
+/// Persisted multi-source lyrics preferences (no API keys required).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LyricsSettings {
+    pub lrclib_enabled: bool,
+    pub youtube_enabled: bool,
+    pub lyrics_ovh_enabled: bool,
+    pub local_enabled: bool,
+    pub priority_order: Vec<String>,
+    pub prefer_synced: bool,
+    pub local_lyrics_dir: Option<String>,
+    pub lyrics_font_size: f32,
+}
+
+impl Default for LyricsSettings {
+    fn default() -> Self {
+        Self {
+            lrclib_enabled: true,
+            youtube_enabled: true,
+            lyrics_ovh_enabled: true,
+            local_enabled: true,
+            priority_order: vec![
+                "lrclib".to_string(),
+                "youtube-music".to_string(),
+                "lyrics-ovh".to_string(),
+                "local".to_string(),
+            ],
+            prefer_synced: true,
+            local_lyrics_dir: None,
+            lyrics_font_size: 22.0,
+        }
+    }
+}
+
+/// Root typed application configuration persisted to `%APPDATA%\BitChord\settings.toml`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct AppSettings {
+    pub theme: ThemePreference,
+    pub window: WindowSettings,
+    pub mini_player: MiniPlayerSettings,
+    pub audio: AudioPreferences,
+    pub integrations: IntegrationSettings,
+    pub ui: UiPreferences,
+    pub proxy: ProxySettings,
+    pub sources: SourceSettings,
+    pub lyrics: LyricsSettings,
+}
+
+impl AppSettings {
+    /// Clamps numeric fields to safe ranges after deserialization or mutation.
+    pub fn sanitize(&mut self) {
+        self.audio.volume = self.audio.volume.clamp(0.0, 1.0);
+        if !self.window.width.is_finite() || self.window.width < 840.0 {
+            self.window.width = WindowSettings::default().width;
+        }
+        if !self.window.height.is_finite() || self.window.height < 560.0 {
+            self.window.height = WindowSettings::default().height;
+        }
+    }
+}
+
+/// Resolves the canonical settings file path (`%APPDATA%\BitChord\settings.toml` on Windows).
+pub fn default_settings_path() -> Result<PathBuf, SettingsError> {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            return Ok(PathBuf::from(appdata)
+                .join("BitChord")
+                .join("settings.toml"));
+        }
+        if let Some(user_profile) = std::env::var_os("USERPROFILE") {
+            return Ok(PathBuf::from(user_profile)
+                .join("AppData")
+                .join("Roaming")
+                .join("BitChord")
+                .join("settings.toml"));
+        }
+        Err(SettingsError::ConfigDirUnavailable)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
+            return Ok(PathBuf::from(xdg).join("BitChord").join("settings.toml"));
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            return Ok(PathBuf::from(home)
+                .join(".config")
+                .join("BitChord")
+                .join("settings.toml"));
+        }
+        Err(SettingsError::ConfigDirUnavailable)
+    }
+}
+
+/// Loads settings from `path`, falling back safely to defaults when missing or corrupted.
+pub fn load_settings(path: &Path) -> AppSettings {
+    match fs::read_to_string(path) {
+        Ok(contents) => match toml::from_str::<AppSettings>(&contents) {
+            Ok(mut parsed) => {
+                parsed.sanitize();
+                info!(?path, "Loaded settings");
+                parsed
+            }
+            Err(err) => {
+                warn!(?path, %err, "Settings file is corrupted; using defaults");
+                preserve_corrupted_backup(path);
+                AppSettings::default()
+            }
+        },
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            info!(?path, "Settings file not found; using defaults");
+            AppSettings::default()
+        }
+        Err(err) => {
+            warn!(?path, %err, "Failed to read settings file; using defaults");
+            AppSettings::default()
+        }
+    }
+}
+
+/// Persists settings atomically via a temporary sibling file.
+pub fn save_settings(path: &Path, settings: &AppSettings) -> Result<(), SettingsError> {
+    let mut clean = settings.clone();
+    clean.sanitize();
+
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|source| SettingsError::Io {
+            path: parent.to_path_buf(),
+            source,
+        })?;
+    }
+
+    let serialized = toml::to_string_pretty(&clean)?;
+    let tmp_path = path.with_extension("toml.tmp");
+    fs::write(&tmp_path, serialized).map_err(|source| SettingsError::Io {
+        path: tmp_path.clone(),
+        source,
+    })?;
+
+    if path.exists() {
+        let _ = fs::remove_file(path);
+    }
+    fs::rename(&tmp_path, path).map_err(|source| SettingsError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+
+    Ok(())
+}
+
+fn preserve_corrupted_backup(path: &Path) {
+    let backup = path.with_extension("toml.corrupt");
+    if let Err(err) = fs::copy(path, &backup) {
+        warn!(?path, ?backup, %err, "Could not back up corrupted settings file");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_settings_path(name: &str) -> PathBuf {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos();
+        std::env::temp_dir()
+            .join(format!("bitchord_settings_test_{name}_{nonce}"))
+            .join("settings.toml")
+    }
+
+    #[test]
+    fn missing_file_returns_defaults() {
+        let path = temp_settings_path("missing");
+        let loaded = load_settings(&path);
+        assert_eq!(loaded, AppSettings::default());
+    }
+
+    #[test]
+    fn round_trip_save_and_load() {
+        let path = temp_settings_path("roundtrip");
+        let mut settings = AppSettings {
+            theme: ThemePreference::Light,
+            window: WindowSettings {
+                width: 1440.0,
+                height: 900.0,
+                maximized: true,
+            },
+            ..Default::default()
+        };
+        settings.audio.volume = 0.42;
+        settings.audio.muted = true;
+        settings.ui.active_panel = SidePanelKind::Lyrics;
+
+        save_settings(&path, &settings).expect("save settings");
+        let loaded = load_settings(&path);
+        assert_eq!(loaded, settings);
+
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn corrupted_file_falls_back_to_defaults_and_creates_backup() {
+        let path = temp_settings_path("corrupt");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "theme = [invalid toml ===").unwrap();
+
+        let loaded = load_settings(&path);
+        assert_eq!(loaded, AppSettings::default());
+        assert!(path.with_extension("toml.corrupt").exists());
+
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn sanitize_clamps_out_of_range_values() {
+        let mut settings = AppSettings::default();
+        settings.audio.volume = 2.5;
+        settings.window.width = 100.0;
+        settings.window.height = f32::NAN;
+        settings.sanitize();
+
+        assert_eq!(settings.audio.volume, 1.0);
+        assert_eq!(settings.window.width, WindowSettings::default().width);
+        assert_eq!(settings.window.height, WindowSettings::default().height);
+    }
+
+    #[test]
+    fn phase1_settings_toml_migrates_cleanly_with_source_defaults() {
+        let path = temp_settings_path("migrate_p1");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            "theme = \"light\"\n\n[window]\nwidth = 1100.0\nheight = 700.0\n",
+        )
+        .unwrap();
+
+        let loaded = load_settings(&path);
+        assert_eq!(loaded.theme, ThemePreference::Light);
+        assert!(loaded.sources.youtube_music_enabled);
+        assert!(loaded.sources.addons.is_empty());
+
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn addon_persistence_ordering_and_enable_disable() {
+        let path = temp_settings_path("addons_persist");
+        let mut settings = AppSettings::default();
+        settings.sources.addons.push(PersistedAddonConfig {
+            id: "my.jepa.addons".into(),
+            install_url: "https://addon1.example.com".into(),
+            enabled: true,
+            picked_quality: Some("lossless".into()),
+            name: "jepa Addons".into(),
+            version: "1.9.23".into(),
+            auth_required: true,
+            ..Default::default()
+        });
+        settings.sources.addons.push(PersistedAddonConfig {
+            id: "second.addon".into(),
+            install_url: "https://addon2.example.com".into(),
+            enabled: false,
+            ..Default::default()
+        });
+
+        assert!(settings.sources.move_addon(0, 1));
+        assert_eq!(settings.sources.addons[0].id, "second.addon");
+        assert!(settings.sources.set_addon_enabled("second.addon", true));
+
+        save_settings(&path, &settings).expect("save");
+        let loaded = load_settings(&path);
+        assert_eq!(loaded.sources.addons.len(), 2);
+        assert_eq!(loaded.sources.addons[0].id, "second.addon");
+        assert!(loaded.sources.addons[0].enabled);
+        assert!(loaded.sources.addons[1].auth_required);
+
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn per_device_audio_and_eq_profile_round_trip() {
+        let path = temp_settings_path("device-profiles");
+        let mut settings = AppSettings::default();
+        settings.audio.save_device_profile(DeviceAudioProfile {
+            device_id: "wasapi-excl:usb-dac-1".into(),
+            exclusive_mode: true,
+            bit_perfect_profile: true,
+            preferred_sample_rate_hz: Some(192_000),
+            preferred_channels: Some(2),
+            eq: PersistedEqProfile {
+                enabled: false,
+                iem_model: Some("Custom Reference".into()),
+                target_curve: Some("Harman 2019".into()),
+                bands: vec![PersistedEqBand::default()],
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        save_settings(&path, &settings).expect("save");
+        let loaded = load_settings(&path);
+        let prof = loaded
+            .audio
+            .device_profile("wasapi-excl:usb-dac-1")
+            .expect("profile");
+        assert!(prof.bit_perfect_profile);
+        assert_eq!(prof.preferred_sample_rate_hz, Some(192_000));
+        assert_eq!(prof.eq.iem_model.as_deref(), Some("Custom Reference"));
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+}

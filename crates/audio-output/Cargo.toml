@@ -1,0 +1,19 @@
+[package]
+name = "bitchord-audio-output"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bitchord-audio-engine = { path = "../audio-engine" }
+cpal.workspace = true
+ringbuf.workspace = true
+rubato.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows.workspace = true
+
+[dev-dependencies]
+bitchord-streaming = { path = "../streaming" }

@@ -1,0 +1,5542 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod artwork_loader;
+mod diagnostics;
+mod source_manager;
+mod updater;
+mod youtube_webview;
+
+use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use crate::artwork_loader::ArtworkPipeline;
+use bitchord_audio_engine::dsp::{
+    DspConfig, EqConfig, EqMode, EqPreset, FilterType, parse_autoeq_peq,
+    sample_frequency_response_curve,
+};
+use bitchord_audio_output::{
+    AudioOutputConfig, FallbackPolicy, OutputMode, OutputProfile, enumerate_all_devices,
+};
+use bitchord_integrations::{DiscordActivity, DiscordRpcClient, MediaControlsBridge};
+use bitchord_library::ArtworkCache;
+use bitchord_playback::{PlaybackController, PlaybackEngineCommand, PlaybackState};
+use bitchord_settings::{
+    AppSettings, DeviceAudioProfile, PersistedEqBand, PersistedEqProfile, ProxyProtocol,
+    SidePanelKind, ThemePreference, default_settings_path, load_settings, save_settings,
+};
+use bitchord_storage::{LibraryDatabase, PlaybackSessionState};
+use bitchord_streaming::{QualityTier, SourceTrack, StreamRequest};
+use bitchord_ui::motion::{
+    AmbientColorAnimator, AmbientRgb, DampedSpring, ProgressInterpolator, SpringParams, TimedTween,
+};
+use bitchord_ui::ports::{PlaybackCommand, PlaybackGateway, PlaybackSnapshot};
+use bitchord_ui::{
+    AddonUiItem, AudioDeviceUiItem, AudioOutputUiModel, AutoplayUiItem, EqBandUiItem, EqUiModel,
+    HomeShelfUiItem, LyricLineUiItem, MainWindow, MiniPlayerWindow, NavRoute, NavigationHistory,
+    QueueUiItem, SearchResultItem, ThemeTokens, parse_side_panel, side_panel_to_str,
+};
+use slint::{ComponentHandle, Model, ModelRc, PhysicalSize, SharedString, VecModel};
+use tokio::runtime::Runtime;
+use tokio_util::sync::CancellationToken;
+use tracing::{info, warn};
+use tracing_subscriber::EnvFilter;
+
+use crate::source_manager::{
+    SourceManager, build_track_details, cycle_proxy_mode, cycle_proxy_protocol,
+    discover_and_test_addon, proxy_mode_label, source_tracks_to_ui,
+};
+
+/// Connected playback gateway backed by `PlaybackController` + `bitchord-audio-output`.
+struct ConnectedPlaybackGateway {
+    ctrl: Arc<PlaybackController>,
+}
+
+impl PlaybackGateway for ConnectedPlaybackGateway {
+    fn dispatch(&self, command: PlaybackCommand) {
+        let snap = self.ctrl.snapshot();
+        match command {
+            PlaybackCommand::TogglePlayPause => {
+                if snap.state == PlaybackState::Playing {
+                    self.ctrl.send(PlaybackEngineCommand::Pause);
+                } else {
+                    self.ctrl.send(PlaybackEngineCommand::Play);
+                }
+            }
+            PlaybackCommand::NextTrack => {
+                self.ctrl.send(PlaybackEngineCommand::NextTrack);
+            }
+            PlaybackCommand::PreviousTrack => {
+                self.ctrl.send(PlaybackEngineCommand::Seek(0.0));
+            }
+            PlaybackCommand::SeekNormalized(ratio) => {
+                if let Some(dur) = snap.duration_secs {
+                    let target = (f64::from(ratio.clamp(0.0, 1.0)) * dur).max(0.0);
+                    self.ctrl.send(PlaybackEngineCommand::Seek(target));
+                }
+            }
+            PlaybackCommand::SetVolume(vol) => {
+                self.ctrl.send(PlaybackEngineCommand::SetVolume(vol));
+            }
+            PlaybackCommand::SetMuted(muted) => {
+                self.ctrl.send(PlaybackEngineCommand::SetMuted(muted));
+            }
+            PlaybackCommand::ToggleShuffle | PlaybackCommand::CycleRepeat => {}
+        }
+    }
+
+    fn snapshot(&self) -> PlaybackSnapshot {
+        let snap = self.ctrl.snapshot();
+        let (title, subtitle) = match &snap.current_track {
+            Some(t) => (t.title.clone(), t.artist.clone()),
+            None => (
+                "Tidak Memutar".to_string(),
+                "Pilih lagu untuk diputar".to_string(),
+            ),
+        };
+        let duration_seconds = snap.duration_secs.unwrap_or(0.0).max(0.0) as u32;
+        let elapsed_seconds = snap.position_secs.max(0.0) as u32;
+        let progress = snap
+            .duration_secs
+            .filter(|d| *d > 0.0)
+            .map(|d| (snap.position_secs / d).clamp(0.0, 1.0) as f32)
+            .unwrap_or(0.0);
+        let status_label = match &snap.state {
+            PlaybackState::Idle => "Siap".to_string(),
+            PlaybackState::Loading => "Memuat stream...".to_string(),
+            PlaybackState::Ready => "Siap".to_string(),
+            PlaybackState::Playing => "Memutar".to_string(),
+            PlaybackState::Paused => "Dijeda".to_string(),
+            PlaybackState::Buffering => "Menyangga...".to_string(),
+            PlaybackState::Seeking => "Mencari posisi...".to_string(),
+            PlaybackState::Ended => "Selesai".to_string(),
+            PlaybackState::Error(e) => format!("Galat: {e}"),
+        };
+        PlaybackSnapshot {
+            title,
+            subtitle,
+            status_label,
+            is_playing: snap.state == PlaybackState::Playing,
+            progress,
+            elapsed_seconds,
+            duration_seconds,
+            engine_connected: snap.output_attached,
+        }
+    }
+}
+
+struct AppController {
+    settings: AppSettings,
+    settings_path: Option<PathBuf>,
+    history: NavigationHistory,
+    search_query: String,
+    shuffle_enabled: bool,
+    repeat_mode: i32,
+    playback: Box<dyn PlaybackGateway>,
+    playback_ctrl: Arc<PlaybackController>,
+    db: LibraryDatabase,
+    artwork_pipeline: ArtworkPipeline,
+    lyrics_service: Arc<bitchord_lyrics::LyricsService>,
+    current_lyrics_query: Option<bitchord_lyrics::LyricsQuery>,
+    dsp: DspConfig,
+    autoeq_status: String,
+    resolve_cancel: Option<CancellationToken>,
+    auto_advancing: bool,
+    sources: SourceManager,
+    runtime: Arc<Runtime>,
+    autoplay_queue: Vec<SourceTrack>,
+    autoplay_loading: bool,
+    autoplay_error: String,
+    autoplay_seed_video_id: String,
+    autoplay_seed_title: String,
+    autoplay_continuation: Option<String>,
+    autoplay_cache: HashMap<String, (Instant, Vec<SourceTrack>, Option<String>)>,
+    recent_played_ids: VecDeque<String>,
+}
+
+impl AppController {
+    fn new(settings: AppSettings, settings_path: Option<PathBuf>, runtime: Arc<Runtime>) -> Self {
+        let mut sources = SourceManager::from_settings(&settings);
+        let db = settings_path
+            .as_deref()
+            .and_then(|p| p.parent().map(|d| d.join("library.db")))
+            .and_then(|p| LibraryDatabase::open(&p).ok())
+            .unwrap_or_else(|| {
+                LibraryDatabase::open_in_memory().expect("in-memory SQLite library database")
+            });
+        sources.db = Some(db.clone());
+        sources.rebuild_resolver(&settings);
+        let art_dir = settings_path
+            .as_deref()
+            .and_then(|p| p.parent().map(|d| d.join("cache").join("artwork")))
+            .unwrap_or_else(|| std::env::temp_dir().join("bitchord-artwork-cache"));
+        let artwork_cache = ArtworkCache::new(art_dir);
+        let artwork_pipeline =
+            ArtworkPipeline::new(artwork_cache, Arc::clone(&sources.proxy_router));
+        let lyrics_dir = settings_path
+            .as_deref()
+            .and_then(|p| p.parent().map(|d| d.join("lyrics_cache")))
+            .unwrap_or_else(bitchord_lyrics::LyricsDiskCache::default_dir);
+        let yt_client = Arc::new(bitchord_streaming::youtube::InnertubeClient::new(
+            Arc::clone(&sources.proxy_router),
+            Arc::clone(&sources.yt_auth),
+        ));
+        let lyrics_service = Arc::new(bitchord_lyrics::LyricsService::new(
+            bitchord_lyrics::LyricsDiskCache::new(lyrics_dir),
+            Arc::clone(&sources.proxy_router),
+            yt_client,
+        ));
+        let playback_ctrl = Arc::new(PlaybackController::new(
+            Arc::clone(&sources.proxy_router),
+            runtime.handle().clone(),
+        ));
+        let output_cfg = build_output_config(&settings);
+        playback_ctrl.send(PlaybackEngineCommand::SetOutputConfig(output_cfg));
+        playback_ctrl.send(PlaybackEngineCommand::SetVolume(settings.audio.volume));
+        playback_ctrl.send(PlaybackEngineCommand::SetMuted(settings.audio.muted));
+        let dsp = DspConfig {
+            bit_perfect_bypass: settings.audio.bit_perfect_exclusive,
+            ..Default::default()
+        };
+        playback_ctrl.send(PlaybackEngineCommand::SetDspConfig(dsp.clone()));
+        Self {
+            settings,
+            settings_path,
+            history: NavigationHistory::default(),
+            search_query: String::new(),
+            shuffle_enabled: false,
+            repeat_mode: 0,
+            playback: Box::new(ConnectedPlaybackGateway {
+                ctrl: Arc::clone(&playback_ctrl),
+            }),
+            playback_ctrl,
+            db,
+            artwork_pipeline,
+            lyrics_service,
+            current_lyrics_query: None,
+            dsp,
+            autoeq_status: String::new(),
+            resolve_cancel: None,
+            auto_advancing: false,
+            sources,
+            runtime,
+            autoplay_queue: Vec::new(),
+            autoplay_loading: false,
+            autoplay_error: String::new(),
+            autoplay_seed_video_id: String::new(),
+            autoplay_seed_title: String::new(),
+            autoplay_continuation: None,
+            autoplay_cache: HashMap::new(),
+            recent_played_ids: VecDeque::with_capacity(30),
+        }
+    }
+
+    fn record_recent_played(&mut self, track: &SourceTrack) {
+        let key = if !track.track_id.is_empty() {
+            track.track_id.clone()
+        } else {
+            track.track_key.clone()
+        };
+        if key.is_empty() {
+            return;
+        }
+        self.recent_played_ids.retain(|k| k != &key);
+        self.recent_played_ids.push_back(key);
+        while self.recent_played_ids.len() > 30 {
+            self.recent_played_ids.pop_front();
+        }
+    }
+
+    fn is_recently_played(&self, track: &SourceTrack) -> bool {
+        let key = if !track.track_id.is_empty() {
+            &track.track_id
+        } else {
+            &track.track_key
+        };
+        self.recent_played_ids.iter().any(|k| k == key)
+    }
+
+    fn persist_settings(&self) {
+        let Some(path) = &self.settings_path else {
+            return;
+        };
+        if let Err(err) = save_settings(path, &self.settings) {
+            warn!(%err, ?path, "Failed to persist settings");
+        }
+    }
+
+    fn is_dark(&self) -> bool {
+        match self.settings.theme {
+            ThemePreference::Dark | ThemePreference::System => true,
+            ThemePreference::Light => false,
+        }
+    }
+
+    fn toggle_theme(&mut self) -> bool {
+        self.settings.theme = if self.is_dark() {
+            ThemePreference::Light
+        } else {
+            ThemePreference::Dark
+        };
+        self.persist_settings();
+        self.is_dark()
+    }
+
+    fn toggle_panel(&mut self, requested: SidePanelKind) -> SidePanelKind {
+        if self.settings.ui.active_panel == requested {
+            self.settings.ui.active_panel = SidePanelKind::None;
+        } else {
+            self.settings.ui.active_panel = requested;
+        }
+        self.persist_settings();
+        self.settings.ui.active_panel
+    }
+
+    fn close_panel(&mut self) -> SidePanelKind {
+        self.settings.ui.active_panel = SidePanelKind::None;
+        self.persist_settings();
+        SidePanelKind::None
+    }
+
+    fn set_volume(&mut self, volume: f32) -> f32 {
+        let clamped = volume.clamp(0.0, 1.0);
+        self.settings.audio.volume = clamped;
+        if clamped > 0.0 && self.settings.audio.muted {
+            self.settings.audio.muted = false;
+        }
+        self.playback.dispatch(PlaybackCommand::SetVolume(clamped));
+        self.persist_settings();
+        clamped
+    }
+
+    fn toggle_mute(&mut self) -> bool {
+        self.settings.audio.muted = !self.settings.audio.muted;
+        self.playback
+            .dispatch(PlaybackCommand::SetMuted(self.settings.audio.muted));
+        self.persist_settings();
+        self.settings.audio.muted
+    }
+
+    fn toggle_bit_perfect(&mut self) -> bool {
+        self.settings.audio.bit_perfect_exclusive = !self.settings.audio.bit_perfect_exclusive;
+        self.dsp.bit_perfect_bypass = self.settings.audio.bit_perfect_exclusive;
+        self.playback_ctrl
+            .send(PlaybackEngineCommand::SetOutputConfig(build_output_config(
+                &self.settings,
+            )));
+        self.playback_ctrl
+            .send(PlaybackEngineCommand::SetDspConfig(self.dsp.clone()));
+        self.persist_settings();
+        self.settings.audio.bit_perfect_exclusive
+    }
+
+    fn push_dsp_config(&mut self) {
+        self.dsp.bit_perfect_bypass = self.settings.audio.bit_perfect_exclusive;
+        self.playback_ctrl
+            .send(PlaybackEngineCommand::SetDspConfig(self.dsp.clone()));
+        if let Some(ref dev_id) = self.settings.audio.preferred_device.clone() {
+            let prof = snapshot_device_profile(dev_id, &self.settings, &self.dsp);
+            self.settings.audio.save_device_profile(prof);
+            self.persist_settings();
+        }
+    }
+
+    fn select_audio_device(&mut self, device_id: Option<String>) {
+        if let Some(ref prev_id) = self.settings.audio.preferred_device.clone() {
+            let prof = snapshot_device_profile(prev_id, &self.settings, &self.dsp);
+            self.settings.audio.save_device_profile(prof);
+        }
+        self.settings.audio.preferred_device = device_id.clone();
+        if let Some(ref next_id) = device_id
+            && let Some(prof) = self.settings.audio.device_profile(next_id).cloned()
+        {
+            self.settings.audio.bit_perfect_exclusive = prof.bit_perfect_profile;
+            apply_device_profile(&prof, &mut self.dsp);
+        }
+        self.dsp.bit_perfect_bypass = self.settings.audio.bit_perfect_exclusive;
+        self.playback_ctrl
+            .send(PlaybackEngineCommand::SetOutputConfig(build_output_config(
+                &self.settings,
+            )));
+        self.playback_ctrl
+            .send(PlaybackEngineCommand::SetDspConfig(self.dsp.clone()));
+        self.persist_settings();
+    }
+}
+
+fn snapshot_device_profile(
+    device_id: &str,
+    settings: &AppSettings,
+    dsp: &DspConfig,
+) -> DeviceAudioProfile {
+    DeviceAudioProfile {
+        device_id: device_id.to_string(),
+        exclusive_mode: settings.audio.bit_perfect_exclusive,
+        bit_perfect_profile: settings.audio.bit_perfect_exclusive,
+        preferred_sample_rate_hz: None,
+        preferred_channels: None,
+        loudness_enabled: dsp.loudness.enabled,
+        loudness_intensity: dsp.loudness.intensity,
+        limiter_enabled: dsp.limiter.enabled,
+        limiter_ceiling_db: dsp.limiter.ceiling_db,
+        crossfade_enabled: dsp.crossfade.enabled,
+        crossfade_secs: dsp.crossfade.duration_secs,
+        eq: PersistedEqProfile {
+            enabled: dsp.eq.enabled,
+            graphic_mode: dsp.eq.mode == EqMode::Graphic,
+            preset: dsp.eq.preset.as_str().to_string(),
+            preamp_db: dsp.eq.preamp_db,
+            auto_preamp: dsp.eq.auto_preamp,
+            iem_model: None,
+            target_curve: None,
+            bands: dsp
+                .eq
+                .bands
+                .iter()
+                .map(|b| PersistedEqBand {
+                    enabled: b.enabled,
+                    filter_type: b.filter_type.as_str().to_string(),
+                    frequency_hz: b.frequency_hz,
+                    gain_db: b.gain_db,
+                    q: b.q,
+                })
+                .collect(),
+        },
+    }
+}
+
+fn apply_device_profile(prof: &DeviceAudioProfile, dsp: &mut DspConfig) {
+    dsp.loudness.enabled = prof.loudness_enabled;
+    dsp.loudness.intensity = prof.loudness_intensity;
+    dsp.limiter.enabled = prof.limiter_enabled;
+    dsp.limiter.ceiling_db = prof.limiter_ceiling_db;
+    dsp.crossfade.enabled = prof.crossfade_enabled;
+    dsp.crossfade.duration_secs = prof.crossfade_secs;
+    dsp.eq.enabled = prof.eq.enabled;
+    dsp.eq.mode = if prof.eq.graphic_mode {
+        EqMode::Graphic
+    } else {
+        EqMode::Parametric
+    };
+    dsp.eq.preset = EqPreset::from_label(&prof.eq.preset).unwrap_or(EqPreset::Custom);
+    dsp.eq.preamp_db = prof.eq.preamp_db;
+    dsp.eq.auto_preamp = prof.eq.auto_preamp;
+    for (idx, b) in prof.eq.bands.iter().take(dsp.eq.bands.len()).enumerate() {
+        dsp.eq.bands[idx].enabled = b.enabled;
+        dsp.eq.bands[idx].filter_type =
+            FilterType::from_label(&b.filter_type).unwrap_or(FilterType::Peaking);
+        dsp.eq.bands[idx].frequency_hz = b.frequency_hz;
+        dsp.eq.bands[idx].gain_db = b.gain_db;
+        dsp.eq.bands[idx].q = b.q;
+    }
+}
+
+fn build_output_config(settings: &AppSettings) -> AudioOutputConfig {
+    let exclusive = settings.audio.bit_perfect_exclusive;
+    AudioOutputConfig {
+        preferred_device_id: settings.audio.preferred_device.clone(),
+        profile: if exclusive {
+            OutputProfile::BitPerfect
+        } else {
+            OutputProfile::Enhanced
+        },
+        mode: if exclusive {
+            OutputMode::Exclusive
+        } else {
+            OutputMode::Shared
+        },
+        fallback_policy: if exclusive {
+            FallbackPolicy::ExactOnly
+        } else {
+            FallbackPolicy::ClosestSupported
+        },
+        bypass_software_volume: exclusive,
+        dsp_enabled: false,
+    }
+}
+
+fn format_mm_ss(secs: u32) -> String {
+    format!("{}:{:02}", secs / 60, secs % 60)
+}
+
+fn sync_playback_to_ui(window: &MainWindow, controller: &AppController) {
+    let snap = controller.playback.snapshot();
+    let safe_progress = if snap.duration_seconds > 0 && snap.progress.is_finite() {
+        snap.progress.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    sync_playback_motion_snapshot(
+        &snap.title,
+        safe_progress,
+        snap.duration_seconds as f32,
+        snap.is_playing,
+    );
+    window.set_track_title(SharedString::from(snap.title));
+    window.set_track_subtitle(SharedString::from(snap.subtitle));
+    window.set_playback_status(SharedString::from(snap.status_label));
+    window.set_is_playing(snap.is_playing);
+    if !snap.is_playing || snap.duration_seconds == 0 {
+        window.set_progress(safe_progress);
+    }
+    window.set_elapsed_text(SharedString::from(format_mm_ss(snap.elapsed_seconds)));
+    window.set_duration_text(SharedString::from(format_mm_ss(snap.duration_seconds)));
+    let mini_opt = UI_MOTION.with(|m| m.borrow().mini_ui.as_ref().and_then(|w| w.upgrade()));
+    sync_active_lyric(window, mini_opt.as_ref(), snap.elapsed_seconds as f32);
+
+    let pb_snap = controller.playback_ctrl.snapshot();
+    let mode = if controller.settings.audio.bit_perfect_exclusive {
+        OutputMode::Exclusive
+    } else {
+        OutputMode::Shared
+    };
+    let model = match pb_snap.output_status {
+        Some(st) => {
+            let (rate, fmt, ch, bp, conv) = match st.negotiated {
+                Some(neg) => (
+                    format!("{} Hz", neg.sample_rate_hz),
+                    neg.sample_format.to_string(),
+                    neg.channels.to_string(),
+                    neg.bit_perfect_status.to_string(),
+                    neg.conversion_reason
+                        .unwrap_or_else(|| "None (Native)".to_string()),
+                ),
+                None => (
+                    "--".to_string(),
+                    "--".to_string(),
+                    "--".to_string(),
+                    "Siap".to_string(),
+                    "--".to_string(),
+                ),
+            };
+            AudioOutputUiModel {
+                backend: SharedString::from(st.backend.to_string()),
+                device_name: SharedString::from(st.device_name),
+                mode: SharedString::from(st.mode.to_string()),
+                sample_rate: SharedString::from(rate),
+                sample_format: SharedString::from(fmt),
+                channels: SharedString::from(ch),
+                connection_status: SharedString::from(if st.connected {
+                    "Terhubung"
+                } else {
+                    "Terputus"
+                }),
+                underrun_count: SharedString::from(st.underrun_count.to_string()),
+                bit_perfect_status: SharedString::from(bp),
+                conversion_status: SharedString::from(conv),
+                error_message: SharedString::from(st.last_error.unwrap_or_default()),
+            }
+        }
+        None => AudioOutputUiModel {
+            backend: SharedString::from(if mode == OutputMode::Exclusive {
+                "WASAPI Eksklusif"
+            } else {
+                "CPAL Berbagi"
+            }),
+            device_name: SharedString::from(
+                controller
+                    .settings
+                    .audio
+                    .preferred_device
+                    .as_deref()
+                    .unwrap_or("Default Sistem"),
+            ),
+            mode: SharedString::from(mode.to_string()),
+            sample_rate: SharedString::from("--"),
+            sample_format: SharedString::from("--"),
+            channels: SharedString::from("--"),
+            connection_status: SharedString::from("Siap"),
+            underrun_count: SharedString::from("0"),
+            bit_perfect_status: SharedString::from(if mode == OutputMode::Exclusive {
+                "Siap (Belum terverifikasi)"
+            } else {
+                "Tidak berlaku (Mode Berbagi)"
+            }),
+            conversion_status: SharedString::from("--"),
+            error_message: SharedString::from(""),
+        },
+    };
+    window.set_audio_output(model);
+}
+
+fn sync_queue_to_ui(window: &MainWindow, controller: &AppController) {
+    let items: Vec<QueueUiItem> = if let Ok(q) = controller.playback_ctrl.queue().lock() {
+        let cur = q.cursor();
+        q.items()
+            .iter()
+            .enumerate()
+            .map(|(idx, t)| QueueUiItem {
+                title: SharedString::from(&t.title),
+                artist: SharedString::from(&t.artist),
+                source: SharedString::from(t.provider.as_deref().unwrap_or(&t.source_id)),
+                is_current: cur == Some(idx),
+                duration_text: SharedString::from(
+                    t.duration_secs.map(format_mm_ss).unwrap_or_default(),
+                ),
+                artwork: slint::Image::default(),
+                has_artwork: false,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    window.set_queue_items(ModelRc::new(VecModel::from(items)));
+    sync_autoplay_to_ui(window, controller);
+}
+
+fn sync_autoplay_to_ui(window: &MainWindow, controller: &AppController) {
+    window.set_autoplay_enabled(controller.settings.audio.autoplay_enabled);
+    window.set_autoplay_loading(controller.autoplay_loading);
+    window.set_autoplay_error(SharedString::from(&controller.autoplay_error));
+    window.set_autoplay_seed_title(SharedString::from(&controller.autoplay_seed_title));
+    let ap_items: Vec<AutoplayUiItem> = controller
+        .autoplay_queue
+        .iter()
+        .map(|t| AutoplayUiItem {
+            title: SharedString::from(&t.title),
+            artist: SharedString::from(&t.artist),
+            duration_text: SharedString::from(
+                t.duration_secs.map(format_mm_ss).unwrap_or_default(),
+            ),
+            artwork: slint::Image::default(),
+            has_artwork: false,
+        })
+        .collect();
+    window.set_autoplay_items(ModelRc::new(VecModel::from(ap_items)));
+}
+
+/// Pure next-track selector: manual queue first, then `autoplay_queue` when `repeat_mode == 0` and `autoplay_enabled`.
+/// Returns `(selected_track, need_continuation_refill)`.
+fn select_next_track_with_autoplay(
+    queue: &mut bitchord_playback::PlaybackQueue,
+    autoplay_queue: &mut Vec<SourceTrack>,
+    repeat_mode: i32,
+    shuffle: bool,
+    autoplay_enabled: bool,
+) -> (Option<SourceTrack>, bool) {
+    if let Some(track) = queue.advance_with_repeat(repeat_mode, shuffle).cloned() {
+        return (Some(track), false);
+    }
+    if repeat_mode != 0 || !autoplay_enabled || autoplay_queue.is_empty() {
+        return (None, false);
+    }
+    let idx = if shuffle && autoplay_queue.len() > 1 {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos() as usize)
+            .unwrap_or(0);
+        nanos % autoplay_queue.len()
+    } else {
+        0
+    };
+    let next = autoplay_queue.remove(idx);
+    queue.append_and_advance(next.clone());
+    let need_refill = autoplay_queue.len() <= 5;
+    (Some(next), need_refill)
+}
+
+fn sync_lyrics_settings_to_ui(window: &MainWindow, cfg: &bitchord_settings::LyricsSettings) {
+    window.set_lyrics_lrclib_enabled(cfg.lrclib_enabled);
+    window.set_lyrics_yt_enabled(cfg.youtube_enabled);
+    window.set_lyrics_ovh_enabled(cfg.lyrics_ovh_enabled);
+    window.set_lyrics_local_enabled(cfg.local_enabled);
+    window.set_lyrics_prefer_synced(cfg.prefer_synced);
+    let labels: Vec<&str> = cfg
+        .priority_order
+        .iter()
+        .map(|id| match id.as_str() {
+            "lrclib" => "LRCLIB",
+            "youtube-music" => "YouTube Music",
+            "lyrics-ovh" => "Lyrics.ovh",
+            "local" => "Lokal",
+            other => other,
+        })
+        .collect();
+    window.set_lyrics_priority_text(SharedString::from(labels.join(" -> ")));
+    window.set_lyrics_font_size(cfg.lyrics_font_size.clamp(14.0, 34.0));
+}
+
+fn spawn_lyrics_lookup(
+    query: bitchord_lyrics::LyricsQuery,
+    service: Arc<bitchord_lyrics::LyricsService>,
+    settings: bitchord_settings::LyricsSettings,
+    force_refresh: bool,
+    rt: &Runtime,
+    weak_ui: slint::Weak<MainWindow>,
+    cancel: CancellationToken,
+) {
+    if let Some(win) = weak_ui.upgrade() {
+        win.set_lyrics_status(SharedString::from("Mencari lirik..."));
+        win.set_lyrics_instrumental(false);
+        win.set_lyrics_source_name(SharedString::from(""));
+    }
+    rt.spawn(async move {
+        let outcome = service
+            .lookup(&query, &settings, force_refresh, cancel.clone())
+            .await;
+        if cancel.is_cancelled() {
+            return;
+        }
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(win) = weak_ui.upgrade() else {
+                return;
+            };
+            match outcome {
+                bitchord_lyrics::LyricsLookupOutcome::Found(res) => {
+                    let synced = res.parsed.synced;
+                    let items: Vec<LyricLineUiItem> = res
+                        .parsed
+                        .lines
+                        .into_iter()
+                        .map(|l| LyricLineUiItem {
+                            text: SharedString::from(if l.text.is_empty() {
+                                "• • •".to_string()
+                            } else {
+                                l.text
+                            }),
+                            start_secs: l.time_ms as f32 / 1000.0,
+                            has_timestamp: synced,
+                            is_active: false,
+                        })
+                        .collect();
+                    win.set_lyrics_lines(ModelRc::new(VecModel::from(items)));
+                    win.set_lyrics_synced(synced);
+                    win.set_lyrics_instrumental(res.instrumental);
+                    win.set_lyrics_source_name(SharedString::from(res.source_name));
+                    win.set_active_lyric_index(-1);
+                    win.set_lyrics_status(SharedString::from(if res.instrumental {
+                        "Lagu instrumental"
+                    } else if synced {
+                        "Lirik tersinkron"
+                    } else {
+                        "Lirik tidak tersinkron"
+                    }));
+                }
+                bitchord_lyrics::LyricsLookupOutcome::NotFound => {
+                    win.set_lyrics_lines(ModelRc::new(VecModel::from(
+                        Vec::<LyricLineUiItem>::new(),
+                    )));
+                    win.set_lyrics_synced(false);
+                    win.set_lyrics_instrumental(false);
+                    win.set_lyrics_source_name(SharedString::from(""));
+                    win.set_active_lyric_index(-1);
+                    win.set_lyrics_status(SharedString::from(
+                        "Lirik tidak tersedia untuk lagu ini.",
+                    ));
+                }
+                bitchord_lyrics::LyricsLookupOutcome::Cancelled => {}
+            }
+        });
+    });
+}
+
+struct UiMotionCoordinator {
+    fullscreen_spring: DampedSpring,
+    ambient: AmbientColorAnimator,
+    mesh_phase: f32,
+    eq_phase: f32,
+    reduced_motion: bool,
+    page_tween: TimedTween,
+    page_stagger_ms: f32,
+    search_tween: TimedTween,
+    search_stagger_ms: f32,
+    search_open: bool,
+    track_tween: TimedTween,
+    last_track_title: String,
+    fav_burst_tween: TimedTween,
+    toast_tween: TimedTween,
+    toast_hold_secs: f32,
+    toast_dismissing: bool,
+    progress_interp: ProgressInterpolator,
+    last_tick: Option<Instant>,
+    timer: slint::Timer,
+    drift_timer: slint::Timer,
+    weak_ui: Option<slint::Weak<MainWindow>>,
+    mini_ui: Option<slint::Weak<MiniPlayerWindow>>,
+}
+
+impl Default for UiMotionCoordinator {
+    fn default() -> Self {
+        Self {
+            fullscreen_spring: DampedSpring::new(0.0, SpringParams::sheet()),
+            ambient: AmbientColorAnimator::new(AmbientRgb::DEFAULT_DARK),
+            mesh_phase: 0.0,
+            eq_phase: 0.0,
+            reduced_motion: false,
+            page_tween: TimedTween::settled(0.30),
+            page_stagger_ms: 500.0,
+            search_tween: TimedTween::settled(0.20),
+            search_stagger_ms: 500.0,
+            search_open: false,
+            track_tween: TimedTween::settled(0.30),
+            last_track_title: String::new(),
+            fav_burst_tween: TimedTween::settled(0.35),
+            toast_tween: TimedTween::settled(0.25),
+            toast_hold_secs: 0.0,
+            toast_dismissing: false,
+            progress_interp: ProgressInterpolator::default(),
+            last_tick: None,
+            timer: slint::Timer::default(),
+            drift_timer: slint::Timer::default(),
+            weak_ui: None,
+            mini_ui: None,
+        }
+    }
+}
+
+fn sync_active_lyric(win: &MainWindow, mini: Option<&MiniPlayerWindow>, elapsed_secs: f32) {
+    let model = win.get_lyrics_lines();
+    let mut active_idx: i32 = -1;
+    let mut active_text = String::new();
+    if let Some(vm) = model.as_any().downcast_ref::<VecModel<LyricLineUiItem>>() {
+        for i in 0..vm.row_count() {
+            if let Some(row) = vm.row_data(i)
+                && row.has_timestamp
+                && row.start_secs <= elapsed_secs + 0.15
+            {
+                active_idx = i as i32;
+                active_text = row.text.to_string();
+            }
+        }
+        for i in 0..vm.row_count() {
+            if let Some(mut row) = vm.row_data(i) {
+                let should_be_active = (i as i32) == active_idx;
+                if row.is_active != should_be_active {
+                    row.is_active = should_be_active;
+                    vm.set_row_data(i, row);
+                }
+            }
+        }
+    }
+    if win.get_active_lyric_index() != active_idx {
+        win.set_active_lyric_index(active_idx);
+    }
+    if let Some(m) = mini
+        && m.window().is_visible()
+    {
+        m.set_track_title(win.get_track_title());
+        m.set_track_subtitle(win.get_track_subtitle());
+        m.set_is_playing(win.get_is_playing());
+        m.set_progress(win.get_progress());
+        m.set_elapsed_text(win.get_elapsed_text());
+        m.set_duration_text(win.get_duration_text());
+        m.set_track_artwork(win.get_track_artwork());
+        m.set_ambient_artwork(win.get_ambient_artwork());
+        m.set_has_track_artwork(win.get_has_track_artwork());
+        if m.get_active_lyric_text().as_str() != active_text {
+            m.set_active_lyric_text(SharedString::from(active_text));
+        }
+    }
+}
+
+#[cfg(windows)]
+fn detect_os_reduced_motion() -> bool {
+    unsafe extern "system" {
+        fn SystemParametersInfoW(
+            ui_action: u32,
+            ui_param: u32,
+            pv_param: *mut i32,
+            f_win_ini: u32,
+        ) -> i32;
+    }
+    const SPI_GETCLIENTAREAANIMATION: u32 = 0x1042;
+    let mut enabled: i32 = 1;
+    let ok = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &mut enabled, 0) };
+    ok != 0 && enabled == 0
+}
+
+#[cfg(not(windows))]
+fn detect_os_reduced_motion() -> bool {
+    false
+}
+
+thread_local! {
+    static UI_MOTION: RefCell<UiMotionCoordinator> = RefCell::new(UiMotionCoordinator::default());
+}
+
+fn greeting_for_hour(hour: u16) -> &'static str {
+    match hour % 24 {
+        4..=10 => "Selamat pagi",
+        11..=14 => "Selamat siang",
+        15..=17 => "Selamat sore",
+        _ => "Selamat malam",
+    }
+}
+
+#[cfg(windows)]
+fn current_local_hour() -> u16 {
+    #[repr(C)]
+    #[derive(Default)]
+    struct SysTime {
+        year: u16,
+        month: u16,
+        day_of_week: u16,
+        day: u16,
+        hour: u16,
+        minute: u16,
+        second: u16,
+        milliseconds: u16,
+    }
+    unsafe extern "system" {
+        fn GetLocalTime(lp_system_time: *mut SysTime);
+    }
+    let mut st = SysTime::default();
+    unsafe {
+        GetLocalTime(&mut st);
+    }
+    st.hour
+}
+
+#[cfg(not(windows))]
+fn current_local_hour() -> u16 {
+    9
+}
+
+fn current_local_greeting() -> &'static str {
+    greeting_for_hour(current_local_hour())
+}
+
+fn push_mesh_frame(st: &mut UiMotionCoordinator, win: &MainWindow) {
+    let primary = st.ambient.current();
+    win.global::<ThemeTokens>()
+        .set_ambient_tint(primary.to_slint_color(255));
+}
+
+fn init_ui_motion(window: &MainWindow) {
+    let reduced = detect_os_reduced_motion();
+    window.global::<ThemeTokens>().set_reduced_motion(reduced);
+    UI_MOTION.with(|m| {
+        let mut guard = m.borrow_mut();
+        guard.reduced_motion = reduced;
+        guard.weak_ui = Some(window.as_weak());
+        push_mesh_frame(&mut guard, window);
+        // Low-overhead skeleton shimmer timer only when Beranda feed or search is loading.
+        guard.drift_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(90),
+            || {
+                UI_MOTION.with(|m_inner| {
+                    let mut st = m_inner.borrow_mut();
+                    if st.timer.running() {
+                        return;
+                    }
+                    let Some(weak) = st.weak_ui.clone() else {
+                        return;
+                    };
+                    let Some(win) = weak.upgrade() else {
+                        return;
+                    };
+                    if !win.window().is_visible() {
+                        return;
+                    }
+                    let feed_empty = (win.get_home_featured().row_count() == 0
+                        && win.get_home_listen_again().row_count() == 0
+                        && win.get_active_route().as_str() == "listen-now"
+                        && win.get_search_query().is_empty())
+                        || win.get_search_loading();
+                    if feed_empty {
+                        st.mesh_phase += 0.09;
+                        let shimmer = 0.5 + 0.5 * (st.mesh_phase * 2.1).sin();
+                        win.global::<ThemeTokens>().set_shimmer_phase(shimmer);
+                    }
+                });
+            },
+        );
+    });
+}
+
+fn ensure_motion_timer_running() {
+    let should_start = UI_MOTION.with(|m| {
+        let mut guard = m.borrow_mut();
+        let active = !guard.fullscreen_spring.is_settled()
+            || guard.ambient.is_active()
+            || guard.page_tween.active
+            || guard.page_stagger_ms < 500.0
+            || guard.search_tween.active
+            || guard.search_stagger_ms < 500.0
+            || guard.track_tween.active
+            || guard.fav_burst_tween.active
+            || guard.toast_tween.active
+            || guard.toast_hold_secs > 0.0
+            || guard.progress_interp.is_playing;
+        if !active || guard.timer.running() {
+            return false;
+        }
+        guard.last_tick = Some(Instant::now());
+        true
+    });
+    if !should_start {
+        return;
+    }
+    UI_MOTION.with(|m| {
+        let guard = m.borrow();
+        guard.timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(12),
+            || {
+                UI_MOTION.with(|m_inner| {
+                    let mut st = m_inner.borrow_mut();
+                    let now = Instant::now();
+                    let dt = st
+                        .last_tick
+                        .map(|t| now.saturating_duration_since(t).as_secs_f32())
+                        .unwrap_or(1.0 / 60.0);
+                    st.last_tick = Some(now);
+                    st.mesh_phase += dt;
+
+                    let fs_active = st.fullscreen_spring.step(dt);
+                    let amb_active = st.ambient.step(dt);
+                    let page_active = st.page_tween.step(dt);
+                    let stagger_active = st.page_stagger_ms < 500.0;
+                    if stagger_active {
+                        st.page_stagger_ms = (st.page_stagger_ms + dt * 1000.0).min(500.0);
+                    }
+                    let search_active = st.search_tween.step(dt);
+                    let search_stagger_active = st.search_stagger_ms < 500.0;
+                    if search_stagger_active {
+                        st.search_stagger_ms = (st.search_stagger_ms + dt * 1000.0).min(500.0);
+                    }
+                    let track_active = st.track_tween.step(dt);
+                    let fav_active = st.fav_burst_tween.step(dt);
+
+                    let mut toast_active = st.toast_tween.step(dt);
+                    if !toast_active && st.toast_hold_secs > 0.0 {
+                        st.toast_hold_secs = (st.toast_hold_secs - dt).max(0.0);
+                        toast_active = true;
+                        if st.toast_hold_secs <= 0.0 {
+                            st.toast_dismissing = true;
+                            let dur = if st.reduced_motion { 0.10 } else { 0.20 };
+                            st.toast_tween.restart(dur);
+                        }
+                    }
+
+                    let playing = st.progress_interp.is_playing;
+                    if playing {
+                        st.eq_phase = (st.eq_phase + dt * 1.65).fract();
+                    }
+                    let next_progress = st.progress_interp.step(dt);
+
+                    if let Some(weak) = st.weak_ui.clone()
+                        && let Some(win) = weak.upgrade()
+                    {
+                        win.set_fullscreen_morph(st.fullscreen_spring.value.clamp(0.0, 1.0));
+                        win.set_page_motion(st.page_tween.eased());
+                        win.set_page_stagger_ms(st.page_stagger_ms);
+                        let sm = if st.search_open {
+                            st.search_tween.eased()
+                        } else {
+                            1.0 - st.search_tween.eased()
+                        };
+                        win.set_search_motion(sm.clamp(0.0, 1.0));
+                        win.set_search_stagger_ms(st.search_stagger_ms);
+                        win.set_track_transition(st.track_tween.eased());
+                        win.set_fav_burst_progress(if st.fav_burst_tween.active {
+                            st.fav_burst_tween.linear()
+                        } else {
+                            0.0
+                        });
+                        let toast_p = if st.toast_dismissing {
+                            1.0 - st.toast_tween.eased()
+                        } else if st.toast_hold_secs > 0.0 || st.toast_tween.active {
+                            st.toast_tween.eased()
+                        } else {
+                            0.0
+                        };
+                        win.set_toast_progress(toast_p.clamp(0.0, 1.0));
+                        if playing {
+                            win.set_progress(next_progress);
+                            win.global::<ThemeTokens>().set_eq_bar_phase(st.eq_phase);
+                            let elapsed_est =
+                                next_progress * st.progress_interp.duration_secs.max(0.0);
+                            let mini_opt = st.mini_ui.as_ref().and_then(|w| w.upgrade());
+                            sync_active_lyric(&win, mini_opt.as_ref(), elapsed_est);
+                        }
+                        if amb_active || fs_active {
+                            push_mesh_frame(&mut st, &win);
+                        }
+                    }
+
+                    if !fs_active
+                        && !amb_active
+                        && !page_active
+                        && !stagger_active
+                        && !search_active
+                        && !search_stagger_active
+                        && !track_active
+                        && !fav_active
+                        && !toast_active
+                        && !playing
+                    {
+                        st.timer.stop();
+                        st.last_tick = None;
+                    }
+                });
+            },
+        );
+    });
+}
+
+fn trigger_mesh_refresh() {
+    UI_MOTION.with(|m| {
+        let mut st = m.borrow_mut();
+        if let Some(weak) = st.weak_ui.clone()
+            && let Some(win) = weak.upgrade()
+        {
+            push_mesh_frame(&mut st, &win);
+        }
+    });
+}
+
+fn trigger_fullscreen_spring(open: bool) {
+    UI_MOTION.with(|m| {
+        let mut guard = m.borrow_mut();
+        // Open: ~400ms ease-out/sheet, Close: faster ~300ms downward return
+        guard.fullscreen_spring.params = if guard.reduced_motion {
+            SpringParams {
+                stiffness: 900.0,
+                damping: 60.0,
+                rest_epsilon: 0.002,
+            }
+        } else if open {
+            SpringParams::sheet()
+        } else {
+            SpringParams {
+                stiffness: 340.0,
+                damping: 36.8,
+                rest_epsilon: 0.001,
+            }
+        };
+        guard
+            .fullscreen_spring
+            .set_target(if open { 1.0 } else { 0.0 });
+    });
+    ensure_motion_timer_running();
+}
+
+fn trigger_page_transition() {
+    UI_MOTION.with(|m| {
+        let mut guard = m.borrow_mut();
+        let dur = if guard.reduced_motion { 0.10 } else { 0.30 };
+        guard.page_tween.restart(dur);
+        guard.page_stagger_ms = if guard.reduced_motion { 500.0 } else { 0.0 };
+    });
+    ensure_motion_timer_running();
+}
+
+fn trigger_search_transition(open: bool) {
+    UI_MOTION.with(|m| {
+        let mut guard = m.borrow_mut();
+        if guard.search_open == open {
+            if open {
+                guard.search_stagger_ms = if guard.reduced_motion { 500.0 } else { 0.0 };
+            }
+            return;
+        }
+        guard.search_open = open;
+        let dur = if guard.reduced_motion {
+            0.10
+        } else if open {
+            0.20
+        } else {
+            0.12
+        };
+        guard.search_tween.restart(dur);
+        guard.search_stagger_ms = if guard.reduced_motion || !open {
+            500.0
+        } else {
+            0.0
+        };
+    });
+    ensure_motion_timer_running();
+}
+
+fn sync_playback_motion_snapshot(title: &str, progress: f32, duration_secs: f32, is_playing: bool) {
+    let mut track_changed = false;
+    UI_MOTION.with(|m| {
+        let mut guard = m.borrow_mut();
+        guard
+            .progress_interp
+            .sync_snapshot(progress, duration_secs, is_playing);
+        if !title.is_empty() && guard.last_track_title != title {
+            if !guard.last_track_title.is_empty() {
+                let dur = if guard.reduced_motion { 0.10 } else { 0.30 };
+                guard.track_tween.restart(dur);
+                track_changed = true;
+            }
+            guard.last_track_title = title.to_string();
+        }
+    });
+    if is_playing || track_changed {
+        ensure_motion_timer_running();
+    }
+}
+
+fn trigger_fav_burst() {
+    UI_MOTION.with(|m| {
+        let mut guard = m.borrow_mut();
+        let dur = if guard.reduced_motion { 0.10 } else { 0.35 };
+        guard.fav_burst_tween.restart(dur);
+    });
+    ensure_motion_timer_running();
+}
+
+fn trigger_toast(window: &MainWindow, msg: &str) {
+    window.set_toast_message(SharedString::from(msg));
+    UI_MOTION.with(|m| {
+        let mut guard = m.borrow_mut();
+        let dur = if guard.reduced_motion { 0.10 } else { 0.25 };
+        guard.toast_dismissing = false;
+        guard.toast_hold_secs = 2.2;
+        guard.toast_tween.restart(dur);
+    });
+    ensure_motion_timer_running();
+}
+
+fn trigger_ambient_color(rgb: AmbientRgb) {
+    UI_MOTION.with(|m| {
+        let mut guard = m.borrow_mut();
+        guard.ambient.transition_to(rgb);
+    });
+    ensure_motion_timer_running();
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_track_artwork_load(
+    query: crate::artwork_loader::ArtworkMetadataQuery,
+    pipeline: ArtworkPipeline,
+    rt: &Runtime,
+    weak_ui: slint::Weak<MainWindow>,
+    cancel: CancellationToken,
+) {
+    if let Some(win) = weak_ui.upgrade() {
+        if win.get_has_track_artwork() {
+            win.set_prev_track_artwork(win.get_track_artwork());
+            win.set_has_prev_track_artwork(true);
+        }
+        win.set_has_track_artwork(false);
+        win.set_ambient_artwork(slint::Image::default());
+    }
+    trigger_ambient_color(AmbientRgb::DEFAULT_DARK);
+    rt.spawn(async move {
+        if let Ok(resolved) = pipeline
+            .resolve_high_res(&query, 1000, cancel.clone())
+            .await
+        {
+            if cancel.is_cancelled() {
+                return;
+            }
+            tracing::debug!(
+                source = %resolved.source_name,
+                high_res = resolved.is_high_res,
+                width = resolved.decoded.width,
+                height = resolved.decoded.height,
+                "Resolved track artwork"
+            );
+            let ambient = resolved.decoded.extract_ambient_rgb();
+            let decoded = resolved.decoded;
+            let _ = slint::invoke_from_event_loop(move || {
+                if cancel.is_cancelled() {
+                    return;
+                }
+                if let Some(win) = weak_ui.upgrade() {
+                    let img = decoded.to_slint_image();
+                    let amb_img = decoded.to_blurred_ambient_image();
+                    win.set_track_artwork(img);
+                    win.set_ambient_artwork(amb_img);
+                    win.set_has_track_artwork(true);
+                }
+                trigger_ambient_color(ambient);
+            });
+        }
+    });
+}
+
+fn spawn_search_artwork_loads(
+    tracks: &[SourceTrack],
+    pipeline: ArtworkPipeline,
+    rt: &Runtime,
+    weak_ui: slint::Weak<MainWindow>,
+    cancel: CancellationToken,
+) {
+    for (idx, track) in tracks.iter().take(24).enumerate() {
+        let Some(url) = track.artwork_url.clone().filter(|u| !u.trim().is_empty()) else {
+            continue;
+        };
+        let pip = pipeline.clone();
+        let w = weak_ui.clone();
+        let c = cancel.clone();
+        rt.spawn(async move {
+            if let Ok(decoded) = pip.fetch_and_decode_sized(&url, 226, c.clone()).await {
+                if c.is_cancelled() {
+                    return;
+                }
+                let _ = slint::invoke_from_event_loop(move || {
+                    if c.is_cancelled() {
+                        return;
+                    }
+                    if let Some(win) = w.upgrade() {
+                        let model = win.get_search_results();
+                        if let Some(vec_model) =
+                            model.as_any().downcast_ref::<VecModel<SearchResultItem>>()
+                            && let Some(mut row) = vec_model.row_data(idx)
+                        {
+                            row.artwork = decoded.to_slint_image();
+                            row.has_artwork = true;
+                            vec_model.set_row_data(idx, row);
+                        }
+                    }
+                });
+            }
+        });
+    }
+}
+
+#[derive(Clone)]
+struct HomeShelfData {
+    title: String,
+    category: String,
+    tracks: Vec<SourceTrack>,
+}
+
+#[derive(Clone)]
+struct CachedHomeFeed {
+    fetched_at: Instant,
+    shelves: Vec<HomeShelfData>,
+    liked: Vec<SourceTrack>,
+    continuation: Option<String>,
+}
+
+#[derive(Default)]
+struct HomeContinuationState {
+    token: Option<String>,
+    loading: bool,
+    seen_keys: std::collections::HashSet<String>,
+}
+
+static HOME_FEED_CACHE: std::sync::OnceLock<Mutex<Option<CachedHomeFeed>>> =
+    std::sync::OnceLock::new();
+
+static HOME_CONTINUATION_STATE: std::sync::OnceLock<Mutex<HomeContinuationState>> =
+    std::sync::OnceLock::new();
+
+const HOME_CACHE_TTL: Duration = Duration::from_secs(12 * 60);
+
+fn classify_home_shelf_category(title: &str) -> &'static str {
+    let lower = title.to_lowercase();
+    if lower.contains("album") || lower.contains("rilis") || lower.contains("release") {
+        "album"
+    } else if lower.contains("playlist") || lower.contains("mix") || lower.contains("daftar") {
+        "playlist"
+    } else {
+        "music"
+    }
+}
+
+fn stored_track_to_source(st: &bitchord_storage::StoredTrack) -> SourceTrack {
+    let kind = match st.source_kind.as_str() {
+        "Local" | "local" => bitchord_streaming::SourceKind::Local,
+        "Addon" | "addon" => bitchord_streaming::SourceKind::Addon,
+        _ => bitchord_streaming::SourceKind::YouTubeMusic,
+    };
+    SourceTrack {
+        source_id: st.source_id.clone(),
+        source_kind: kind,
+        track_id: st.external_id.clone(),
+        track_key: st.track_key.clone(),
+        title: st.title.clone(),
+        artist: st.artist.clone(),
+        album: st.album.clone(),
+        duration_secs: st.duration_secs,
+        artwork_url: st.artwork_key.clone(),
+        format_hint: None,
+        quality_hint: None,
+        provider: Some(if kind == bitchord_streaming::SourceKind::YouTubeMusic {
+            "YouTube Music".to_string()
+        } else {
+            st.source_id.clone()
+        }),
+        is_atmos: false,
+        is_hi_res: false,
+        fallback_stream_url: None,
+    }
+}
+
+fn innertube_track_to_source(
+    trk: bitchord_streaming::youtube::InnertubeTrack,
+    default_album: &str,
+) -> SourceTrack {
+    let key = format!("src:youtube-music::{}", trk.video_id);
+    SourceTrack {
+        source_id: "youtube-music".into(),
+        source_kind: bitchord_streaming::SourceKind::YouTubeMusic,
+        track_id: trk.video_id,
+        track_key: key,
+        title: trk.title,
+        artist: if trk.artists.is_empty() {
+            "YouTube Music".to_string()
+        } else {
+            trk.artists.join(", ")
+        },
+        album: trk.album.unwrap_or_else(|| default_album.to_string()),
+        duration_secs: trk.duration_secs,
+        artwork_url: trk.thumbnail_url,
+        format_hint: None,
+        quality_hint: None,
+        provider: Some("YouTube Music".into()),
+        is_atmos: false,
+        is_hi_res: false,
+        fallback_stream_url: None,
+    }
+}
+
+fn push_unique_yt_track(
+    out: &mut Vec<SourceTrack>,
+    trk: bitchord_streaming::youtube::InnertubeTrack,
+    default_album: &str,
+) {
+    let src = innertube_track_to_source(trk, default_album);
+    if !out.iter().any(|t| t.track_key == src.track_key) {
+        out.push(src);
+    }
+}
+
+fn dedupe_home_shelves(
+    raw_shelves: Vec<HomeShelfData>,
+    seen_keys: &mut std::collections::HashSet<String>,
+) -> Vec<HomeShelfData> {
+    let mut out = Vec::new();
+    for shelf in raw_shelves {
+        let mut unique_tracks = Vec::new();
+        for trk in shelf.tracks {
+            if seen_keys.insert(trk.track_key.clone()) {
+                unique_tracks.push(trk);
+            }
+        }
+        if !unique_tracks.is_empty() {
+            out.push(HomeShelfData {
+                title: shelf.title,
+                category: shelf.category,
+                tracks: unique_tracks,
+            });
+        }
+    }
+    out
+}
+
+fn home_shelves_to_ui(shelves: &[HomeShelfData]) -> ModelRc<HomeShelfUiItem> {
+    let rows: Vec<HomeShelfUiItem> = shelves
+        .iter()
+        .map(|s| HomeShelfUiItem {
+            title: SharedString::from(&s.title),
+            category: SharedString::from(&s.category),
+            items: source_tracks_to_ui(&s.tracks),
+        })
+        .collect();
+    ModelRc::new(VecModel::from(rows))
+}
+
+struct HomeShelvesUpdate {
+    shelves: Vec<HomeShelfData>,
+    liked_tracks: Vec<SourceTrack>,
+    continuation: Option<String>,
+    error_msg: String,
+    append_mode: bool,
+}
+
+fn apply_home_shelves_to_ui(
+    ctrl_arc: &Arc<Mutex<AppController>>,
+    weak_ui: &slint::Weak<MainWindow>,
+    art_pipeline: ArtworkPipeline,
+    update: HomeShelvesUpdate,
+) {
+    let HomeShelvesUpdate {
+        shelves,
+        liked_tracks,
+        continuation,
+        error_msg,
+        append_mode,
+    } = update;
+    let mut art_targets: Vec<(String, String)> = Vec::new();
+    for shelf in &shelves {
+        for t in &shelf.tracks {
+            if let Some(u) = t.artwork_url.clone()
+                && !art_targets.iter().any(|(k, _)| k == &t.track_key)
+            {
+                art_targets.push((t.track_key.clone(), u));
+            }
+        }
+    }
+    for t in liked_tracks.iter().take(12) {
+        if let Some(u) = t.artwork_url.clone()
+            && !art_targets.iter().any(|(k, _)| k == &t.track_key)
+        {
+            art_targets.push((t.track_key.clone(), u));
+        }
+    }
+
+    let (featured, rilis_terbaru, lagu_teratas, hits, display_shelves) = if append_mode {
+        (
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            shelves.clone(),
+        )
+    } else {
+        let mut featured_pool: Vec<SourceTrack> = Vec::new();
+        let mut rilis_pool: Vec<SourceTrack> = Vec::new();
+        let mut hits_pool: Vec<SourceTrack> = Vec::new();
+        let mut top_songs: Vec<SourceTrack> = Vec::new();
+        let mut remaining_shelves: Vec<HomeShelfData> = Vec::new();
+
+        for (idx, shelf) in shelves.iter().enumerate() {
+            let lower = shelf.title.to_lowercase();
+            if rilis_pool.is_empty()
+                && (lower.contains("rilis") || lower.contains("new release") || idx == 1)
+            {
+                rilis_pool = shelf.tracks.clone();
+                continue;
+            }
+            if featured_pool.is_empty() && (shelf.category == "album" || idx == 0) {
+                featured_pool = shelf.tracks.clone();
+                if idx == 0 {
+                    remaining_shelves.push(shelf.clone());
+                }
+                continue;
+            }
+            if hits_pool.is_empty() && shelf.category == "playlist" {
+                hits_pool = shelf.tracks.clone();
+            }
+            remaining_shelves.push(shelf.clone());
+        }
+
+        for shelf in &shelves {
+            for t in &shelf.tracks {
+                if !rilis_pool.iter().any(|r| r.track_key == t.track_key)
+                    && !top_songs.iter().any(|s| s.track_key == t.track_key)
+                {
+                    top_songs.push(t.clone());
+                }
+                if top_songs.len() >= 8 {
+                    break;
+                }
+            }
+            if top_songs.len() >= 8 {
+                break;
+            }
+        }
+
+        if featured_pool.is_empty() {
+            featured_pool = shelves
+                .first()
+                .map(|s| s.tracks.clone())
+                .unwrap_or_default();
+        }
+        if rilis_pool.is_empty() {
+            rilis_pool = shelves
+                .get(1)
+                .or_else(|| shelves.first())
+                .map(|s| s.tracks.clone())
+                .unwrap_or_default();
+        }
+        if hits_pool.is_empty() {
+            hits_pool = shelves.last().map(|s| s.tracks.clone()).unwrap_or_default();
+        }
+
+        (
+            featured_pool,
+            rilis_pool,
+            top_songs,
+            hits_pool,
+            remaining_shelves,
+        )
+    };
+
+    let ctrl_for_map = Arc::clone(ctrl_arc);
+    let weak_for_ui = weak_ui.clone();
+    let liked_for_ui = liked_tracks.clone();
+    let has_more = continuation.is_some();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Ok(mut st) = ctrl_for_map.lock() {
+            for t in shelves
+                .iter()
+                .flat_map(|s| s.tracks.iter())
+                .chain(liked_for_ui.iter())
+            {
+                st.sources
+                    .home_tracks
+                    .insert(t.track_key.clone(), t.clone());
+            }
+        }
+        if let Some(win) = weak_for_ui.upgrade() {
+            win.set_home_loading(false);
+            win.set_home_continuation_loading(false);
+            win.set_home_has_more(has_more);
+            if !error_msg.is_empty() {
+                win.set_home_error(SharedString::from(error_msg));
+            }
+            if append_mode {
+                let existing = win.get_home_shelves();
+                if let Some(vm) = existing
+                    .as_any()
+                    .downcast_ref::<VecModel<HomeShelfUiItem>>()
+                {
+                    for s in &display_shelves {
+                        vm.push(HomeShelfUiItem {
+                            title: SharedString::from(&s.title),
+                            category: SharedString::from(&s.category),
+                            items: source_tracks_to_ui(&s.tracks),
+                        });
+                    }
+                } else {
+                    win.set_home_shelves(home_shelves_to_ui(&display_shelves));
+                }
+            } else {
+                if !featured.is_empty() || !rilis_terbaru.is_empty() || !display_shelves.is_empty()
+                {
+                    win.set_home_featured(source_tracks_to_ui(&featured));
+                    win.set_home_listen_again(source_tracks_to_ui(&rilis_terbaru));
+                    win.set_home_for_you(source_tracks_to_ui(&lagu_teratas));
+                    win.set_home_hits(source_tracks_to_ui(&hits));
+                    win.set_home_shelves(home_shelves_to_ui(&display_shelves));
+                }
+                if !liked_for_ui.is_empty() {
+                    win.set_home_liked(source_tracks_to_ui(&liked_for_ui));
+                }
+            }
+        }
+    });
+
+    // HD grayscale Hero banner load for featured[0] on initial load
+    if !append_mode && let Some((_, hero_url)) = art_targets.first() {
+        let pip = art_pipeline.clone();
+        let w = weak_ui.clone();
+        let url = hero_url.clone();
+        tokio::spawn(async move {
+            if let Ok(decoded) = pip
+                .fetch_and_decode_sized(&url, 1200, CancellationToken::new())
+                .await
+            {
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(win) = w.upgrade() {
+                        win.set_home_hero_artwork(decoded.to_grayscale_hero_image());
+                        win.set_has_home_hero_artwork(true);
+                    }
+                });
+            }
+        });
+    }
+
+    for (key, url) in art_targets {
+        let pip = art_pipeline.clone();
+        let w = weak_ui.clone();
+        tokio::spawn(async move {
+            if let Ok(decoded) = pip
+                .fetch_and_decode_sized(&url, 544, CancellationToken::new())
+                .await
+            {
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(win) = w.upgrade() {
+                        let img = decoded.to_slint_image();
+                        for model in [
+                            win.get_home_featured(),
+                            win.get_home_listen_again(),
+                            win.get_home_for_you(),
+                            win.get_home_hits(),
+                            win.get_home_liked(),
+                        ] {
+                            if let Some(vm) =
+                                model.as_any().downcast_ref::<VecModel<SearchResultItem>>()
+                            {
+                                for i in 0..vm.row_count() {
+                                    if let Some(mut row) = vm.row_data(i)
+                                        && row.track_key.as_str() == key
+                                    {
+                                        row.artwork = img.clone();
+                                        row.has_artwork = true;
+                                        vm.set_row_data(i, row);
+                                    }
+                                }
+                            }
+                        }
+                        let shelves_rc = win.get_home_shelves();
+                        if let Some(shelves_vm) = shelves_rc
+                            .as_any()
+                            .downcast_ref::<VecModel<HomeShelfUiItem>>()
+                        {
+                            for s_idx in 0..shelves_vm.row_count() {
+                                if let Some(shelf_row) = shelves_vm.row_data(s_idx)
+                                    && let Some(items_vm) = shelf_row
+                                        .items
+                                        .as_any()
+                                        .downcast_ref::<VecModel<SearchResultItem>>()
+                                {
+                                    for i in 0..items_vm.row_count() {
+                                        if let Some(mut row) = items_vm.row_data(i)
+                                            && row.track_key.as_str() == key
+                                        {
+                                            row.artwork = img.clone();
+                                            row.has_artwork = true;
+                                            items_vm.set_row_data(i, row);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+        });
+    }
+}
+
+fn spawn_home_feed_load(
+    ctrl_arc: Arc<Mutex<AppController>>,
+    weak_ui: slint::Weak<MainWindow>,
+    force_refresh: bool,
+) {
+    let (
+        rt,
+        yt_enabled,
+        proxy_router,
+        yt_auth,
+        art_pipeline,
+        db_history,
+        db_liked,
+        db_playlist_tracks,
+    ) = {
+        let st = ctrl_arc.lock().unwrap();
+        let history: Vec<SourceTrack> = st
+            .db
+            .query_recently_played(16)
+            .unwrap_or_default()
+            .iter()
+            .map(stored_track_to_source)
+            .collect();
+        let liked: Vec<SourceTrack> = st
+            .db
+            .query_favorites(16, 0)
+            .unwrap_or_default()
+            .iter()
+            .map(stored_track_to_source)
+            .collect();
+        let mut pl_tracks: Vec<SourceTrack> = Vec::new();
+        if let Ok(playlists) = st.db.list_playlists() {
+            for pl in playlists.into_iter().take(3) {
+                if let Ok(pts) = st.db.get_playlist_tracks(pl.id) {
+                    for pt in pts.into_iter().take(6) {
+                        let src = stored_track_to_source(&pt);
+                        if !pl_tracks.iter().any(|t| t.track_key == src.track_key) {
+                            pl_tracks.push(src);
+                        }
+                    }
+                }
+            }
+        }
+        (
+            Arc::clone(&st.runtime),
+            st.settings.sources.youtube_music_enabled,
+            Arc::clone(&st.sources.proxy_router),
+            Arc::clone(&st.sources.yt_auth),
+            st.artwork_pipeline.clone(),
+            history,
+            liked,
+            pl_tracks,
+        )
+    };
+
+    if !force_refresh {
+        let cache = HOME_FEED_CACHE.get_or_init(|| Mutex::new(None));
+        if let Ok(guard) = cache.lock()
+            && let Some(cached) = guard.as_ref()
+            && cached.fetched_at.elapsed() < HOME_CACHE_TTL
+        {
+            let shelves = cached.shelves.clone();
+            let liked = cached.liked.clone();
+            let cont = cached.continuation.clone();
+            let c = Arc::clone(&ctrl_arc);
+            let w = weak_ui.clone();
+            let p = art_pipeline.clone();
+            rt.spawn(async move {
+                apply_home_shelves_to_ui(
+                    &c,
+                    &w,
+                    p,
+                    HomeShelvesUpdate {
+                        shelves,
+                        liked_tracks: liked,
+                        continuation: cont,
+                        error_msg: String::new(),
+                        append_mode: false,
+                    },
+                );
+            });
+            return;
+        }
+    }
+
+    if let Some(win) = weak_ui.upgrade() {
+        win.set_home_loading(true);
+        win.set_home_error(SharedString::default());
+    }
+
+    if !yt_enabled {
+        let mut seen = std::collections::HashSet::new();
+        let mut raw = Vec::new();
+        if !db_history.is_empty() {
+            raw.push(HomeShelfData {
+                title: "Riwayat Putar".to_string(),
+                category: "music".to_string(),
+                tracks: db_history,
+            });
+        }
+        if !db_liked.is_empty() {
+            raw.push(HomeShelfData {
+                title: "Lagu yang Disukai".to_string(),
+                category: "music".to_string(),
+                tracks: db_liked.clone(),
+            });
+        }
+        if !db_playlist_tracks.is_empty() {
+            raw.push(HomeShelfData {
+                title: "Playlist Kamu".to_string(),
+                category: "playlist".to_string(),
+                tracks: db_playlist_tracks,
+            });
+        }
+        let deduped = dedupe_home_shelves(raw, &mut seen);
+        let c = Arc::clone(&ctrl_arc);
+        let w = weak_ui.clone();
+        let p = art_pipeline.clone();
+        rt.spawn(async move {
+            apply_home_shelves_to_ui(
+                &c,
+                &w,
+                p,
+                HomeShelvesUpdate {
+                    shelves: deduped,
+                    liked_tracks: db_liked,
+                    continuation: None,
+                    error_msg: String::new(),
+                    append_mode: false,
+                },
+            );
+        });
+        return;
+    }
+
+    rt.spawn(async move {
+        let client = bitchord_streaming::youtube::InnertubeClient::new(proxy_router, yt_auth.clone());
+        let is_auth = yt_auth.snapshot().cookie.is_some();
+        let mut raw_shelves: Vec<HomeShelfData> = Vec::new();
+        let mut liked_tracks: Vec<SourceTrack> = db_liked;
+        let mut home_err = String::new();
+        let mut continuation: Option<String> = None;
+
+        match client.browse_home(CancellationToken::new()).await {
+            Ok(home) => {
+                continuation = home.continuation.clone();
+                for shelf in home.shelves {
+                    let title = if shelf.title.trim().is_empty() {
+                        "Rekomendasi".to_string()
+                    } else {
+                        shelf.title.clone()
+                    };
+                    let category = classify_home_shelf_category(&title).to_string();
+                    let tracks: Vec<SourceTrack> = shelf
+                        .tracks
+                        .into_iter()
+                        .map(|t| innertube_track_to_source(t, &title))
+                        .collect();
+                    if !tracks.is_empty() {
+                        raw_shelves.push(HomeShelfData {
+                            title,
+                            category,
+                            tracks,
+                        });
+                    }
+                }
+            }
+            Err(err) => {
+                tracing::warn!(target: "bitchord::youtube", error = %err, authenticated = is_auth, "browse_home failed");
+                home_err = format!("Gagal memuat Beranda YouTube Music: {err}");
+            }
+        }
+
+        if is_auth {
+            if raw_shelves.len() < 3
+                && let Ok(hist) = client
+                    .browse_section("FEmusic_history", true, CancellationToken::new())
+                    .await
+            {
+                let mut hist_tracks = Vec::new();
+                for shelf in hist.shelves {
+                    for trk in shelf.tracks {
+                        push_unique_yt_track(&mut hist_tracks, trk, "Riwayat Putar");
+                    }
+                }
+                if !hist_tracks.is_empty() {
+                    raw_shelves.push(HomeShelfData {
+                        title: "Riwayat Putar".to_string(),
+                        category: "music".to_string(),
+                        tracks: hist_tracks,
+                    });
+                }
+            }
+            if let Ok(liked_page) = client
+                .browse_section("FEmusic_liked_videos", true, CancellationToken::new())
+                .await
+            {
+                for shelf in liked_page.shelves {
+                    for trk in shelf.tracks {
+                        push_unique_yt_track(&mut liked_tracks, trk, "Lagu Disukai");
+                    }
+                }
+            }
+        }
+
+        // Distinct non-repeating fallbacks when YouTube Music returns few sections
+        if raw_shelves.len() < 3 && !db_history.is_empty() {
+            raw_shelves.push(HomeShelfData {
+                title: "Riwayat Putar".to_string(),
+                category: "music".to_string(),
+                tracks: db_history,
+            });
+        }
+        if raw_shelves.len() < 3 && !liked_tracks.is_empty() {
+            raw_shelves.push(HomeShelfData {
+                title: "Lagu yang Disukai".to_string(),
+                category: "music".to_string(),
+                tracks: liked_tracks.clone(),
+            });
+        }
+        if raw_shelves.len() < 3 && !db_playlist_tracks.is_empty() {
+            raw_shelves.push(HomeShelfData {
+                title: "Playlist Kamu".to_string(),
+                category: "playlist".to_string(),
+                tracks: db_playlist_tracks,
+            });
+        }
+        if raw_shelves.len() < 2
+            && let Ok(hits_page) = client
+                .search(
+                    "top music",
+                    Some(bitchord_streaming::youtube::SearchFilter::Songs),
+                    CancellationToken::new(),
+                )
+                .await
+        {
+            let mut pop_tracks = Vec::new();
+            for trk in hits_page.tracks {
+                push_unique_yt_track(&mut pop_tracks, trk, "Pilihan Populer");
+            }
+            if !pop_tracks.is_empty() {
+                raw_shelves.push(HomeShelfData {
+                    title: "Pilihan Populer".to_string(),
+                    category: "music".to_string(),
+                    tracks: pop_tracks,
+                });
+            }
+        }
+
+        let mut seen_keys = std::collections::HashSet::new();
+        let deduped_shelves = dedupe_home_shelves(raw_shelves, &mut seen_keys);
+
+        let cont_state = HOME_CONTINUATION_STATE.get_or_init(|| Mutex::new(HomeContinuationState::default()));
+        if let Ok(mut guard) = cont_state.lock() {
+            guard.token = continuation.clone();
+            guard.loading = false;
+            guard.seen_keys = seen_keys;
+        }
+
+        if !deduped_shelves.is_empty() {
+            let cache = HOME_FEED_CACHE.get_or_init(|| Mutex::new(None));
+            if let Ok(mut guard) = cache.lock() {
+                *guard = Some(CachedHomeFeed {
+                    fetched_at: Instant::now(),
+                    shelves: deduped_shelves.clone(),
+                    liked: liked_tracks.clone(),
+                    continuation: continuation.clone(),
+                });
+            }
+        }
+
+        apply_home_shelves_to_ui(
+            &ctrl_arc,
+            &weak_ui,
+            art_pipeline,
+            HomeShelvesUpdate {
+                shelves: deduped_shelves,
+                liked_tracks,
+                continuation,
+                error_msg: home_err,
+                append_mode: false,
+            },
+        );
+    });
+}
+
+fn spawn_home_continuation_load(
+    ctrl_arc: Arc<Mutex<AppController>>,
+    weak_ui: slint::Weak<MainWindow>,
+) {
+    let token = {
+        let cont_state =
+            HOME_CONTINUATION_STATE.get_or_init(|| Mutex::new(HomeContinuationState::default()));
+        let mut guard = match cont_state.lock() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
+        if guard.loading {
+            return;
+        }
+        let Some(tok) = guard.token.clone() else {
+            return;
+        };
+        guard.loading = true;
+        tok
+    };
+
+    if let Some(win) = weak_ui.upgrade() {
+        win.set_home_continuation_loading(true);
+    }
+
+    let (rt, proxy_router, yt_auth, art_pipeline) = {
+        let st = ctrl_arc.lock().unwrap();
+        (
+            Arc::clone(&st.runtime),
+            Arc::clone(&st.sources.proxy_router),
+            Arc::clone(&st.sources.yt_auth),
+            st.artwork_pipeline.clone(),
+        )
+    };
+
+    rt.spawn(async move {
+        let client = bitchord_streaming::youtube::InnertubeClient::new(proxy_router, yt_auth);
+        let mut next_cont: Option<String> = None;
+        let mut new_shelves: Vec<HomeShelfData> = Vec::new();
+
+        if let Ok(more) = client
+            .browse_home_continuation(&token, CancellationToken::new())
+            .await
+        {
+            next_cont = more.continuation;
+            for shelf in more.shelves {
+                let title = if shelf.title.trim().is_empty() {
+                    "Rekomendasi Lainnya".to_string()
+                } else {
+                    shelf.title.clone()
+                };
+                let category = classify_home_shelf_category(&title).to_string();
+                let tracks: Vec<SourceTrack> = shelf
+                    .tracks
+                    .into_iter()
+                    .map(|t| innertube_track_to_source(t, &title))
+                    .collect();
+                if !tracks.is_empty() {
+                    new_shelves.push(HomeShelfData {
+                        title,
+                        category,
+                        tracks,
+                    });
+                }
+            }
+        }
+
+        let cont_state =
+            HOME_CONTINUATION_STATE.get_or_init(|| Mutex::new(HomeContinuationState::default()));
+        let deduped = if let Ok(mut guard) = cont_state.lock() {
+            guard.token = next_cont.clone();
+            guard.loading = false;
+            dedupe_home_shelves(new_shelves, &mut guard.seen_keys)
+        } else {
+            Vec::new()
+        };
+
+        apply_home_shelves_to_ui(
+            &ctrl_arc,
+            &weak_ui,
+            art_pipeline,
+            HomeShelvesUpdate {
+                shelves: deduped,
+                liked_tracks: Vec::new(),
+                continuation: next_cont,
+                error_msg: String::new(),
+                append_mode: true,
+            },
+        );
+    });
+}
+
+fn spawn_autoplay_load(
+    video_id: String,
+    track_title: String,
+    force_refresh: bool,
+    continuation_override: Option<String>,
+    ctrl_arc: Arc<Mutex<AppController>>,
+    weak_ui: slint::Weak<MainWindow>,
+) {
+    let (rt, yt_enabled, ap_enabled, proxy_router, yt_auth, art_pipeline, cached, recent_ids) = {
+        let mut st = ctrl_arc.lock().unwrap();
+        let ap_enabled = st.settings.audio.autoplay_enabled;
+        let yt_enabled = st.settings.sources.youtube_music_enabled;
+        if !ap_enabled || !yt_enabled {
+            return;
+        }
+        let cached = if !force_refresh && continuation_override.is_none() {
+            st.autoplay_cache
+                .get(&video_id)
+                .filter(|(ts, _, _)| ts.elapsed() < Duration::from_secs(300))
+                .map(|(_, tracks, cont)| (tracks.clone(), cont.clone()))
+        } else {
+            None
+        };
+        if cached.is_none() && continuation_override.is_none() {
+            st.autoplay_loading = true;
+            st.autoplay_error.clear();
+            st.autoplay_seed_video_id = video_id.clone();
+            st.autoplay_seed_title = track_title.clone();
+        }
+        (
+            Arc::clone(&st.runtime),
+            yt_enabled,
+            ap_enabled,
+            Arc::clone(&st.sources.proxy_router),
+            Arc::clone(&st.sources.yt_auth),
+            st.artwork_pipeline.clone(),
+            cached,
+            st.recent_played_ids
+                .iter()
+                .cloned()
+                .collect::<Vec<String>>(),
+        )
+    };
+    if !ap_enabled || !yt_enabled {
+        return;
+    }
+
+    if let Some((cached_tracks, cached_cont)) = cached {
+        let ctrl_c = Arc::clone(&ctrl_arc);
+        let w_c = weak_ui.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            let mut st = ctrl_c.lock().unwrap();
+            st.autoplay_queue = cached_tracks;
+            st.autoplay_continuation = cached_cont;
+            st.autoplay_seed_video_id = video_id;
+            st.autoplay_seed_title = track_title;
+            st.autoplay_loading = false;
+            st.autoplay_error.clear();
+            if let Some(win) = w_c.upgrade() {
+                sync_autoplay_to_ui(&win, &st);
+            }
+        });
+        return;
+    }
+
+    if let Some(win) = weak_ui.upgrade() {
+        sync_autoplay_to_ui(&win, &ctrl_arc.lock().unwrap());
+    }
+
+    rt.spawn(async move {
+        let client = bitchord_streaming::youtube::InnertubeClient::new(proxy_router, yt_auth);
+        let first_res = client
+            .next_watch_radio(
+                &video_id,
+                None,
+                None,
+                continuation_override.as_deref(),
+                CancellationToken::new(),
+            )
+            .await;
+
+        let page = match first_res {
+            Ok(p) => p,
+            Err(err) => {
+                let err_msg = match err {
+                    bitchord_streaming::youtube::InnertubeError::Authentication(_) => {
+                        "Autoplay belum tersedia (sesi perlu Hubungkan Ulang)".to_string()
+                    }
+                    _ => "Autoplay belum tersedia".to_string(),
+                };
+                let ctrl_e = Arc::clone(&ctrl_arc);
+                let w_e = weak_ui.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    let mut st = ctrl_e.lock().unwrap();
+                    st.autoplay_loading = false;
+                    st.autoplay_error = err_msg;
+                    if let Some(win) = w_e.upgrade() {
+                        sync_autoplay_to_ui(&win, &st);
+                    }
+                });
+                return;
+            }
+        };
+
+        let mut raw_tracks = page.tracks;
+        let mut next_cont = page.continuation;
+
+        // Fetch a second batch via continuation if initial batch has < 20 tracks
+        if raw_tracks.len() < 20
+            && let Some(ref tok) = next_cont
+            && let Ok(more) = client
+                .next_watch_radio(&video_id, None, None, Some(tok), CancellationToken::new())
+                .await
+        {
+            raw_tracks.extend(more.tracks);
+            next_cont = more.continuation;
+        }
+
+        let mut filtered: Vec<SourceTrack> = Vec::new();
+        let mut seen_ids = std::collections::HashSet::<String>::new();
+        seen_ids.insert(video_id.clone());
+        for id in &recent_ids {
+            seen_ids.insert(id.clone());
+        }
+        for trk in raw_tracks {
+            if seen_ids.contains(&trk.video_id) {
+                continue;
+            }
+            seen_ids.insert(trk.video_id.clone());
+            filtered.push(trk.into_source_track());
+            if filtered.len() >= 25 {
+                break;
+            }
+        }
+
+        let art_targets: Vec<(usize, String)> = filtered
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| t.artwork_url.clone().map(|u| (i, u)))
+            .collect();
+
+        let is_append = continuation_override.is_some();
+        let ctrl_ok = Arc::clone(&ctrl_arc);
+        let w_ok = weak_ui.clone();
+        let vid_for_cache = video_id.clone();
+        let title_for_ui = track_title.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            let mut st = ctrl_ok.lock().unwrap();
+            st.autoplay_loading = false;
+            st.autoplay_error.clear();
+            st.autoplay_seed_video_id = vid_for_cache.clone();
+            st.autoplay_seed_title = title_for_ui;
+            st.autoplay_continuation = next_cont.clone();
+            if is_append {
+                for t in &filtered {
+                    if !st.autoplay_queue.iter().any(|x| x.track_id == t.track_id)
+                        && !st.is_recently_played(t)
+                    {
+                        st.autoplay_queue.push(t.clone());
+                    }
+                }
+            } else {
+                st.autoplay_queue = filtered.clone();
+                st.autoplay_cache
+                    .insert(vid_for_cache, (Instant::now(), filtered, next_cont));
+            }
+            if let Some(win) = w_ok.upgrade() {
+                sync_autoplay_to_ui(&win, &st);
+            }
+        });
+
+        for (idx, url) in art_targets {
+            let pip = art_pipeline.clone();
+            let w = weak_ui.clone();
+            tokio::spawn(async move {
+                if let Ok(decoded) = pip
+                    .fetch_and_decode_sized(&url, 160, CancellationToken::new())
+                    .await
+                {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(win) = w.upgrade() {
+                            let img = decoded.to_slint_image();
+                            let model = win.get_autoplay_items();
+                            if let Some(vm) =
+                                model.as_any().downcast_ref::<VecModel<AutoplayUiItem>>()
+                                && let Some(mut row) = vm.row_data(idx)
+                            {
+                                row.artwork = img;
+                                row.has_artwork = true;
+                                vm.set_row_data(idx, row);
+                            }
+                        }
+                    });
+                }
+            });
+        }
+    });
+}
+
+fn spawn_watch_similar_load(
+    video_id: String,
+    track_title: String,
+    ctrl_arc: Arc<Mutex<AppController>>,
+    weak_ui: slint::Weak<MainWindow>,
+) {
+    let (rt, yt_enabled, proxy_router, yt_auth, art_pipeline) = {
+        let st = ctrl_arc.lock().unwrap();
+        (
+            Arc::clone(&st.runtime),
+            st.settings.sources.youtube_music_enabled,
+            Arc::clone(&st.sources.proxy_router),
+            Arc::clone(&st.sources.yt_auth),
+            st.artwork_pipeline.clone(),
+        )
+    };
+    if !yt_enabled {
+        return;
+    }
+    rt.spawn(async move {
+        let client = bitchord_streaming::youtube::InnertubeClient::new(proxy_router, yt_auth);
+        let Ok(next_tracks) = client
+            .next_watch_tracks(&video_id, CancellationToken::new())
+            .await
+        else {
+            return;
+        };
+        let mut similar: Vec<SourceTrack> = Vec::new();
+        for trk in next_tracks.into_iter().skip(1).take(12) {
+            push_unique_yt_track(&mut similar, trk, &format!("Mirip dengan {track_title}"));
+        }
+        if similar.is_empty() {
+            return;
+        }
+        let art_targets: Vec<(String, String)> = similar
+            .iter()
+            .filter_map(|t| t.artwork_url.clone().map(|u| (t.track_key.clone(), u)))
+            .collect();
+        let ctrl_map = Arc::clone(&ctrl_arc);
+        let weak_for_ui = weak_ui.clone();
+        let section_title = format!("Mirip dengan {track_title}");
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Ok(mut st) = ctrl_map.lock() {
+                for t in &similar {
+                    st.sources
+                        .home_tracks
+                        .insert(t.track_key.clone(), t.clone());
+                }
+            }
+            if let Some(win) = weak_for_ui.upgrade() {
+                win.set_home_similar_title(SharedString::from(section_title));
+                win.set_home_similar(source_tracks_to_ui(&similar));
+            }
+        });
+        // HD grayscale Hero banner load for featured[0]
+        if let Some((_, hero_url)) = art_targets.first() {
+            let pip = art_pipeline.clone();
+            let w = weak_ui.clone();
+            let url = hero_url.clone();
+            tokio::spawn(async move {
+                if let Ok(decoded) = pip
+                    .fetch_and_decode_sized(&url, 1200, CancellationToken::new())
+                    .await
+                {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(win) = w.upgrade() {
+                            win.set_home_hero_artwork(decoded.to_grayscale_hero_image());
+                            win.set_has_home_hero_artwork(true);
+                        }
+                    });
+                }
+            });
+        }
+
+        for (key, url) in art_targets {
+            let pip = art_pipeline.clone();
+            let w = weak_ui.clone();
+            tokio::spawn(async move {
+                if let Ok(decoded) = pip
+                    .fetch_and_decode_sized(&url, 544, CancellationToken::new())
+                    .await
+                {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(win) = w.upgrade()
+                            && let Some(vm) = win
+                                .get_home_similar()
+                                .as_any()
+                                .downcast_ref::<VecModel<SearchResultItem>>()
+                        {
+                            let img = decoded.to_slint_image();
+                            for i in 0..vm.row_count() {
+                                if let Some(mut row) = vm.row_data(i)
+                                    && row.track_key.as_str() == key
+                                {
+                                    row.artwork = img.clone();
+                                    row.has_artwork = true;
+                                    vm.set_row_data(i, row);
+                                }
+                            }
+                        }
+                    });
+                }
+            });
+        }
+    });
+}
+
+fn spawn_resolve_and_play(
+    track: SourceTrack,
+    resolver: Arc<bitchord_streaming::SourceResolver>,
+    rt: Arc<Runtime>,
+    pb_ctrl: Arc<PlaybackController>,
+    weak_ui: slint::Weak<MainWindow>,
+    cancel: CancellationToken,
+    ctrl_arc: Arc<Mutex<AppController>>,
+) {
+    if let Some(win) = weak_ui.upgrade() {
+        win.set_track_title(SharedString::from(&track.title));
+        win.set_track_subtitle(SharedString::from(format!(
+            "{} · Menyiapkan stream...",
+            track.artist
+        )));
+        win.set_track_details(build_track_details(
+            &track,
+            QualityTier::Lossless,
+            Err(&bitchord_streaming::SourceError::Cancelled),
+        ));
+    }
+    if track.source_kind == bitchord_streaming::SourceKind::YouTubeMusic
+        && !track.track_id.is_empty()
+    {
+        spawn_watch_similar_load(
+            track.track_id.clone(),
+            track.title.clone(),
+            Arc::clone(&ctrl_arc),
+            weak_ui.clone(),
+        );
+    }
+
+    if let Ok(mut state) = ctrl_arc.lock() {
+        state.record_recent_played(&track);
+        let manual_remaining = state
+            .playback_ctrl
+            .queue()
+            .lock()
+            .ok()
+            .map(|q| q.cursor().map(|c| c + 1 < q.items().len()).unwrap_or(false))
+            .unwrap_or(false);
+        let should_fetch_autoplay = state.settings.audio.autoplay_enabled
+            && track.source_kind == bitchord_streaming::SourceKind::YouTubeMusic
+            && !track.track_id.is_empty()
+            && (!manual_remaining
+                || (state.autoplay_queue.is_empty()
+                    && state.autoplay_seed_video_id != track.track_id));
+        if should_fetch_autoplay && state.autoplay_seed_video_id != track.track_id {
+            let vid = track.track_id.clone();
+            let ttl = track.title.clone();
+            let ctrl_ap = Arc::clone(&ctrl_arc);
+            let w_ap = weak_ui.clone();
+            drop(state);
+            spawn_autoplay_load(vid, ttl, false, None, ctrl_ap, w_ap);
+        } else {
+            drop(state);
+        }
+    }
+
+    if let Ok(mut state) = ctrl_arc.lock() {
+        let local_path = if track.source_kind == bitchord_streaming::SourceKind::Local {
+            Some(std::path::PathBuf::from(&track.track_id))
+        } else {
+            None
+        };
+        spawn_track_artwork_load(
+            crate::artwork_loader::ArtworkMetadataQuery {
+                title: track.title.clone(),
+                artist: track.artist.clone(),
+                album: if track.album.is_empty() {
+                    None
+                } else {
+                    Some(track.album.clone())
+                },
+                source_url: track.artwork_url.clone(),
+                local_audio_path: local_path.clone(),
+            },
+            state.artwork_pipeline.clone(),
+            &rt,
+            weak_ui.clone(),
+            cancel.clone(),
+        );
+        let lyr_query = bitchord_lyrics::LyricsQuery {
+            title: track.title.clone(),
+            artist: track.artist.clone(),
+            album: if track.album.is_empty() {
+                None
+            } else {
+                Some(track.album.clone())
+            },
+            duration_secs: track.duration_secs.map(u64::from),
+            video_id: if track.source_kind == bitchord_streaming::SourceKind::YouTubeMusic {
+                Some(track.track_id.clone())
+            } else {
+                None
+            },
+            local_audio_path: None,
+        };
+        state.current_lyrics_query = Some(lyr_query.clone());
+        spawn_lyrics_lookup(
+            lyr_query,
+            Arc::clone(&state.lyrics_service),
+            state.settings.lyrics.clone(),
+            false,
+            &rt,
+            weak_ui.clone(),
+            cancel.clone(),
+        );
+    }
+
+    rt.spawn(async move {
+        let req = StreamRequest {
+            quality_tier: QualityTier::Lossless,
+            target_title: Some(track.title.clone()),
+            target_artist: Some(track.artist.clone()),
+            ..Default::default()
+        };
+        let res = resolver.resolve_track(&track, &req, cancel.clone()).await;
+        if cancel.is_cancelled() {
+            return;
+        }
+        if let Ok(ref stream) = res {
+            pb_ctrl.send(PlaybackEngineCommand::LoadTrack {
+                track: Box::new(track.clone()),
+                stream: Box::new(stream.clone()),
+            });
+            pb_ctrl.send(PlaybackEngineCommand::Play);
+        }
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Ok(mut state) = ctrl_arc.lock() {
+                state.auto_advancing = false;
+            }
+            if let Some(win) = weak_ui.upgrade() {
+                let details = build_track_details(&track, QualityTier::Lossless, res.as_ref());
+                win.set_track_details(details);
+                match &res {
+                    Ok(_) => {
+                        win.set_track_subtitle(SharedString::from(format!(
+                            "{} · {}",
+                            track.artist, track.album
+                        )));
+                    }
+                    Err(err) => {
+                        win.set_track_subtitle(SharedString::from(format!(
+                            "{} · {err}",
+                            track.artist
+                        )));
+                    }
+                }
+            }
+        });
+    });
+}
+
+fn sync_audio_devices_to_ui(window: &MainWindow, controller: &AppController) {
+    let target_mode = if controller.settings.audio.bit_perfect_exclusive {
+        OutputMode::Exclusive
+    } else {
+        OutputMode::Shared
+    };
+    let selected = controller.settings.audio.preferred_device.as_deref();
+    let mut items: Vec<AudioDeviceUiItem> = enumerate_all_devices()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|d| d.supported_modes.contains(&target_mode))
+        .map(|d| {
+            let is_selected = match selected {
+                Some(sel) => d.id == sel || d.name == sel,
+                None => d.is_default,
+            };
+            AudioDeviceUiItem {
+                id: SharedString::from(d.id),
+                name: SharedString::from(d.name),
+                is_default: d.is_default,
+                is_selected,
+            }
+        })
+        .collect();
+    if let Some(sel) = selected
+        && !items.iter().any(|d| d.is_selected)
+    {
+        items.push(AudioDeviceUiItem {
+            id: SharedString::from(sel),
+            name: SharedString::from(format!("{sel} (Tidak Tersedia)")),
+            is_default: false,
+            is_selected: true,
+        });
+    }
+    window.set_using_system_default(controller.settings.audio.preferred_device.is_none());
+    window.set_audio_devices(ModelRc::new(VecModel::from(items)));
+}
+
+fn sync_eq_to_ui(window: &MainWindow, controller: &AppController) {
+    let pb_snap = controller.playback_ctrl.snapshot();
+    let sample_rate = pb_snap
+        .source_format
+        .as_ref()
+        .map(|f| f.sample_rate_hz)
+        .unwrap_or(48_000);
+    let curve = sample_frequency_response_curve(&controller.dsp.eq, sample_rate, 96);
+
+    let min_log = 20.0_f32.ln();
+    let max_log = 20_000.0_f32.ln();
+    let mut svg = String::with_capacity(1024);
+    for (idx, (freq, db)) in curve.iter().enumerate() {
+        let x_norm = ((freq.max(20.0).ln() - min_log) / (max_log - min_log)).clamp(0.0, 1.0);
+        let y_norm = (0.5_f32 - (db / 36.0)).clamp(0.0, 1.0);
+        let x = x_norm * 600.0;
+        let y = y_norm * 200.0;
+        if idx == 0 {
+            svg.push_str(&format!("M {x:.1} {y:.1}"));
+        } else {
+            svg.push_str(&format!(" L {x:.1} {y:.1}"));
+        }
+    }
+
+    let band_items: Vec<EqBandUiItem> = controller
+        .dsp
+        .eq
+        .bands
+        .iter()
+        .map(|b| {
+            let x_norm =
+                ((b.frequency_hz.max(20.0).ln() - min_log) / (max_log - min_log)).clamp(0.0, 1.0);
+            let y_norm = (0.5_f32 - (b.gain_db / 36.0)).clamp(0.0, 1.0);
+            EqBandUiItem {
+                enabled: b.enabled,
+                filter_type: SharedString::from(b.filter_type.as_str()),
+                frequency_hz: b.frequency_hz,
+                gain_db: b.gain_db,
+                q: b.q,
+                x_norm,
+                y_norm,
+            }
+        })
+        .collect();
+    window.set_eq_bands(ModelRc::new(VecModel::from(band_items)));
+
+    let active_preamp = controller.dsp.eq.effective_preamp_db(sample_rate);
+    window.set_eq(EqUiModel {
+        enabled: controller.dsp.eq.enabled,
+        graphic_mode: controller.dsp.eq.mode == EqMode::Graphic,
+        preset: SharedString::from(controller.dsp.eq.preset.as_str()),
+        preamp_db: controller.dsp.eq.preamp_db,
+        auto_preamp: controller.dsp.eq.auto_preamp,
+        active_preamp_db: active_preamp,
+        clipped: pb_snap.dsp_telemetry.clipped,
+        bit_perfect_active: controller.settings.audio.bit_perfect_exclusive,
+        loudness_enabled: controller.dsp.loudness.enabled,
+        loudness_intensity: controller.dsp.loudness.intensity,
+        limiter_enabled: controller.dsp.limiter.enabled,
+        limiter_ceiling_db: controller.dsp.limiter.ceiling_db,
+        crossfade_enabled: controller.dsp.crossfade.enabled,
+        crossfade_secs: controller.dsp.crossfade.duration_secs,
+        curve_svg: SharedString::from(svg),
+        autoeq_status: SharedString::from(&controller.autoeq_status),
+    });
+}
+
+fn sync_navigation_to_ui(window: &MainWindow, history: &NavigationHistory) {
+    let route = history.current();
+    window.set_active_route(SharedString::from(route.as_str()));
+    window.set_page_title(SharedString::from(route.title()));
+    window.set_can_go_back(history.can_go_back());
+    window.set_can_go_forward(history.can_go_forward());
+}
+
+fn sync_sources_to_ui(window: &MainWindow, controller: &AppController) {
+    let items: Vec<AddonUiItem> = controller
+        .sources
+        .build_addon_ui_items(&controller.settings);
+    window.set_addons(ModelRc::new(VecModel::from_slice(&items)));
+    window.set_yt_enabled(controller.settings.sources.youtube_music_enabled);
+    window.set_yt_health(SharedString::from(&controller.sources.yt_health));
+    window.set_yt_last_connected(SharedString::from(&controller.sources.yt_last_connected));
+    window.set_yt_proxy_mode(SharedString::from(proxy_mode_label(
+        controller.settings.proxy.youtube_music.mode,
+    )));
+    if let Some(ref acct) = controller.sources.yt_account {
+        let kind = if acct.is_brand_account {
+            "Brand"
+        } else {
+            "Personal"
+        };
+        let label = acct
+            .channel_name
+            .as_deref()
+            .map(|n| format!("Terhubung ({kind}: {n})"))
+            .unwrap_or_else(|| format!("Terhubung ({kind} · id:{})", acct.account_id));
+        window.set_yt_signed_in(true);
+        window.set_yt_account_status(SharedString::from(label));
+        window.set_home_greeting_name(SharedString::from(
+            acct.channel_name.as_deref().unwrap_or("YouTube Music"),
+        ));
+    } else {
+        window.set_yt_signed_in(false);
+        window.set_yt_account_status(SharedString::from("Belum terhubung (WEB_REMIX anonim)"));
+        window.set_home_greeting_name(SharedString::from("Pendengar RustCord"));
+    }
+    window.set_global_proxy_enabled(controller.settings.proxy.global.enabled);
+    let proto_str = match controller.settings.proxy.global.protocol {
+        ProxyProtocol::Http => "http",
+        ProxyProtocol::Https => "https",
+        ProxyProtocol::Socks5 => "socks5",
+    };
+    window.set_global_proxy_protocol(SharedString::from(proto_str));
+    window.set_global_proxy_host(SharedString::from(&controller.settings.proxy.global.host));
+    window.set_global_proxy_port(SharedString::from(
+        if controller.settings.proxy.global.port == 0 {
+            String::new()
+        } else {
+            controller.settings.proxy.global.port.to_string()
+        },
+    ));
+}
+
+fn apply_initial_state(window: &MainWindow, controller: &AppController) {
+    window
+        .global::<ThemeTokens>()
+        .set_is_dark(controller.is_dark());
+    window.set_active_panel(SharedString::from(side_panel_to_str(
+        controller.settings.ui.active_panel,
+    )));
+    window.set_volume(controller.settings.audio.volume);
+    window.set_muted(controller.settings.audio.muted);
+    window.set_bit_perfect_exclusive(controller.settings.audio.bit_perfect_exclusive);
+    window.set_autoplay_enabled(controller.settings.audio.autoplay_enabled);
+    window.set_home_time_greeting(SharedString::from(current_local_greeting()));
+    sync_lyrics_settings_to_ui(window, &controller.settings.lyrics);
+
+    let snapshot = controller.playback.snapshot();
+    window.set_track_title(SharedString::from(snapshot.title));
+    window.set_track_subtitle(SharedString::from(snapshot.subtitle));
+    window.set_playback_status(SharedString::from(snapshot.status_label));
+    window.set_is_playing(snapshot.is_playing);
+    window.set_progress(snapshot.progress);
+
+    if let Some(path) = &controller.settings_path {
+        window.set_settings_path(SharedString::from(path.display().to_string()));
+    }
+    sync_navigation_to_ui(window, &controller.history);
+    sync_sources_to_ui(window, controller);
+    sync_playback_to_ui(window, controller);
+    sync_audio_devices_to_ui(window, controller);
+    sync_eq_to_ui(window, controller);
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    tracing_subscriber::fmt().with_env_filter(filter).init();
+
+    let runtime = Arc::new(
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()?,
+    );
+
+    let settings_path = match default_settings_path() {
+        Ok(p) => Some(p),
+        Err(err) => {
+            warn!(%err, "Could not resolve settings path; running with in-memory defaults");
+            None
+        }
+    };
+    let settings = settings_path
+        .as_deref()
+        .map(load_settings)
+        .unwrap_or_default();
+
+    let initial_width = settings.window.width.round().max(840.0) as u32;
+    let initial_height = settings.window.height.round().max(560.0) as u32;
+    let initial_maximized = settings.window.maximized;
+
+    let controller = Arc::new(Mutex::new(AppController::new(
+        settings,
+        settings_path,
+        Arc::clone(&runtime),
+    )));
+    let window = MainWindow::new()?;
+
+    window
+        .window()
+        .set_size(PhysicalSize::new(initial_width, initial_height));
+    if initial_maximized {
+        window.window().set_maximized(true);
+    }
+
+    apply_initial_state(&window, &controller.lock().unwrap());
+    init_ui_motion(&window);
+
+    // Navigation callbacks
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_navigate(move |route_id| {
+            if let Some(route) = NavRoute::parse(route_id.as_str()) {
+                let mut state = ctrl.lock().unwrap();
+                if state.history.push(route)
+                    && let Some(win) = weak.upgrade()
+                {
+                    sync_navigation_to_ui(&win, &state.history);
+                    trigger_page_transition();
+                }
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_go_back(move || {
+            let mut state = ctrl.lock().unwrap();
+            if state.history.go_back().is_some()
+                && let Some(win) = weak.upgrade()
+            {
+                sync_navigation_to_ui(&win, &state.history);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_go_forward(move || {
+            let mut state = ctrl.lock().unwrap();
+            if state.history.go_forward().is_some()
+                && let Some(win) = weak.upgrade()
+            {
+                sync_navigation_to_ui(&win, &state.history);
+            }
+        });
+    }
+
+    // Debounced, cancellable source-aware search
+    {
+        window.on_trigger_page_transition(move || {
+            trigger_page_transition();
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_search_changed(move |query| {
+            let q = query.trim().to_string();
+            let (generation, resolver, rt, cancel) = {
+                let mut state = ctrl.lock().unwrap();
+                state.search_query = q.clone();
+                let generation = state.sources.cancel_search();
+                if q.is_empty() {
+                    state.sources.current_results.clear();
+                    if let Some(win) = weak.upgrade() {
+                        win.set_search_loading(false);
+                        win.set_search_error(SharedString::default());
+                        win.set_search_results(ModelRc::new(
+                            VecModel::<SearchResultItem>::default(),
+                        ));
+                    }
+                    trigger_search_transition(false);
+                    return;
+                }
+                let cancel = CancellationToken::new();
+                state.sources.search_cancel = Some(cancel.clone());
+                (
+                    generation,
+                    Arc::clone(&state.sources.resolver),
+                    Arc::clone(&state.runtime),
+                    cancel,
+                )
+            };
+
+            if let Some(win) = weak.upgrade() {
+                win.set_search_loading(true);
+                win.set_search_error(SharedString::default());
+            }
+            trigger_search_transition(true);
+
+            let weak_ui = weak.clone();
+            let ctrl_weak = Arc::downgrade(&ctrl);
+            rt.spawn(async move {
+                tokio::select! {
+                    _ = cancel.cancelled() => return,
+                    _ = tokio::time::sleep(Duration::from_millis(180)) => {}
+                }
+                if cancel.is_cancelled() {
+                    return;
+                }
+
+                let outcome = resolver
+                    .search_all(&q, &StreamRequest::default(), cancel.clone())
+                    .await;
+                if cancel.is_cancelled() {
+                    return;
+                }
+
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ctrl_rc) = ctrl_weak.upgrade() else {
+                        return;
+                    };
+                    let mut state = ctrl_rc.lock().unwrap();
+                    if state.sources.search_generation != generation {
+                        return;
+                    }
+                    let AppController {
+                        settings,
+                        sources,
+                        artwork_pipeline,
+                        runtime,
+                        ..
+                    } = &mut *state;
+                    sources.current_results = outcome.tracks.clone();
+                    sources.update_health_from_outcome(&outcome.errors, settings);
+                    let art_cancel = sources
+                        .search_cancel
+                        .clone()
+                        .unwrap_or_else(CancellationToken::new);
+
+                    if let Some(win) = weak_ui.upgrade() {
+                        win.set_search_loading(false);
+                        if outcome.errors.is_empty() {
+                            win.set_search_error(SharedString::default());
+                        } else {
+                            let summary: Vec<String> = outcome
+                                .errors
+                                .iter()
+                                .map(|(id, e)| format!("{id}: {e}"))
+                                .collect();
+                            win.set_search_error(SharedString::from(summary.join(" · ")));
+                        }
+                        win.set_search_results(source_tracks_to_ui(&outcome.tracks));
+                        spawn_search_artwork_loads(
+                            &outcome.tracks,
+                            artwork_pipeline.clone(),
+                            runtime,
+                            weak_ui.clone(),
+                            art_cancel,
+                        );
+                        sync_sources_to_ui(&win, &state);
+                    }
+                });
+            });
+        });
+    }
+
+    // Track selection -> Populate queue, resolve stream, and start playback
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_select_search_result(move |idx| {
+            let (track, resolver, rt, pb_ctrl, cancel) = {
+                let mut state = ctrl.lock().unwrap();
+                let Some(track) = state.sources.current_results.get(idx as usize).cloned() else {
+                    return;
+                };
+                if let Some(prev) = state.resolve_cancel.take() {
+                    prev.cancel();
+                }
+                let cancel = CancellationToken::new();
+                state.resolve_cancel = Some(cancel.clone());
+                let results = state.sources.current_results.clone();
+                if let Ok(mut q) = state.playback_ctrl.queue().lock() {
+                    q.set_items(results, idx as usize);
+                }
+                (
+                    track,
+                    Arc::clone(&state.sources.resolver),
+                    Arc::clone(&state.runtime),
+                    Arc::clone(&state.playback_ctrl),
+                    cancel,
+                )
+            };
+
+            if let Some(win) = weak.upgrade() {
+                sync_queue_to_ui(&win, &ctrl.lock().unwrap());
+            }
+
+            spawn_resolve_and_play(
+                track,
+                resolver,
+                rt,
+                pb_ctrl,
+                weak.clone(),
+                cancel,
+                Arc::clone(&ctrl),
+            );
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_autoplay(move || {
+            let mut st = ctrl.lock().unwrap();
+            st.settings.audio.autoplay_enabled = !st.settings.audio.autoplay_enabled;
+            st.persist_settings();
+            let seed_vid = st.autoplay_seed_video_id.clone();
+            let seed_ttl = st.autoplay_seed_title.clone();
+            let need_fetch = st.settings.audio.autoplay_enabled
+                && st.autoplay_queue.is_empty()
+                && !seed_vid.is_empty();
+            if let Some(win) = weak.upgrade() {
+                sync_autoplay_to_ui(&win, &st);
+            }
+            drop(st);
+            if need_fetch {
+                spawn_autoplay_load(
+                    seed_vid,
+                    seed_ttl,
+                    false,
+                    None,
+                    Arc::clone(&ctrl),
+                    weak.clone(),
+                );
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_refresh_autoplay(move || {
+            let (vid, ttl) = {
+                let st = ctrl.lock().unwrap();
+                let cur = st
+                    .playback_ctrl
+                    .queue()
+                    .lock()
+                    .ok()
+                    .and_then(|q| q.current().cloned());
+                match cur {
+                    Some(t) if !t.track_id.is_empty() => (t.track_id, t.title),
+                    _ => (
+                        st.autoplay_seed_video_id.clone(),
+                        st.autoplay_seed_title.clone(),
+                    ),
+                }
+            };
+            if !vid.is_empty() {
+                spawn_autoplay_load(vid, ttl, true, None, Arc::clone(&ctrl), weak.clone());
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_remove_manual_queue_item(move |idx| {
+            let st = ctrl.lock().unwrap();
+            if let Ok(mut q) = st.playback_ctrl.queue().lock() {
+                let _ = q.remove_at(idx as usize);
+            }
+            if let Some(win) = weak.upgrade() {
+                sync_queue_to_ui(&win, &st);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_move_manual_queue_item(move |idx, delta| {
+            let st = ctrl.lock().unwrap();
+            if let Ok(mut q) = st.playback_ctrl.queue().lock() {
+                let from = idx as usize;
+                let to_signed = idx as isize + delta as isize;
+                let cur_idx = q.cursor().unwrap_or(0);
+                if to_signed > cur_idx as isize && (to_signed as usize) < q.len() {
+                    q.move_item(from, to_signed as usize);
+                }
+            }
+            if let Some(win) = weak.upgrade() {
+                sync_queue_to_ui(&win, &st);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_play_autoplay_item(move |idx| {
+            let (track, resolver, rt, pb_ctrl, cancel, refill) = {
+                let mut st = ctrl.lock().unwrap();
+                let i = idx as usize;
+                if i >= st.autoplay_queue.len() {
+                    return;
+                }
+                let track = st.autoplay_queue.remove(i);
+                if let Ok(mut q) = st.playback_ctrl.queue().lock() {
+                    q.append_and_advance(track.clone());
+                }
+                if let Some(prev) = st.resolve_cancel.take() {
+                    prev.cancel();
+                }
+                let cancel = CancellationToken::new();
+                st.resolve_cancel = Some(cancel.clone());
+                let refill = if st.autoplay_queue.len() <= 5 {
+                    st.autoplay_continuation.clone().map(|tok| {
+                        (
+                            st.autoplay_seed_video_id.clone(),
+                            st.autoplay_seed_title.clone(),
+                            tok,
+                        )
+                    })
+                } else {
+                    None
+                };
+                (
+                    track,
+                    Arc::clone(&st.sources.resolver),
+                    Arc::clone(&st.runtime),
+                    Arc::clone(&st.playback_ctrl),
+                    cancel,
+                    refill,
+                )
+            };
+            if let Some(win) = weak.upgrade() {
+                sync_queue_to_ui(&win, &ctrl.lock().unwrap());
+            }
+            spawn_resolve_and_play(
+                track,
+                resolver,
+                rt,
+                pb_ctrl,
+                weak.clone(),
+                cancel,
+                Arc::clone(&ctrl),
+            );
+            if let Some((vid, ttl, tok)) = refill {
+                spawn_autoplay_load(vid, ttl, false, Some(tok), Arc::clone(&ctrl), weak.clone());
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_autoplay_play_next(move |idx| {
+            let mut st = ctrl.lock().unwrap();
+            let i = idx as usize;
+            if i < st.autoplay_queue.len() {
+                let track = st.autoplay_queue.remove(i);
+                if let Ok(mut q) = st.playback_ctrl.queue().lock() {
+                    q.insert_after_current(track);
+                }
+            }
+            if let Some(win) = weak.upgrade() {
+                sync_queue_to_ui(&win, &st);
+                trigger_toast(&win, "Akan diputar berikutnya");
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_autoplay_add_to_queue(move |idx| {
+            let mut st = ctrl.lock().unwrap();
+            let i = idx as usize;
+            if i < st.autoplay_queue.len() {
+                let track = st.autoplay_queue.remove(i);
+                if let Ok(mut q) = st.playback_ctrl.queue().lock() {
+                    q.enqueue(track);
+                }
+            }
+            if let Some(win) = weak.upgrade() {
+                sync_queue_to_ui(&win, &st);
+                trigger_toast(&win, "Ditambahkan ke antrean");
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_remove_autoplay_item(move |idx| {
+            let mut st = ctrl.lock().unwrap();
+            let i = idx as usize;
+            if i < st.autoplay_queue.len() {
+                st.autoplay_queue.remove(i);
+            }
+            if let Some(win) = weak.upgrade() {
+                sync_autoplay_to_ui(&win, &st);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_select_queue_item(move |idx| {
+            let (track, resolver, rt, pb_ctrl, cancel) = {
+                let mut state = ctrl.lock().unwrap();
+                let next_track = state
+                    .playback_ctrl
+                    .queue()
+                    .lock()
+                    .ok()
+                    .and_then(|mut q| q.jump_to(idx as usize).cloned());
+                let Some(track) = next_track else {
+                    return;
+                };
+                if let Some(prev) = state.resolve_cancel.take() {
+                    prev.cancel();
+                }
+                let cancel = CancellationToken::new();
+                state.resolve_cancel = Some(cancel.clone());
+                (
+                    track,
+                    Arc::clone(&state.sources.resolver),
+                    Arc::clone(&state.runtime),
+                    Arc::clone(&state.playback_ctrl),
+                    cancel,
+                )
+            };
+            if let Some(win) = weak.upgrade() {
+                sync_queue_to_ui(&win, &ctrl.lock().unwrap());
+            }
+            spawn_resolve_and_play(
+                track,
+                resolver,
+                rt,
+                pb_ctrl,
+                weak.clone(),
+                cancel,
+                Arc::clone(&ctrl),
+            );
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_autoplay(move || {
+            let mut st = ctrl.lock().unwrap();
+            st.settings.audio.autoplay_enabled = !st.settings.audio.autoplay_enabled;
+            st.persist_settings();
+            let seed_vid = st.autoplay_seed_video_id.clone();
+            let seed_ttl = st.autoplay_seed_title.clone();
+            let need_fetch = st.settings.audio.autoplay_enabled
+                && st.autoplay_queue.is_empty()
+                && !seed_vid.is_empty();
+            if let Some(win) = weak.upgrade() {
+                sync_autoplay_to_ui(&win, &st);
+            }
+            drop(st);
+            if need_fetch {
+                spawn_autoplay_load(
+                    seed_vid,
+                    seed_ttl,
+                    false,
+                    None,
+                    Arc::clone(&ctrl),
+                    weak.clone(),
+                );
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_refresh_autoplay(move || {
+            let (vid, ttl) = {
+                let st = ctrl.lock().unwrap();
+                let cur = st
+                    .playback_ctrl
+                    .queue()
+                    .lock()
+                    .ok()
+                    .and_then(|q| q.current().cloned());
+                match cur {
+                    Some(t) if !t.track_id.is_empty() => (t.track_id, t.title),
+                    _ => (
+                        st.autoplay_seed_video_id.clone(),
+                        st.autoplay_seed_title.clone(),
+                    ),
+                }
+            };
+            if !vid.is_empty() {
+                spawn_autoplay_load(vid, ttl, true, None, Arc::clone(&ctrl), weak.clone());
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_remove_manual_queue_item(move |idx| {
+            let st = ctrl.lock().unwrap();
+            if let Ok(mut q) = st.playback_ctrl.queue().lock() {
+                let _ = q.remove_at(idx as usize);
+            }
+            if let Some(win) = weak.upgrade() {
+                sync_queue_to_ui(&win, &st);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_move_manual_queue_item(move |idx, delta| {
+            let st = ctrl.lock().unwrap();
+            if let Ok(mut q) = st.playback_ctrl.queue().lock() {
+                let from = idx as usize;
+                let to_signed = idx as isize + delta as isize;
+                let cur_idx = q.cursor().unwrap_or(0);
+                if to_signed > cur_idx as isize && (to_signed as usize) < q.len() {
+                    q.move_item(from, to_signed as usize);
+                }
+            }
+            if let Some(win) = weak.upgrade() {
+                sync_queue_to_ui(&win, &st);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_play_autoplay_item(move |idx| {
+            let (track, resolver, rt, pb_ctrl, cancel, refill) = {
+                let mut st = ctrl.lock().unwrap();
+                let i = idx as usize;
+                if i >= st.autoplay_queue.len() {
+                    return;
+                }
+                let track = st.autoplay_queue.remove(i);
+                if let Ok(mut q) = st.playback_ctrl.queue().lock() {
+                    q.append_and_advance(track.clone());
+                }
+                if let Some(prev) = st.resolve_cancel.take() {
+                    prev.cancel();
+                }
+                let cancel = CancellationToken::new();
+                st.resolve_cancel = Some(cancel.clone());
+                let refill = if st.autoplay_queue.len() <= 5 {
+                    st.autoplay_continuation.clone().map(|tok| {
+                        (
+                            st.autoplay_seed_video_id.clone(),
+                            st.autoplay_seed_title.clone(),
+                            tok,
+                        )
+                    })
+                } else {
+                    None
+                };
+                (
+                    track,
+                    Arc::clone(&st.sources.resolver),
+                    Arc::clone(&st.runtime),
+                    Arc::clone(&st.playback_ctrl),
+                    cancel,
+                    refill,
+                )
+            };
+            if let Some(win) = weak.upgrade() {
+                sync_queue_to_ui(&win, &ctrl.lock().unwrap());
+            }
+            spawn_resolve_and_play(
+                track,
+                resolver,
+                rt,
+                pb_ctrl,
+                weak.clone(),
+                cancel,
+                Arc::clone(&ctrl),
+            );
+            if let Some((vid, ttl, tok)) = refill {
+                spawn_autoplay_load(vid, ttl, false, Some(tok), Arc::clone(&ctrl), weak.clone());
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_autoplay_play_next(move |idx| {
+            let mut st = ctrl.lock().unwrap();
+            let i = idx as usize;
+            if i < st.autoplay_queue.len() {
+                let track = st.autoplay_queue.remove(i);
+                if let Ok(mut q) = st.playback_ctrl.queue().lock() {
+                    q.insert_after_current(track);
+                }
+            }
+            if let Some(win) = weak.upgrade() {
+                sync_queue_to_ui(&win, &st);
+                trigger_toast(&win, "Akan diputar berikutnya");
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_autoplay_add_to_queue(move |idx| {
+            let mut st = ctrl.lock().unwrap();
+            let i = idx as usize;
+            if i < st.autoplay_queue.len() {
+                let track = st.autoplay_queue.remove(i);
+                if let Ok(mut q) = st.playback_ctrl.queue().lock() {
+                    q.enqueue(track);
+                }
+            }
+            if let Some(win) = weak.upgrade() {
+                sync_queue_to_ui(&win, &st);
+                trigger_toast(&win, "Ditambahkan ke antrean");
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_remove_autoplay_item(move |idx| {
+            let mut st = ctrl.lock().unwrap();
+            let i = idx as usize;
+            if i < st.autoplay_queue.len() {
+                st.autoplay_queue.remove(i);
+            }
+            if let Some(win) = weak.upgrade() {
+                sync_autoplay_to_ui(&win, &st);
+            }
+        });
+    }
+
+    // Addon Management callbacks
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_add_addon(move |url_input| {
+            let raw = url_input.to_string();
+            let (proxy_router, rt) = {
+                let state = ctrl.lock().unwrap();
+                (
+                    Arc::clone(&state.sources.proxy_router),
+                    Arc::clone(&state.runtime),
+                )
+            };
+
+            if let Some(win) = weak.upgrade() {
+                win.set_addon_busy(true);
+                win.set_addon_status_message(SharedString::from("Fetching manifest..."));
+            }
+
+            let weak_ui = weak.clone();
+            let ctrl_weak = Arc::downgrade(&ctrl);
+            rt.spawn(async move {
+                let res = discover_and_test_addon(raw, proxy_router).await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ctrl_rc) = ctrl_weak.upgrade() else {
+                        return;
+                    };
+                    let mut state = ctrl_rc.lock().unwrap();
+                    if let Some(win) = weak_ui.upgrade() {
+                        win.set_addon_busy(false);
+                        match res {
+                            Ok((persisted, status)) => {
+                                state
+                                    .sources
+                                    .addon_status
+                                    .insert(persisted.id.clone(), status);
+                                if let Some(existing) = state
+                                    .settings
+                                    .sources
+                                    .addons
+                                    .iter_mut()
+                                    .find(|a| a.id == persisted.id)
+                                {
+                                    *existing = persisted;
+                                } else {
+                                    state.settings.sources.addons.push(persisted);
+                                }
+                                state.persist_settings();
+                                let settings_clone = state.settings.clone();
+                                state.sources.rebuild_resolver(&settings_clone);
+                                win.set_addon_url_input(SharedString::default());
+                                win.set_addon_status_message(SharedString::from(
+                                    "Addon manifest verified and saved.",
+                                ));
+                                sync_sources_to_ui(&win, &state);
+                            }
+                            Err(err) => {
+                                win.set_addon_status_message(SharedString::from(err));
+                            }
+                        }
+                    }
+                });
+            });
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_addon_enabled(move |idx| {
+            let mut state = ctrl.lock().unwrap();
+            if let Some(addon) = state.settings.sources.addons.get_mut(idx as usize) {
+                addon.enabled = !addon.enabled;
+                state.persist_settings();
+                let settings_clone = state.settings.clone();
+                state.sources.rebuild_resolver(&settings_clone);
+                if let Some(win) = weak.upgrade() {
+                    sync_sources_to_ui(&win, &state);
+                }
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_move_addon(move |idx, delta| {
+            let mut state = ctrl.lock().unwrap();
+            if idx >= 0
+                && state
+                    .settings
+                    .sources
+                    .move_addon(idx as usize, delta as isize)
+            {
+                state.persist_settings();
+                let settings_clone = state.settings.clone();
+                state.sources.rebuild_resolver(&settings_clone);
+                if let Some(win) = weak.upgrade() {
+                    sync_sources_to_ui(&win, &state);
+                }
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_test_addon(move |idx| {
+            let (url, proxy_router, rt) = {
+                let state = ctrl.lock().unwrap();
+                let Some(addon) = state.settings.sources.addons.get(idx as usize) else {
+                    return;
+                };
+                (
+                    addon.install_url.clone(),
+                    Arc::clone(&state.sources.proxy_router),
+                    Arc::clone(&state.runtime),
+                )
+            };
+
+            let weak_ui = weak.clone();
+            let ctrl_weak = Arc::downgrade(&ctrl);
+            rt.spawn(async move {
+                let res = discover_and_test_addon(url, proxy_router).await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ctrl_rc) = ctrl_weak.upgrade() else {
+                        return;
+                    };
+                    let mut state = ctrl_rc.lock().unwrap();
+                    match res {
+                        Ok((persisted, status)) => {
+                            state
+                                .sources
+                                .addon_status
+                                .insert(persisted.id.clone(), status);
+                            if let Some(slot) = state
+                                .settings
+                                .sources
+                                .addons
+                                .iter_mut()
+                                .find(|a| a.id == persisted.id)
+                            {
+                                slot.name = persisted.name;
+                                slot.version = persisted.version;
+                                slot.description = persisted.description;
+                                slot.auth_required = persisted.auth_required;
+                            }
+                            state.persist_settings();
+                        }
+                        Err(err) => {
+                            if let Some(addon) = state.settings.sources.addons.get(idx as usize) {
+                                let id = addon.id.clone();
+                                state
+                                    .sources
+                                    .addon_status
+                                    .entry(id)
+                                    .or_default()
+                                    .health_status = format!("Error: {err}");
+                            }
+                        }
+                    }
+                    if let Some(win) = weak_ui.upgrade() {
+                        sync_sources_to_ui(&win, &state);
+                    }
+                });
+            });
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_cycle_addon_quality(move |idx| {
+            let mut state = ctrl.lock().unwrap();
+            let Some(addon_id) = state
+                .settings
+                .sources
+                .addons
+                .get(idx as usize)
+                .map(|a| a.id.clone())
+            else {
+                return;
+            };
+            let opts = state
+                .sources
+                .addon_status
+                .get(&addon_id)
+                .map(|s| s.quality_options.clone())
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| {
+                    vec![
+                        "lossless".to_string(),
+                        "high".to_string(),
+                        "low".to_string(),
+                    ]
+                });
+            if let Some(addon) = state.settings.sources.addons.get_mut(idx as usize) {
+                let next_idx = addon
+                    .picked_quality
+                    .as_deref()
+                    .and_then(|cur| opts.iter().position(|o| o == cur))
+                    .map(|i| (i + 1) % opts.len())
+                    .unwrap_or(0);
+                addon.picked_quality = Some(opts[next_idx].clone());
+                state.persist_settings();
+                let settings_clone = state.settings.clone();
+                state.sources.rebuild_resolver(&settings_clone);
+                if let Some(win) = weak.upgrade() {
+                    sync_sources_to_ui(&win, &state);
+                }
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_remove_addon(move |idx| {
+            let mut state = ctrl.lock().unwrap();
+            if (idx as usize) < state.settings.sources.addons.len() {
+                let removed = state.settings.sources.addons.remove(idx as usize);
+                state.sources.addon_status.remove(&removed.id);
+                state.persist_settings();
+                let settings_clone = state.settings.clone();
+                state.sources.rebuild_resolver(&settings_clone);
+                if let Some(win) = weak.upgrade() {
+                    sync_sources_to_ui(&win, &state);
+                }
+            }
+        });
+    }
+
+    // YouTube Music & Global Proxy controls
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_yt_enabled(move || {
+            let mut state = ctrl.lock().unwrap();
+            state.settings.sources.youtube_music_enabled =
+                !state.settings.sources.youtube_music_enabled;
+            state.sources.yt_health = if state.settings.sources.youtube_music_enabled {
+                "Ready".to_string()
+            } else {
+                "Disabled".to_string()
+            };
+            state.persist_settings();
+            let settings_clone = state.settings.clone();
+            state.sources.rebuild_resolver(&settings_clone);
+            if let Some(win) = weak.upgrade() {
+                sync_sources_to_ui(&win, &state);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_cycle_yt_proxy_mode(move || {
+            let mut state = ctrl.lock().unwrap();
+            state.settings.proxy.youtube_music.mode =
+                cycle_proxy_mode(state.settings.proxy.youtube_music.mode);
+            state.persist_settings();
+            let settings_clone = state.settings.clone();
+            state.sources.rebuild_resolver(&settings_clone);
+            if let Some(win) = weak.upgrade() {
+                sync_sources_to_ui(&win, &state);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_connect_yt_account(move || {
+            let weak_c = weak.clone();
+            let ctrl_c = Arc::clone(&ctrl);
+            let runtime = ctrl.lock().unwrap().runtime.clone();
+            if let Some(win) = weak.upgrade() {
+                win.set_yt_account_status(SharedString::from("Opening Google Sign-In WebView2..."));
+            }
+            runtime.spawn(async move {
+                let res = crate::youtube_webview::open_google_login_window(
+                    crate::youtube_webview::LoginWindowMode::SignIn,
+                )
+                .await;
+                let status_msg = match res {
+                    Ok(account) => {
+                        let mut state = ctrl_c.lock().unwrap();
+                        if let Err(e) = state.sources.yt_session_store.save(&account) {
+                            Some(format!("Session save failed: {e}"))
+                        } else {
+                            state.sources.yt_auth.set_session(account.session.clone());
+                            state.sources.yt_account = Some(account);
+                            let settings_clone = state.settings.clone();
+                            state.sources.rebuild_resolver(&settings_clone);
+                            None
+                        }
+                    }
+                    Err(err) => Some(err),
+                };
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(win) = weak_c.upgrade() {
+                        let state = ctrl_c.lock().unwrap();
+                        sync_sources_to_ui(&win, &state);
+                        if let Some(msg) = status_msg {
+                            win.set_yt_account_status(SharedString::from(msg));
+                        }
+                    }
+                });
+            });
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_switch_yt_channel(move || {
+            let weak_c = weak.clone();
+            let ctrl_c = Arc::clone(&ctrl);
+            let runtime = ctrl.lock().unwrap().runtime.clone();
+            if let Some(win) = weak.upgrade() {
+                win.set_yt_account_status(SharedString::from(
+                    "Opening YouTube Music channel switcher...",
+                ));
+            }
+            runtime.spawn(async move {
+                let res = crate::youtube_webview::open_google_login_window(
+                    crate::youtube_webview::LoginWindowMode::SwitchChannel,
+                )
+                .await;
+                let status_msg = match res {
+                    Ok(account) => {
+                        let mut state = ctrl_c.lock().unwrap();
+                        if let Err(e) = state.sources.yt_session_store.save(&account) {
+                            Some(format!("Channel save failed: {e}"))
+                        } else {
+                            state.sources.yt_auth.set_session(account.session.clone());
+                            state.sources.yt_account = Some(account);
+                            let settings_clone = state.settings.clone();
+                            state.sources.rebuild_resolver(&settings_clone);
+                            None
+                        }
+                    }
+                    Err(err) => Some(err),
+                };
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(win) = weak_c.upgrade() {
+                        let state = ctrl_c.lock().unwrap();
+                        sync_sources_to_ui(&win, &state);
+                        if let Some(msg) = status_msg {
+                            win.set_yt_account_status(SharedString::from(msg));
+                        }
+                    }
+                });
+            });
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_validate_yt_account(move || {
+            let weak_c = weak.clone();
+            let (runtime, proxy_router, yt_auth) = {
+                let st = ctrl.lock().unwrap();
+                (
+                    st.runtime.clone(),
+                    Arc::clone(&st.sources.proxy_router),
+                    Arc::clone(&st.sources.yt_auth),
+                )
+            };
+            if let Some(win) = weak.upgrade() {
+                win.set_yt_account_status(SharedString::from("Memvalidasi sesi YouTube Music..."));
+            }
+            runtime.spawn(async move {
+                let client = bitchord_streaming::youtube::InnertubeClient::new(
+                    proxy_router,
+                    Arc::clone(&yt_auth),
+                );
+                let session = yt_auth.snapshot();
+                let status = bitchord_streaming::youtube::YoutubeSessionStore::validate_live(
+                    &client,
+                    &session,
+                    tokio_util::sync::CancellationToken::new(),
+                )
+                .await;
+                let msg = match status {
+                    bitchord_streaming::youtube::SessionValidationStatus::Valid => {
+                        "Sesi valid (Innertube WEB_REMIX terautentikasi)".to_string()
+                    }
+                    bitchord_streaming::youtube::SessionValidationStatus::MissingSapisid => {
+                        "Sesi tidak valid: cookie SAPISID tidak ditemukan".to_string()
+                    }
+                    bitchord_streaming::youtube::SessionValidationStatus::ExpiredOrRejected => {
+                        "Sesi kedaluwarsa atau ditolak (HTTP 401), klik Hubungkan Ulang".to_string()
+                    }
+                    bitchord_streaming::youtube::SessionValidationStatus::NetworkError(e) => {
+                        format!("Galat jaringan saat validasi: {e}")
+                    }
+                };
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(win) = weak_c.upgrade() {
+                        win.set_yt_account_status(SharedString::from(msg));
+                    }
+                });
+            });
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_disconnect_yt_account(move || {
+            let mut state = ctrl.lock().unwrap();
+            let _ = state.sources.yt_session_store.clear();
+            state.sources.yt_account = None;
+            state
+                .sources
+                .yt_auth
+                .set_session(bitchord_streaming::youtube::InnertubeSession::default());
+            let settings_clone = state.settings.clone();
+            state.sources.rebuild_resolver(&settings_clone);
+            if let Some(win) = weak.upgrade() {
+                sync_sources_to_ui(&win, &state);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_global_proxy(move || {
+            let mut state = ctrl.lock().unwrap();
+            state.settings.proxy.global.enabled = !state.settings.proxy.global.enabled;
+            state.persist_settings();
+            let settings_clone = state.settings.clone();
+            state.sources.rebuild_resolver(&settings_clone);
+            if let Some(win) = weak.upgrade() {
+                sync_sources_to_ui(&win, &state);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_cycle_global_proxy_protocol(move || {
+            let mut state = ctrl.lock().unwrap();
+            state.settings.proxy.global.protocol =
+                cycle_proxy_protocol(state.settings.proxy.global.protocol);
+            state.persist_settings();
+            let settings_clone = state.settings.clone();
+            state.sources.rebuild_resolver(&settings_clone);
+            if let Some(win) = weak.upgrade() {
+                sync_sources_to_ui(&win, &state);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_save_global_proxy(move |host, port| {
+            let mut state = ctrl.lock().unwrap();
+            state.settings.proxy.global.host = host.trim().to_string();
+            state.settings.proxy.global.port = port.trim().parse::<u16>().unwrap_or(0);
+            state.persist_settings();
+            let settings_clone = state.settings.clone();
+            state.sources.rebuild_resolver(&settings_clone);
+            if let Some(win) = weak.upgrade() {
+                sync_sources_to_ui(&win, &state);
+            }
+        });
+    }
+
+    // Theme switching
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_theme(move || {
+            let is_dark = ctrl.lock().unwrap().toggle_theme();
+            if let Some(win) = weak.upgrade() {
+                win.global::<ThemeTokens>().set_is_dark(is_dark);
+                trigger_mesh_refresh();
+            }
+        });
+    }
+
+    // Side panels
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_panel(move |panel_id| {
+            let target = parse_side_panel(panel_id.as_str());
+            let next = ctrl.lock().unwrap().toggle_panel(target);
+            if let Some(win) = weak.upgrade() {
+                win.set_active_panel(SharedString::from(side_panel_to_str(next)));
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_close_panel(move || {
+            let next = ctrl.lock().unwrap().close_panel();
+            if let Some(win) = weak.upgrade() {
+                win.set_active_panel(SharedString::from(side_panel_to_str(next)));
+            }
+        });
+    }
+
+    // Audio preferences & playback interface
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_bit_perfect(move || {
+            let mut state = ctrl.lock().unwrap();
+            let enabled = state.toggle_bit_perfect();
+            if let Some(win) = weak.upgrade() {
+                win.set_bit_perfect_exclusive(enabled);
+                sync_audio_devices_to_ui(&win, &state);
+                sync_playback_to_ui(&win, &state);
+                sync_eq_to_ui(&win, &state);
+                trigger_toast(&win, "Perangkat output diperbarui");
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_copy_settings_path(move || {
+            let path_text = {
+                let state = ctrl.lock().unwrap();
+                state
+                    .settings_path
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| "%APPDATA%\\BitChord\\settings.toml".to_string())
+            };
+            #[cfg(target_os = "windows")]
+            {
+                use std::io::Write;
+                use std::os::windows::process::CommandExt;
+                if let Ok(mut child) = std::process::Command::new("clip")
+                    .creation_flags(0x0800_0000)
+                    .stdin(std::process::Stdio::piped())
+                    .spawn()
+                {
+                    if let Some(mut stdin) = child.stdin.take() {
+                        let _ = stdin.write_all(path_text.as_bytes());
+                    }
+                    let _ = child.wait();
+                }
+            }
+            if let Some(win) = weak.upgrade() {
+                trigger_toast(&win, "Path konfigurasi disalin");
+            }
+        });
+    }
+
+    // Equalizer & DSP callbacks
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_switch_to_enhanced(move || {
+            let mut state = ctrl.lock().unwrap();
+            if state.settings.audio.bit_perfect_exclusive {
+                let enabled = state.toggle_bit_perfect();
+                if let Some(win) = weak.upgrade() {
+                    win.set_bit_perfect_exclusive(enabled);
+                    sync_audio_devices_to_ui(&win, &state);
+                    sync_playback_to_ui(&win, &state);
+                    sync_eq_to_ui(&win, &state);
+                }
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_eq_enabled(move || {
+            let mut state = ctrl.lock().unwrap();
+            state.dsp.eq.enabled = !state.dsp.eq.enabled;
+            state.push_dsp_config();
+            if let Some(win) = weak.upgrade() {
+                sync_eq_to_ui(&win, &state);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_eq_mode(move || {
+            let mut state = ctrl.lock().unwrap();
+            let next = match state.dsp.eq.mode {
+                EqMode::Parametric => EqMode::Graphic,
+                EqMode::Graphic => EqMode::Parametric,
+            };
+            state.dsp.eq.set_mode(next);
+            state.push_dsp_config();
+            if let Some(win) = weak.upgrade() {
+                sync_eq_to_ui(&win, &state);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_cycle_eq_preset(move || {
+            let mut state = ctrl.lock().unwrap();
+            let presets = EqPreset::all();
+            let cur_idx = presets
+                .iter()
+                .position(|p| *p == state.dsp.eq.preset)
+                .unwrap_or(0);
+            let next_preset = presets[(cur_idx + 1) % (presets.len() - 1)]; // cycle built-in presets before Custom
+            let was_enabled = state.dsp.eq.enabled;
+            let mode = state.dsp.eq.mode;
+            let auto_preamp = state.dsp.eq.auto_preamp;
+            state.dsp.eq = EqConfig::from_preset(next_preset);
+            state.dsp.eq.enabled = was_enabled;
+            state.dsp.eq.mode = mode;
+            state.dsp.eq.auto_preamp = auto_preamp;
+            state.push_dsp_config();
+            if let Some(win) = weak.upgrade() {
+                sync_eq_to_ui(&win, &state);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_reset_eq(move || {
+            let mut state = ctrl.lock().unwrap();
+            let was_enabled = state.dsp.eq.enabled;
+            state.dsp.eq = EqConfig::from_preset(EqPreset::Flat);
+            state.dsp.eq.enabled = was_enabled;
+            state.autoeq_status.clear();
+            state.push_dsp_config();
+            if let Some(win) = weak.upgrade() {
+                sync_eq_to_ui(&win, &state);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_auto_preamp(move || {
+            let mut state = ctrl.lock().unwrap();
+            state.dsp.eq.auto_preamp = !state.dsp.eq.auto_preamp;
+            state.push_dsp_config();
+            if let Some(win) = weak.upgrade() {
+                sync_eq_to_ui(&win, &state);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_set_preamp_db(move |db| {
+            let mut state = ctrl.lock().unwrap();
+            state.dsp.eq.auto_preamp = false;
+            state.dsp.eq.preamp_db = db.clamp(-24.0, 12.0);
+            state.push_dsp_config();
+            if let Some(win) = weak.upgrade() {
+                sync_eq_to_ui(&win, &state);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_band_enabled(move |idx| {
+            let mut state = ctrl.lock().unwrap();
+            if let Some(b) = state.dsp.eq.bands.get_mut(idx as usize) {
+                b.enabled = !b.enabled;
+                state.dsp.eq.preset = EqPreset::Custom;
+                state.push_dsp_config();
+                if let Some(win) = weak.upgrade() {
+                    sync_eq_to_ui(&win, &state);
+                }
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_cycle_band_filter(move |idx| {
+            let mut state = ctrl.lock().unwrap();
+            if let Some(b) = state.dsp.eq.bands.get_mut(idx as usize) {
+                b.filter_type = match b.filter_type {
+                    FilterType::Peaking => FilterType::LowShelf,
+                    FilterType::LowShelf => FilterType::HighShelf,
+                    FilterType::HighShelf => FilterType::HighPass,
+                    FilterType::HighPass => FilterType::LowPass,
+                    FilterType::LowPass => FilterType::Notch,
+                    FilterType::Notch => FilterType::Peaking,
+                };
+                state.dsp.eq.preset = EqPreset::Custom;
+                state.push_dsp_config();
+                if let Some(win) = weak.upgrade() {
+                    sync_eq_to_ui(&win, &state);
+                }
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_update_band(move |idx, freq, gain, q| {
+            let mut state = ctrl.lock().unwrap();
+            if let Some(b) = state.dsp.eq.bands.get_mut(idx as usize) {
+                b.frequency_hz = freq.clamp(10.0, 22_000.0);
+                b.gain_db = gain.clamp(-24.0, 24.0);
+                b.q = q.clamp(0.1, 24.0);
+                state.dsp.eq.preset = EqPreset::Custom;
+                state.push_dsp_config();
+                if let Some(win) = weak.upgrade() {
+                    sync_eq_to_ui(&win, &state);
+                }
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_loudness(move || {
+            let mut state = ctrl.lock().unwrap();
+            state.dsp.loudness.enabled = !state.dsp.loudness.enabled;
+            state.push_dsp_config();
+            if let Some(win) = weak.upgrade() {
+                sync_eq_to_ui(&win, &state);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_limiter(move || {
+            let mut state = ctrl.lock().unwrap();
+            state.dsp.limiter.enabled = !state.dsp.limiter.enabled;
+            state.push_dsp_config();
+            if let Some(win) = weak.upgrade() {
+                sync_eq_to_ui(&win, &state);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_crossfade(move || {
+            let mut state = ctrl.lock().unwrap();
+            state.dsp.crossfade.enabled = !state.dsp.crossfade.enabled;
+            state.push_dsp_config();
+            if let Some(win) = weak.upgrade() {
+                sync_eq_to_ui(&win, &state);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_import_autoeq(move |text| {
+            let mut state = ctrl.lock().unwrap();
+            match parse_autoeq_peq(&text) {
+                Ok(cfg) => {
+                    state.dsp.eq = cfg;
+                    state.autoeq_status = "AutoEQ PEQ imported cleanly.".to_string();
+                    state.push_dsp_config();
+                }
+                Err(err) => {
+                    state.autoeq_status = format!("AutoEQ import failed: {err}");
+                }
+            }
+            if let Some(win) = weak.upgrade() {
+                sync_eq_to_ui(&win, &state);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_refresh_audio_devices(move || {
+            let state = ctrl.lock().unwrap();
+            if let Some(win) = weak.upgrade() {
+                win.set_bit_perfect_exclusive(state.settings.audio.bit_perfect_exclusive);
+                sync_audio_devices_to_ui(&win, &state);
+                sync_playback_to_ui(&win, &state);
+                sync_eq_to_ui(&win, &state);
+                trigger_toast(&win, "Perangkat output diperbarui");
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_select_audio_device(move |dev_id| {
+            let mut state = ctrl.lock().unwrap();
+            let next_device = if dev_id.trim().is_empty() {
+                None
+            } else {
+                Some(dev_id.to_string())
+            };
+            state.select_audio_device(next_device);
+            if let Some(win) = weak.upgrade() {
+                win.set_bit_perfect_exclusive(state.settings.audio.bit_perfect_exclusive);
+                sync_audio_devices_to_ui(&win, &state);
+                sync_playback_to_ui(&win, &state);
+                sync_eq_to_ui(&win, &state);
+                trigger_toast(&win, "Perangkat output diperbarui");
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_volume_changed(move |vol| {
+            let mut state = ctrl.lock().unwrap();
+            let clamped = state.set_volume(vol);
+            if let Some(win) = weak.upgrade() {
+                win.set_volume(clamped);
+                win.set_muted(state.settings.audio.muted);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_mute(move || {
+            let muted = ctrl.lock().unwrap().toggle_mute();
+            if let Some(win) = weak.upgrade() {
+                win.set_muted(muted);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_play(move || {
+            let state = ctrl.lock().unwrap();
+            state.playback.dispatch(PlaybackCommand::TogglePlayPause);
+            if let Some(win) = weak.upgrade() {
+                sync_playback_to_ui(&win, &state);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_previous_track(move || {
+            let prev = {
+                let mut state = ctrl.lock().unwrap();
+                let pos = state.playback_ctrl.snapshot().position_secs;
+                if pos > 3.0 {
+                    state.playback.dispatch(PlaybackCommand::PreviousTrack);
+                    return;
+                }
+                let prev_track = state
+                    .playback_ctrl
+                    .queue()
+                    .lock()
+                    .ok()
+                    .and_then(|mut q| q.move_previous().cloned());
+                let Some(track) = prev_track else {
+                    state.playback.dispatch(PlaybackCommand::PreviousTrack);
+                    return;
+                };
+                if let Some(prev_c) = state.resolve_cancel.take() {
+                    prev_c.cancel();
+                }
+                let cancel = CancellationToken::new();
+                state.resolve_cancel = Some(cancel.clone());
+                (
+                    track,
+                    Arc::clone(&state.sources.resolver),
+                    Arc::clone(&state.runtime),
+                    Arc::clone(&state.playback_ctrl),
+                    cancel,
+                )
+            };
+            if let Some(win) = weak.upgrade() {
+                sync_queue_to_ui(&win, &ctrl.lock().unwrap());
+            }
+            spawn_resolve_and_play(
+                prev.0,
+                prev.1,
+                prev.2,
+                prev.3,
+                weak.clone(),
+                prev.4,
+                Arc::clone(&ctrl),
+            );
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_next_track(move || {
+            let next = {
+                let mut state = ctrl.lock().unwrap();
+                let repeat = state.repeat_mode;
+                let shuffle = state.shuffle_enabled;
+                let ap_enabled = state.settings.audio.autoplay_enabled;
+                let pb_queue = Arc::clone(state.playback_ctrl.queue());
+                let (next_track, need_refill) = if let Ok(mut q) = pb_queue.lock() {
+                    select_next_track_with_autoplay(
+                        &mut q,
+                        &mut state.autoplay_queue,
+                        repeat,
+                        shuffle,
+                        ap_enabled,
+                    )
+                } else {
+                    (None, false)
+                };
+                let Some(track) = next_track else {
+                    state.playback.dispatch(PlaybackCommand::NextTrack);
+                    return;
+                };
+                if let Some(prev_c) = state.resolve_cancel.take() {
+                    prev_c.cancel();
+                }
+                let cancel = CancellationToken::new();
+                state.resolve_cancel = Some(cancel.clone());
+                let refill = if need_refill {
+                    state.autoplay_continuation.clone().map(|tok| {
+                        (
+                            state.autoplay_seed_video_id.clone(),
+                            state.autoplay_seed_title.clone(),
+                            tok,
+                        )
+                    })
+                } else {
+                    None
+                };
+                (
+                    track,
+                    Arc::clone(&state.sources.resolver),
+                    Arc::clone(&state.runtime),
+                    Arc::clone(&state.playback_ctrl),
+                    cancel,
+                    refill,
+                )
+            };
+            if let Some(win) = weak.upgrade() {
+                sync_queue_to_ui(&win, &ctrl.lock().unwrap());
+            }
+            spawn_resolve_and_play(
+                next.0,
+                next.1,
+                next.2,
+                next.3,
+                weak.clone(),
+                next.4,
+                Arc::clone(&ctrl),
+            );
+            if let Some((vid, ttl, tok)) = next.5 {
+                spawn_autoplay_load(vid, ttl, false, Some(tok), Arc::clone(&ctrl), weak.clone());
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_shuffle(move || {
+            let mut state = ctrl.lock().unwrap();
+            state.shuffle_enabled = !state.shuffle_enabled;
+            state.playback.dispatch(PlaybackCommand::ToggleShuffle);
+            if let Some(win) = weak.upgrade() {
+                win.set_shuffle_enabled(state.shuffle_enabled);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_cycle_repeat(move || {
+            let mut state = ctrl.lock().unwrap();
+            state.repeat_mode = (state.repeat_mode + 1) % 3;
+            state.playback.dispatch(PlaybackCommand::CycleRepeat);
+            if let Some(win) = weak.upgrade() {
+                win.set_repeat_mode(state.repeat_mode);
+            }
+        });
+    }
+
+    {
+        let ctrl = Arc::clone(&controller);
+        window.on_seek_requested(move |ratio| {
+            ctrl.lock()
+                .unwrap()
+                .playback
+                .dispatch(PlaybackCommand::SeekNormalized(ratio.clamp(0.0, 1.0)));
+        });
+    }
+
+    // Periodic UI sync for playback progress, queue auto-advance, and audio output diagnostics
+    let playback_timer = slint::Timer::default();
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        playback_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(200),
+            move || {
+                let Some(win) = weak.upgrade() else {
+                    return;
+                };
+                let maybe_next = {
+                    let Ok(mut state) = ctrl.try_lock() else {
+                        return;
+                    };
+                    sync_playback_to_ui(&win, &state);
+                    let pb_state = state.playback_ctrl.snapshot().state;
+                    if pb_state == PlaybackState::Ended && !state.auto_advancing {
+                        let repeat = state.repeat_mode;
+                        let shuffle = state.shuffle_enabled;
+                        let ap_enabled = state.settings.audio.autoplay_enabled;
+                        let pb_queue = Arc::clone(state.playback_ctrl.queue());
+                        let (next_track, need_refill) = if let Ok(mut q) = pb_queue.lock() {
+                            select_next_track_with_autoplay(
+                                &mut q,
+                                &mut state.autoplay_queue,
+                                repeat,
+                                shuffle,
+                                ap_enabled,
+                            )
+                        } else {
+                            (None, false)
+                        };
+                        if let Some(track) = next_track {
+                            state.auto_advancing = true;
+                            if let Some(prev_c) = state.resolve_cancel.take() {
+                                prev_c.cancel();
+                            }
+                            let cancel = CancellationToken::new();
+                            state.resolve_cancel = Some(cancel.clone());
+                            let refill = if need_refill {
+                                state.autoplay_continuation.clone().map(|tok| {
+                                    (
+                                        state.autoplay_seed_video_id.clone(),
+                                        state.autoplay_seed_title.clone(),
+                                        tok,
+                                    )
+                                })
+                            } else {
+                                None
+                            };
+                            Some((
+                                track,
+                                Arc::clone(&state.sources.resolver),
+                                Arc::clone(&state.runtime),
+                                Arc::clone(&state.playback_ctrl),
+                                cancel,
+                                refill,
+                            ))
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                };
+                if let Some((track, resolver, rt, pb_ctrl, cancel, refill)) = maybe_next {
+                    sync_queue_to_ui(&win, &ctrl.lock().unwrap());
+                    spawn_resolve_and_play(
+                        track,
+                        resolver,
+                        rt,
+                        pb_ctrl,
+                        weak.clone(),
+                        cancel,
+                        Arc::clone(&ctrl),
+                    );
+                    if let Some((vid, ttl, tok)) = refill {
+                        spawn_autoplay_load(
+                            vid,
+                            ttl,
+                            false,
+                            Some(tok),
+                            Arc::clone(&ctrl),
+                            weak.clone(),
+                        );
+                    }
+                }
+            },
+        );
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_favorite(move || {
+            let state = ctrl.lock().unwrap();
+            if let Some(track) = state.playback_ctrl.snapshot().current_track {
+                let is_fav = state.db.toggle_favorite(&track.track_key).unwrap_or(false);
+                if let Some(win) = weak.upgrade() {
+                    win.set_is_favorite(is_fav);
+                    if is_fav {
+                        trigger_fav_burst();
+                        trigger_toast(&win, "Ditambahkan ke Favorit");
+                    } else {
+                        trigger_toast(&win, "Dihapus dari Favorit");
+                    }
+                }
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        window.on_toggle_fullscreen(move || {
+            if let Some(win) = weak.upgrade() {
+                let next_open = !win.get_fullscreen_open();
+                if !next_open {
+                    win.set_fullscreen_output_popover(false);
+                }
+                win.set_fullscreen_open(next_open);
+                trigger_fullscreen_spring(next_open);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        window.on_set_fullscreen_lyrics_mode(move |lyrics| {
+            if let Some(win) = weak.upgrade() {
+                win.set_fullscreen_lyrics_mode(lyrics);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_play_home_track(move |track_key| {
+            let key = track_key.to_string();
+            let (track, resolver, rt, pb_ctrl, cancel) = {
+                let mut state = ctrl.lock().unwrap();
+                let Some(track) = state.sources.home_tracks.get(&key).cloned() else {
+                    return;
+                };
+                if let Ok(mut q) = state.playback_ctrl.queue().lock() {
+                    q.set_items(vec![track.clone()], 0);
+                }
+                if let Some(prev) = state.resolve_cancel.take() {
+                    prev.cancel();
+                }
+                let cancel = CancellationToken::new();
+                state.resolve_cancel = Some(cancel.clone());
+                (
+                    track,
+                    Arc::clone(&state.sources.resolver),
+                    Arc::clone(&state.runtime),
+                    Arc::clone(&state.playback_ctrl),
+                    cancel,
+                )
+            };
+            if let Some(win) = weak.upgrade() {
+                sync_queue_to_ui(&win, &ctrl.lock().unwrap());
+            }
+            spawn_resolve_and_play(
+                track,
+                resolver,
+                rt,
+                pb_ctrl,
+                weak.clone(),
+                cancel,
+                Arc::clone(&ctrl),
+            );
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_autoplay(move || {
+            let mut st = ctrl.lock().unwrap();
+            st.settings.audio.autoplay_enabled = !st.settings.audio.autoplay_enabled;
+            st.persist_settings();
+            let seed_vid = st.autoplay_seed_video_id.clone();
+            let seed_ttl = st.autoplay_seed_title.clone();
+            let need_fetch = st.settings.audio.autoplay_enabled
+                && st.autoplay_queue.is_empty()
+                && !seed_vid.is_empty();
+            if let Some(win) = weak.upgrade() {
+                sync_autoplay_to_ui(&win, &st);
+            }
+            drop(st);
+            if need_fetch {
+                spawn_autoplay_load(
+                    seed_vid,
+                    seed_ttl,
+                    false,
+                    None,
+                    Arc::clone(&ctrl),
+                    weak.clone(),
+                );
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_refresh_autoplay(move || {
+            let (vid, ttl) = {
+                let st = ctrl.lock().unwrap();
+                let cur = st
+                    .playback_ctrl
+                    .queue()
+                    .lock()
+                    .ok()
+                    .and_then(|q| q.current().cloned());
+                match cur {
+                    Some(t) if !t.track_id.is_empty() => (t.track_id, t.title),
+                    _ => (
+                        st.autoplay_seed_video_id.clone(),
+                        st.autoplay_seed_title.clone(),
+                    ),
+                }
+            };
+            if !vid.is_empty() {
+                spawn_autoplay_load(vid, ttl, true, None, Arc::clone(&ctrl), weak.clone());
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_remove_manual_queue_item(move |idx| {
+            let st = ctrl.lock().unwrap();
+            if let Ok(mut q) = st.playback_ctrl.queue().lock() {
+                let _ = q.remove_at(idx as usize);
+            }
+            if let Some(win) = weak.upgrade() {
+                sync_queue_to_ui(&win, &st);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_move_manual_queue_item(move |idx, delta| {
+            let st = ctrl.lock().unwrap();
+            if let Ok(mut q) = st.playback_ctrl.queue().lock() {
+                let from = idx as usize;
+                let to_signed = idx as isize + delta as isize;
+                let cur_idx = q.cursor().unwrap_or(0);
+                if to_signed > cur_idx as isize && (to_signed as usize) < q.len() {
+                    q.move_item(from, to_signed as usize);
+                }
+            }
+            if let Some(win) = weak.upgrade() {
+                sync_queue_to_ui(&win, &st);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_play_autoplay_item(move |idx| {
+            let (track, resolver, rt, pb_ctrl, cancel, refill) = {
+                let mut st = ctrl.lock().unwrap();
+                let i = idx as usize;
+                if i >= st.autoplay_queue.len() {
+                    return;
+                }
+                let track = st.autoplay_queue.remove(i);
+                if let Ok(mut q) = st.playback_ctrl.queue().lock() {
+                    q.append_and_advance(track.clone());
+                }
+                if let Some(prev) = st.resolve_cancel.take() {
+                    prev.cancel();
+                }
+                let cancel = CancellationToken::new();
+                st.resolve_cancel = Some(cancel.clone());
+                let refill = if st.autoplay_queue.len() <= 5 {
+                    st.autoplay_continuation.clone().map(|tok| {
+                        (
+                            st.autoplay_seed_video_id.clone(),
+                            st.autoplay_seed_title.clone(),
+                            tok,
+                        )
+                    })
+                } else {
+                    None
+                };
+                (
+                    track,
+                    Arc::clone(&st.sources.resolver),
+                    Arc::clone(&st.runtime),
+                    Arc::clone(&st.playback_ctrl),
+                    cancel,
+                    refill,
+                )
+            };
+            if let Some(win) = weak.upgrade() {
+                sync_queue_to_ui(&win, &ctrl.lock().unwrap());
+            }
+            spawn_resolve_and_play(
+                track,
+                resolver,
+                rt,
+                pb_ctrl,
+                weak.clone(),
+                cancel,
+                Arc::clone(&ctrl),
+            );
+            if let Some((vid, ttl, tok)) = refill {
+                spawn_autoplay_load(vid, ttl, false, Some(tok), Arc::clone(&ctrl), weak.clone());
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_autoplay_play_next(move |idx| {
+            let mut st = ctrl.lock().unwrap();
+            let i = idx as usize;
+            if i < st.autoplay_queue.len() {
+                let track = st.autoplay_queue.remove(i);
+                if let Ok(mut q) = st.playback_ctrl.queue().lock() {
+                    q.insert_after_current(track);
+                }
+            }
+            if let Some(win) = weak.upgrade() {
+                sync_queue_to_ui(&win, &st);
+                trigger_toast(&win, "Akan diputar berikutnya");
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_autoplay_add_to_queue(move |idx| {
+            let mut st = ctrl.lock().unwrap();
+            let i = idx as usize;
+            if i < st.autoplay_queue.len() {
+                let track = st.autoplay_queue.remove(i);
+                if let Ok(mut q) = st.playback_ctrl.queue().lock() {
+                    q.enqueue(track);
+                }
+            }
+            if let Some(win) = weak.upgrade() {
+                sync_queue_to_ui(&win, &st);
+                trigger_toast(&win, "Ditambahkan ke antrean");
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_remove_autoplay_item(move |idx| {
+            let mut st = ctrl.lock().unwrap();
+            let i = idx as usize;
+            if i < st.autoplay_queue.len() {
+                st.autoplay_queue.remove(i);
+            }
+            if let Some(win) = weak.upgrade() {
+                sync_autoplay_to_ui(&win, &st);
+            }
+        });
+    }
+
+    // Populate Home shelves asynchronously from YouTube Music browse_home (+ continuation, cache, & DB fallback)
+    {
+        let weak_home = window.as_weak();
+        let ctrl_home = Arc::clone(&controller);
+        spawn_home_feed_load(ctrl_home, weak_home, false);
+    }
+    // Startup silent YouTube session validation (1s, 3s, 10s backoff) + 40-min keepalive cookie rotation
+    {
+        let weak_yt = window.as_weak();
+        let ctrl_yt = Arc::clone(&controller);
+        let (runtime, proxy_router, yt_auth) = {
+            let state = ctrl_yt.lock().unwrap();
+            (
+                state.runtime.clone(),
+                Arc::clone(&state.sources.proxy_router),
+                Arc::clone(&state.sources.yt_auth),
+            )
+        };
+        runtime.spawn(async move {
+            use bitchord_streaming::youtube::{SessionValidationStatus, YoutubeSessionStore};
+            let backoffs = [
+                Duration::from_secs(1),
+                Duration::from_secs(3),
+                Duration::from_secs(10),
+            ];
+            if yt_auth.snapshot().cookie.is_some() {
+                let mut attempt = 0usize;
+                loop {
+                    let client = bitchord_streaming::youtube::InnertubeClient::new(
+                        Arc::clone(&proxy_router),
+                        Arc::clone(&yt_auth),
+                    );
+                    let session = yt_auth.snapshot();
+                    let status = YoutubeSessionStore::validate_live(
+                        &client,
+                        &session,
+                        CancellationToken::new(),
+                    )
+                    .await;
+                    match status {
+                        SessionValidationStatus::Valid => {
+                            tracing::info!(
+                                target: "bitchord::youtube",
+                                "Startup YouTube Music session validated"
+                            );
+                            break;
+                        }
+                        SessionValidationStatus::NetworkError(err) => {
+                            tracing::warn!(
+                                target: "bitchord::youtube",
+                                attempt = attempt + 1,
+                                error = %err,
+                                "YouTube session validation transient error; keeping persisted session"
+                            );
+                            if attempt < backoffs.len() {
+                                tokio::time::sleep(backoffs[attempt]).await;
+                                attempt += 1;
+                                continue;
+                            }
+                            break;
+                        }
+                        SessionValidationStatus::ExpiredOrRejected
+                        | SessionValidationStatus::MissingSapisid => {
+                            tracing::warn!(
+                                target: "bitchord::youtube",
+                                status = ?status,
+                                "YouTube Music session expired or rejected; prompting Hubungkan Ulang"
+                            );
+                            let weak_ui = weak_yt.clone();
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(win) = weak_ui.upgrade() {
+                                    win.set_yt_signed_in(false);
+                                    win.set_yt_account_status(SharedString::from(
+                                        "Perlu Hubungkan Ulang",
+                                    ));
+                                    trigger_toast(
+                                        &win,
+                                        "Sesi YouTube Music kedaluwarsa — silakan Hubungkan Ulang",
+                                    );
+                                }
+                            });
+                            break;
+                        }
+                    }
+                }
+            }
+
+            // Periodic keepalive every 40 minutes to refresh and persist rotating cookies
+            loop {
+                tokio::time::sleep(Duration::from_secs(40 * 60)).await;
+                if yt_auth.snapshot().cookie.is_none() {
+                    continue;
+                }
+                let client = bitchord_streaming::youtube::InnertubeClient::new(
+                    Arc::clone(&proxy_router),
+                    Arc::clone(&yt_auth),
+                );
+                match client.browse_home(CancellationToken::new()).await {
+                    Ok(_) => {
+                        tracing::debug!(
+                            target: "bitchord::youtube",
+                            "YouTube Music keepalive refresh succeeded"
+                        );
+                    }
+                    Err(bitchord_streaming::youtube::InnertubeError::Authentication(reason)) => {
+                        tracing::warn!(
+                            target: "bitchord::youtube",
+                            reason = %reason,
+                            "YouTube Music keepalive authentication rejected"
+                        );
+                        let weak_ui = weak_yt.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(win) = weak_ui.upgrade() {
+                                win.set_yt_signed_in(false);
+                                win.set_yt_account_status(SharedString::from(
+                                    "Perlu Hubungkan Ulang",
+                                ));
+                                trigger_toast(
+                                    &win,
+                                    "Sesi YouTube Music kedaluwarsa — silakan Hubungkan Ulang",
+                                );
+                            }
+                        });
+                    }
+                    Err(err) => {
+                        tracing::debug!(
+                            target: "bitchord::youtube",
+                            error = %err,
+                            "YouTube Music keepalive transient error; keeping session"
+                        );
+                    }
+                }
+            }
+        });
+    }
+    {
+        let weak_home = window.as_weak();
+        let ctrl_home = Arc::clone(&controller);
+        window.on_retry_home_feed(move || {
+            spawn_home_feed_load(Arc::clone(&ctrl_home), weak_home.clone(), true);
+        });
+    }
+    {
+        let weak_more = window.as_weak();
+        let ctrl_more = Arc::clone(&controller);
+        window.on_load_more_home(move || {
+            spawn_home_continuation_load(Arc::clone(&ctrl_more), weak_more.clone());
+        });
+    }
+
+    {
+        let ctrl = Arc::clone(&controller);
+        window.on_seek_lyric(move |secs| {
+            ctrl.lock()
+                .unwrap()
+                .playback_ctrl
+                .send(PlaybackEngineCommand::Seek(f64::from(secs.max(0.0))));
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_refresh_lyrics(move |custom_title, custom_artist| {
+            let mut st = ctrl.lock().unwrap();
+            let mut query = st.current_lyrics_query.clone().unwrap_or_default();
+            if !custom_title.trim().is_empty() {
+                query.title = custom_title.trim().to_string();
+                query.video_id = None;
+            }
+            if !custom_artist.trim().is_empty() {
+                query.artist = custom_artist.trim().to_string();
+                query.video_id = None;
+            }
+            if query.title.trim().is_empty() {
+                return;
+            }
+            st.current_lyrics_query = Some(query.clone());
+            let svc = Arc::clone(&st.lyrics_service);
+            let cfg = st.settings.lyrics.clone();
+            let rt = Arc::clone(&st.runtime);
+            drop(st);
+            spawn_lyrics_lookup(
+                query,
+                svc,
+                cfg,
+                true,
+                &rt,
+                weak.clone(),
+                CancellationToken::new(),
+            );
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_lyrics_source(move |id| {
+            let mut st = ctrl.lock().unwrap();
+            match id.as_str() {
+                "lrclib" => st.settings.lyrics.lrclib_enabled = !st.settings.lyrics.lrclib_enabled,
+                "youtube-music" => {
+                    st.settings.lyrics.youtube_enabled = !st.settings.lyrics.youtube_enabled
+                }
+                "lyrics-ovh" => {
+                    st.settings.lyrics.lyrics_ovh_enabled = !st.settings.lyrics.lyrics_ovh_enabled
+                }
+                "local" => st.settings.lyrics.local_enabled = !st.settings.lyrics.local_enabled,
+                _ => {}
+            }
+            st.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                sync_lyrics_settings_to_ui(&win, &st.settings.lyrics);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_move_lyrics_source(move |id, delta| {
+            let mut st = ctrl.lock().unwrap();
+            if let Some(pos) = st
+                .settings
+                .lyrics
+                .priority_order
+                .iter()
+                .position(|x| x == id.as_str())
+            {
+                let target = (pos as isize + delta as isize)
+                    .clamp(0, st.settings.lyrics.priority_order.len() as isize - 1)
+                    as usize;
+                st.settings.lyrics.priority_order.swap(pos, target);
+                st.persist_settings();
+                if let Some(win) = weak.upgrade() {
+                    sync_lyrics_settings_to_ui(&win, &st.settings.lyrics);
+                }
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_lyrics_prefer_synced(move || {
+            let mut st = ctrl.lock().unwrap();
+            st.settings.lyrics.prefer_synced = !st.settings.lyrics.prefer_synced;
+            st.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                sync_lyrics_settings_to_ui(&win, &st.settings.lyrics);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_set_lyrics_font_size(move |delta| {
+            let mut st = ctrl.lock().unwrap();
+            let next = (st.settings.lyrics.lyrics_font_size + delta).clamp(14.0, 34.0);
+            st.settings.lyrics.lyrics_font_size = next;
+            st.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                win.set_lyrics_font_size(next);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_clear_lyrics_cache(move || {
+            let st = ctrl.lock().unwrap();
+            let removed = st.lyrics_service.cache().clear_all().unwrap_or(0);
+            if let Some(win) = weak.upgrade() {
+                trigger_toast(&win, &format!("Cache lirik dihapus ({removed} berkas)"));
+            }
+        });
+    }
+
+    {
+        let weak_main = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        let mini_holder: std::rc::Rc<std::cell::RefCell<Option<MiniPlayerWindow>>> =
+            std::rc::Rc::new(std::cell::RefCell::new(None));
+        window.on_open_mini_player(move || {
+            let mut guard = mini_holder.borrow_mut();
+            if guard.is_none()
+                && let Ok(mini) = MiniPlayerWindow::new()
+            {
+                let st = ctrl.lock().unwrap();
+                mini.set_stay_on_top(st.settings.mini_player.always_on_top);
+                let mw_size = slint::LogicalSize::new(
+                    st.settings.mini_player.width.max(320.0),
+                    st.settings.mini_player.height.max(196.0),
+                );
+                let snap = st.playback.snapshot();
+                mini.set_track_title(SharedString::from(snap.title));
+                mini.set_track_subtitle(SharedString::from(snap.subtitle));
+                mini.set_is_playing(snap.is_playing);
+                mini.set_progress(snap.progress);
+                mini.set_elapsed_text(SharedString::from(format_mm_ss(snap.elapsed_seconds)));
+                mini.set_duration_text(SharedString::from(format_mm_ss(snap.duration_seconds)));
+                drop(st);
+                mini.window().set_size(mw_size);
+                if let Some(main_w) = weak_main.upgrade() {
+                    mini.set_track_artwork(main_w.get_track_artwork());
+                    mini.set_ambient_artwork(main_w.get_ambient_artwork());
+                    mini.set_has_track_artwork(main_w.get_has_track_artwork());
+                }
+                UI_MOTION.with(|m| {
+                    m.borrow_mut().mini_ui = Some(mini.as_weak());
+                });
+
+                let c1 = Arc::clone(&ctrl);
+                mini.on_toggle_play(move || {
+                    c1.lock()
+                        .unwrap()
+                        .playback
+                        .dispatch(PlaybackCommand::TogglePlayPause);
+                });
+                let c2 = Arc::clone(&ctrl);
+                mini.on_previous_track(move || {
+                    c2.lock()
+                        .unwrap()
+                        .playback
+                        .dispatch(PlaybackCommand::PreviousTrack);
+                });
+                let c3 = Arc::clone(&ctrl);
+                mini.on_next_track(move || {
+                    c3.lock()
+                        .unwrap()
+                        .playback
+                        .dispatch(PlaybackCommand::NextTrack);
+                });
+                let c_seek = Arc::clone(&ctrl);
+                mini.on_seek_requested(move |ratio| {
+                    c_seek
+                        .lock()
+                        .unwrap()
+                        .playback
+                        .dispatch(PlaybackCommand::SeekNormalized(ratio));
+                });
+                let c4 = Arc::clone(&ctrl);
+                let mw = mini.as_weak();
+                mini.on_toggle_always_on_top(move || {
+                    let mut st = c4.lock().unwrap();
+                    st.settings.mini_player.always_on_top = !st.settings.mini_player.always_on_top;
+                    let pin = st.settings.mini_player.always_on_top;
+                    st.persist_settings();
+                    if let Some(m) = mw.upgrade() {
+                        m.set_stay_on_top(pin);
+                    }
+                });
+                let c5 = Arc::clone(&ctrl);
+                let mw_close = mini.as_weak();
+                mini.on_close_mini_player(move || {
+                    if let Some(m) = mw_close.upgrade() {
+                        let scale = m.window().scale_factor().max(1.0);
+                        let sz = m.window().size();
+                        let mut st = c5.lock().unwrap();
+                        st.settings.mini_player.width = (sz.width as f32 / scale).max(320.0);
+                        st.settings.mini_player.height = (sz.height as f32 / scale).max(196.0);
+                        st.persist_settings();
+                        let _ = m.hide();
+                    }
+                });
+                let c6 = Arc::clone(&ctrl);
+                let mw2 = mini.as_weak();
+                let main_w = weak_main.clone();
+                mini.on_restore_main_window(move || {
+                    if let Some(m) = mw2.upgrade() {
+                        let scale = m.window().scale_factor().max(1.0);
+                        let sz = m.window().size();
+                        let mut st = c6.lock().unwrap();
+                        st.settings.mini_player.width = (sz.width as f32 / scale).max(320.0);
+                        st.settings.mini_player.height = (sz.height as f32 / scale).max(196.0);
+                        st.persist_settings();
+                        let _ = m.hide();
+                    }
+                    if let Some(win) = main_w.upgrade() {
+                        let _ = win.show();
+                    }
+                });
+                *guard = Some(mini);
+            }
+            if let Some(ref mini) = *guard {
+                let _ = mini.show();
+            }
+        });
+    }
+
+    {
+        window.on_quit_app(move || {
+            let _ = slint::quit_event_loop();
+        });
+    }
+
+    // Optional OS Media Controls (Windows SMTC)
+    let _media_bridge = {
+        let pb_ctrl = Arc::clone(&controller.lock().unwrap().playback_ctrl);
+        MediaControlsBridge::attach(None, pb_ctrl).ok()
+    };
+
+    // Persist window geometry & crash-recovery playback session on close
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.window().on_close_requested(move || {
+            if let Some(win) = weak.upgrade() {
+                let mut state = ctrl.lock().unwrap();
+                let size = win.window().size();
+                state.settings.window.maximized = win.window().is_maximized();
+                if !state.settings.window.maximized {
+                    state.settings.window.width = size.width as f32;
+                    state.settings.window.height = size.height as f32;
+                }
+                let snap = state.playback_ctrl.snapshot();
+                let (queue_keys, queue_cursor) = if let Ok(q) = state.playback_ctrl.queue().lock() {
+                    (
+                        q.items().iter().map(|t| t.track_key.clone()).collect(),
+                        q.cursor(),
+                    )
+                } else {
+                    (Vec::new(), None)
+                };
+                let _ = state.db.save_playback_session(&PlaybackSessionState {
+                    track_key: snap.current_track.as_ref().map(|t| t.track_key.clone()),
+                    position_secs: snap.position_secs,
+                    queue_keys,
+                    queue_cursor,
+                    updated_at_secs: 0,
+                });
+                if state.settings.integrations.discord_rpc_enabled
+                    && let Some(ref trk) = snap.current_track
+                {
+                    let rpc = DiscordRpcClient::new(
+                        &state.settings.integrations.discord_app_id,
+                        false,
+                        state.settings.integrations.discord_privacy_hide_details,
+                    );
+                    let _ = rpc.update_activity(&DiscordActivity {
+                        title: trk.title.clone(),
+                        artist: trk.artist.clone(),
+                        album: trk.album.clone(),
+                        is_playing: false,
+                        position_secs: 0,
+                        duration_secs: None,
+                    });
+                }
+                if let Some(log_path) = diagnostics::default_log_path() {
+                    diagnostics::append_rotated_log(&log_path, "Clean shutdown completed");
+                }
+                state.persist_settings();
+            }
+            slint::CloseRequestResponse::HideWindow
+        });
+    }
+
+    info!("BitChord Desktop Stage 5-7 launched");
+    window.run()?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bitchord_settings::PersistedAddonConfig;
+    use bitchord_streaming::{
+        AudioCodec, AudioStreamMeta, ResolvedStream, SourceError, SourceKind, SourceTrack,
+        StreamTarget,
+    };
+
+    fn test_runtime() -> Arc<Runtime> {
+        Arc::new(
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap(),
+        )
+    }
+
+    #[test]
+    fn controller_toggles_theme_and_panels() {
+        let mut ctrl = AppController::new(AppSettings::default(), None, test_runtime());
+        assert!(ctrl.is_dark());
+        assert!(!ctrl.toggle_theme());
+        assert!(!ctrl.is_dark());
+
+        assert_eq!(
+            ctrl.toggle_panel(SidePanelKind::Queue),
+            SidePanelKind::Queue
+        );
+        assert_eq!(
+            ctrl.toggle_panel(SidePanelKind::Lyrics),
+            SidePanelKind::Lyrics
+        );
+        assert_eq!(
+            ctrl.toggle_panel(SidePanelKind::Lyrics),
+            SidePanelKind::None
+        );
+    }
+
+    #[test]
+    fn controller_clamps_volume_and_unmutes_on_change() {
+        let mut ctrl = AppController::new(AppSettings::default(), None, test_runtime());
+        assert!(ctrl.toggle_mute());
+        assert_eq!(ctrl.set_volume(1.5), 1.0);
+        assert!(!ctrl.settings.audio.muted);
+    }
+
+    #[test]
+    fn connected_gateway_reports_non_playing_idle_state() {
+        let rt = test_runtime();
+        let ctrl = Arc::new(PlaybackController::new(
+            Arc::new(bitchord_streaming::ProxyRouter::default()),
+            rt.handle().clone(),
+        ));
+        let gw = ConnectedPlaybackGateway { ctrl };
+        let snap = gw.snapshot();
+        assert!(!snap.is_playing);
+        assert!(!snap.engine_connected);
+    }
+
+    #[test]
+    fn addon_url_validation_and_track_details_never_fabricate() {
+        assert!(source_manager::validate_addon_url("").is_err());
+        assert!(source_manager::validate_addon_url("ftp://bad.example.com").is_err());
+        assert!(
+            source_manager::validate_addon_url("https://addon.example.com/manifest.json").is_ok()
+        );
+
+        let track = SourceTrack {
+            source_id: "jepa".into(),
+            source_kind: SourceKind::Addon,
+            track_id: "dz:123".into(),
+            track_key: "src:jepa::dz:123".into(),
+            title: "Let Down".into(),
+            artist: "Radiohead".into(),
+            album: "OK Computer".into(),
+            duration_secs: Some(299),
+            artwork_url: None,
+            format_hint: Some("flac".into()),
+            quality_hint: Some("LOSSLESS".into()),
+            provider: Some("Deezer".into()),
+            is_atmos: false,
+            is_hi_res: false,
+            fallback_stream_url: None,
+        };
+
+        // Error case: resolved fields stay empty, error is propagated honestly
+        let err = SourceError::AuthRequired;
+        let details_err = build_track_details(&track, QualityTier::Lossless, Err(&err));
+        assert_eq!(details_err.requested_quality.as_str(), "LOSSLESS");
+        assert_eq!(details_err.advertised_quality.as_str(), "LOSSLESS · flac");
+        assert_eq!(details_err.resolved_quality.as_str(), "");
+        assert_eq!(details_err.bit_depth.as_str(), "");
+        assert!(
+            details_err
+                .resolution_status
+                .contains("authentication required")
+        );
+
+        // Resolved case: actual stream metadata shown without fabricating bit_depth
+        let resolved = ResolvedStream {
+            source_id: "jepa".into(),
+            source_kind: SourceKind::Addon,
+            track_key: track.track_key.clone(),
+            target: StreamTarget::HttpUrl("https://cdn.example.com/a.mp3".into()),
+            headers: Default::default(),
+            metadata: AudioStreamMeta {
+                codec: AudioCodec::Mp3,
+                bitrate_kbps: Some(320),
+                sample_rate_hz: Some(44100),
+                bit_depth: None,
+                channels: Some(2),
+                ..Default::default()
+            },
+            resolved_at: std::time::Instant::now(),
+            ttl: Duration::from_secs(300),
+        };
+        let details_ok = build_track_details(&track, QualityTier::Lossless, Ok(&resolved));
+        assert_eq!(details_ok.codec.as_str(), "Mp3");
+        assert_eq!(details_ok.bitrate.as_str(), "320 kbps");
+        assert_eq!(details_ok.bit_depth.as_str(), "");
+        assert_eq!(details_ok.transport.as_str(), "Progressive HTTP");
+    }
+
+    #[test]
+    fn source_settings_ordering_enable_disable_and_controller_rebuild() {
+        let mut settings = AppSettings::default();
+        settings.sources.addons.push(PersistedAddonConfig {
+            id: "a1".into(),
+            install_url: "https://a1.example.com".into(),
+            enabled: true,
+            ..Default::default()
+        });
+        settings.sources.addons.push(PersistedAddonConfig {
+            id: "a2".into(),
+            install_url: "https://a2.example.com".into(),
+            enabled: true,
+            ..Default::default()
+        });
+
+        assert!(settings.sources.move_addon(0, 1));
+        assert_eq!(settings.sources.addons[0].id, "a2");
+        assert!(settings.sources.set_addon_enabled("a2", false));
+
+        let ctrl = AppController::new(settings, None, test_runtime());
+        // local + a1 + youtube-music active (a2 disabled)
+        assert_eq!(ctrl.sources.resolver.sources().len(), 3);
+    }
+
+    #[test]
+    fn diagnostics_redaction_and_updater_verification() {
+        let scrubbed = diagnostics::redact_secrets("GET https://example.com?token=secret123");
+        assert!(!scrubbed.contains("secret123"));
+        assert!(scrubbed.contains("<REDACTED>"));
+
+        assert!(updater::is_newer_version("0.1.0", "v0.2.0"));
+        assert!(!updater::is_newer_version("0.2.0", "v0.1.9"));
+
+        // SHA-256 of b"abc"
+        assert!(updater::verify_sha256_hex(
+            b"abc",
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        ));
+        assert!(!updater::verify_sha256_hex(b"abc", "0000"));
+    }
+
+    #[test]
+    fn quality_label_formats_raw_enums_cleanly() {
+        let meta = AudioStreamMeta {
+            codec: AudioCodec::Aac,
+            bitrate_kbps: Some(128),
+            quality_label: Some("AUDIO_QUALITY_MEDIUM".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            source_manager::format_resolved_quality(&meta),
+            "Sedang · 128 kbps"
+        );
+
+        let hires = AudioStreamMeta {
+            codec: AudioCodec::Flac,
+            bit_depth: Some(24),
+            sample_rate_hz: Some(96_000),
+            quality_label: None,
+            ..Default::default()
+        };
+        assert_eq!(
+            source_manager::format_resolved_quality(&hires),
+            "FLAC · 24-bit · 96 kHz"
+        );
+    }
+
+    #[test]
+    fn greeting_for_hour_matches_indonesian_dayparts() {
+        assert_eq!(greeting_for_hour(6), "Selamat pagi");
+        assert_eq!(greeting_for_hour(12), "Selamat siang");
+        assert_eq!(greeting_for_hour(16), "Selamat sore");
+        assert_eq!(greeting_for_hour(21), "Selamat malam");
+        assert_eq!(greeting_for_hour(2), "Selamat malam");
+    }
+
+    fn dummy_track(id: &str) -> SourceTrack {
+        SourceTrack {
+            track_key: format!("yt:{id}"),
+            source_id: "youtube-music".to_string(),
+            source_kind: bitchord_streaming::SourceKind::YouTubeMusic,
+            track_id: id.to_string(),
+            title: format!("Title {id}"),
+            artist: "Artist".to_string(),
+            album: String::new(),
+            duration_secs: Some(180),
+            artwork_url: None,
+            quality_hint: None,
+            format_hint: None,
+            provider: None,
+            is_atmos: false,
+            is_hi_res: false,
+            fallback_stream_url: None,
+        }
+    }
+
+    #[test]
+    fn next_track_selection_respects_manual_queue_repeat_and_autoplay() {
+        let mut q = bitchord_playback::PlaybackQueue::default();
+        q.set_items(vec![dummy_track("cur"), dummy_track("man1")], 0);
+        let mut ap = vec![dummy_track("ap1"), dummy_track("ap2")];
+
+        // 1. Manual queue takes priority over autoplay
+        let (sel1, _) = select_next_track_with_autoplay(&mut q, &mut ap, 0, false, true);
+        assert_eq!(sel1.unwrap().track_id, "man1");
+        assert_eq!(ap.len(), 2);
+
+        // 2. Repeat-one (2) does not advance to autoplay
+        let (sel_r1, _) = select_next_track_with_autoplay(&mut q, &mut ap, 2, false, true);
+        assert_eq!(sel_r1.unwrap().track_id, "man1");
+        assert_eq!(ap.len(), 2);
+
+        // 3. Repeat-queue (1) wraps to manual queue and disables autoplay
+        let (sel_rq, _) = select_next_track_with_autoplay(&mut q, &mut ap, 1, false, true);
+        assert_eq!(sel_rq.unwrap().track_id, "cur");
+        assert_eq!(ap.len(), 2);
+
+        // 4. Autoplay disabled stops when manual queue ends
+        q.jump_to(1);
+        let (sel_off, _) = select_next_track_with_autoplay(&mut q, &mut ap, 0, false, false);
+        assert!(sel_off.is_none());
+
+        // 5. Autoplay enabled pops from autoplay_queue when manual queue ends
+        let (sel_ap, refill) = select_next_track_with_autoplay(&mut q, &mut ap, 0, false, true);
+        assert_eq!(sel_ap.unwrap().track_id, "ap1");
+        assert_eq!(ap.len(), 1);
+        assert!(refill);
+    }
+
+    #[test]
+    fn home_shelves_deduplicate_across_sections_and_classify_categories() {
+        assert_eq!(classify_home_shelf_category("Album untuk kamu"), "album");
+        assert_eq!(classify_home_shelf_category("Rilis baru"), "album");
+        assert_eq!(classify_home_shelf_category("Mix kamu"), "playlist");
+        assert_eq!(classify_home_shelf_category("Putar ulang"), "music");
+
+        let mk = |id: &str| SourceTrack {
+            source_id: "youtube-music".into(),
+            source_kind: bitchord_streaming::SourceKind::YouTubeMusic,
+            track_id: id.into(),
+            track_key: format!("src:youtube-music::{id}"),
+            title: format!("Track {id}"),
+            artist: "Artist".into(),
+            album: "Album".into(),
+            duration_secs: Some(180),
+            artwork_url: None,
+            format_hint: None,
+            quality_hint: None,
+            provider: Some("YouTube Music".into()),
+            is_atmos: false,
+            is_hi_res: false,
+            fallback_stream_url: None,
+        };
+
+        let raw = vec![
+            HomeShelfData {
+                title: "Putar ulang".into(),
+                category: "music".into(),
+                tracks: vec![mk("a"), mk("b")],
+            },
+            HomeShelfData {
+                title: "Mix kamu".into(),
+                category: "playlist".into(),
+                tracks: vec![mk("b"), mk("c")],
+            },
+            HomeShelfData {
+                title: "Duplikat Penuh".into(),
+                category: "music".into(),
+                tracks: vec![mk("a"), mk("b")],
+            },
+        ];
+
+        let mut seen = std::collections::HashSet::new();
+        let deduped = dedupe_home_shelves(raw, &mut seen);
+        assert_eq!(deduped.len(), 2);
+        assert_eq!(deduped[0].title, "Putar ulang");
+        assert_eq!(deduped[0].tracks.len(), 2);
+        assert_eq!(deduped[1].title, "Mix kamu");
+        assert_eq!(deduped[1].tracks.len(), 1);
+        assert_eq!(deduped[1].tracks[0].track_id, "c");
+    }
+}

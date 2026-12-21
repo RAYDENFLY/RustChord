@@ -1,0 +1,74 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/app",
+    "crates/ui",
+    "crates/settings",
+    "crates/streaming",
+    "crates/audio-engine",
+    "crates/audio-output",
+    "crates/playback",
+    "crates/storage",
+    "crates/library",
+    "crates/lyrics",
+    "crates/integrations",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+slint = { version = "1.19.0", default-features = false, features = [
+    "compat-1-2",
+    "backend-winit",
+    "renderer-femtovg",
+    "renderer-software",
+    "accessibility",
+] }
+slint-build = "1.19.0"
+thiserror = "2.0"
+tokio = { version = "1.43", features = ["rt-multi-thread", "sync", "time", "macros"] }
+tokio-util = "0.7"
+reqwest = { version = "0.12", default-features = false, features = ["json", "default-tls", "socks"] }
+url = "2.5"
+async-trait = "0.1"
+p256 = { version = "0.13", features = ["ecdsa", "jwk"] }
+sha1 = "0.10"
+sha2 = "0.10"
+md-5 = "0.11.0"
+base64 = "0.22"
+rusqlite = { version = "0.29", features = ["winsqlite3"] }
+lofty = "0.26.0"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+walkdir = "3.1.1"
+souvlaki = "0.9.3"
+boa_engine = "0.22"
+symphonia = { version = "0.6.1", features = ["all"] }
+symphonia-opus = "0.1.3"
+ringbuf = "0.6"
+rubato = "5.1.1"
+cpal = "0.18.2"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_Multimedia",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_Devices_FunctionDiscovery",
+    "Win32_Security_Cryptography",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_LibraryLoader",
+] }
+webview2-com = "0.39.1"

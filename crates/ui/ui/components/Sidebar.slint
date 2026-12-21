@@ -1,0 +1,191 @@
+import { ThemeTokens } from "../tokens.slint";
+import { VectorIcon, IconPaths } from "../icons.slint";
+
+component NavItem inherits Rectangle {
+    in property <string> label;
+    in property <string> icon-path;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 32px;
+    border-radius: ThemeTokens.radius-sm;
+    background: active ? ThemeTokens.bg-active-nav : (touch.has-hover ? ThemeTokens.bg-hover : transparent);
+
+    animate background { duration: 120ms; easing: ease-out; }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 10px;
+
+        VerticalLayout {
+            alignment: center;
+            VectorIcon {
+                path-data: icon-path;
+                icon-size: 16px;
+                icon-color: active ? ThemeTokens.accent : ThemeTokens.text-secondary;
+            }
+        }
+
+        Text {
+            text: label;
+            font-size: 13px;
+            font-weight: active ? 600 : 400;
+            color: active ? ThemeTokens.accent : ThemeTokens.text-primary;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+component SectionHeader inherits Rectangle {
+    in property <string> title;
+    height: 26px;
+
+    Text {
+        x: 10px;
+        y: 8px;
+        text: title;
+        font-size: 11px;
+        font-weight: 600;
+        color: ThemeTokens.text-tertiary;
+        letter-spacing: 0.4px;
+    }
+}
+
+export component Sidebar inherits Rectangle {
+    in property <string> active-route: "listen-now";
+    callback navigate(string);
+
+    width: ThemeTokens.sidebar-width;
+    background: ThemeTokens.bg-sidebar;
+
+    // Right hairline border
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        height: 100%;
+        background: ThemeTokens.border-subtle;
+    }
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 2px;
+
+        // App Brand Header
+        Rectangle {
+            height: 40px;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 8px;
+                spacing: 8px;
+                alignment: start;
+
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 22px;
+                        height: 22px;
+                        border-radius: 5px;
+                        background: ThemeTokens.accent;
+                        VectorIcon {
+                            x: 4px;
+                            y: 4px;
+                            icon-size: 14px;
+                            path-data: IconPaths.songs;
+                            icon-color: ThemeTokens.accent-text;
+                        }
+                    }
+                }
+
+                Text {
+                    text: "BitChord";
+                    font-size: 16px;
+                    font-weight: 700;
+                    color: ThemeTokens.text-primary;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        Rectangle { height: 6px; }
+
+        // Discovery
+        NavItem {
+            label: "Listen Now";
+            icon-path: IconPaths.listen-now;
+            active: active-route == "listen-now";
+            clicked => { root.navigate("listen-now"); }
+        }
+        NavItem {
+            label: "Browse";
+            icon-path: IconPaths.browse;
+            active: active-route == "browse";
+            clicked => { root.navigate("browse"); }
+        }
+        NavItem {
+            label: "Radio";
+            icon-path: IconPaths.radio;
+            active: active-route == "radio";
+            clicked => { root.navigate("radio"); }
+        }
+
+        Rectangle { height: 10px; }
+        SectionHeader { title: "LIBRARY"; }
+
+        NavItem {
+            label: "Recently Added";
+            icon-path: IconPaths.clock;
+            active: active-route == "recently-added";
+            clicked => { root.navigate("recently-added"); }
+        }
+        NavItem {
+            label: "Artists";
+            icon-path: IconPaths.artists;
+            active: active-route == "artists";
+            clicked => { root.navigate("artists"); }
+        }
+        NavItem {
+            label: "Albums";
+            icon-path: IconPaths.albums;
+            active: active-route == "albums";
+            clicked => { root.navigate("albums"); }
+        }
+        NavItem {
+            label: "Songs";
+            icon-path: IconPaths.songs;
+            active: active-route == "songs";
+            clicked => { root.navigate("songs"); }
+        }
+
+        Rectangle { height: 10px; }
+        SectionHeader { title: "PLAYLISTS"; }
+
+        NavItem {
+            label: "All Playlists";
+            icon-path: IconPaths.playlists;
+            active: active-route == "playlists";
+            clicked => { root.navigate("playlists"); }
+        }
+
+        Rectangle { vertical-stretch: 1; }
+
+        // Bottom Settings
+        Rectangle {
+            height: 1px;
+            background: ThemeTokens.border-subtle;
+        }
+        Rectangle { height: 6px; }
+        NavItem {
+            label: "Settings";
+            icon-path: IconPaths.settings;
+            active: active-route == "settings";
+            clicked => { root.navigate("settings"); }
+        }
+    }
+}

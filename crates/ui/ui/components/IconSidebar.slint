@@ -1,0 +1,274 @@
+import { ThemeTokens } from "../tokens.slint";
+import { VectorIcon, IconPaths } from "../icons.slint";
+
+component SidebarIconItem inherits Rectangle {
+    in property <string> icon-path;
+    in property <string> tooltip-text;
+    in property <bool> active: false;
+    callback clicked();
+
+    width: 44px;
+    height: 40px;
+    border-radius: ThemeTokens.radius-md;
+    background: active
+        ? ThemeTokens.bg-active-nav
+        : (ta.has-hover ? ThemeTokens.glass-bg-elevated : transparent);
+    border-width: active ? 1px : 0px;
+    border-color: active ? #C42A4055 : transparent;
+    animate background { duration: ThemeTokens.dur-fast; easing: ThemeTokens.ease-out; }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    VectorIcon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        icon-size: 19px;
+        path-data: root.icon-path;
+        icon-color: root.active
+            ? ThemeTokens.accent
+            : (ta.has-hover ? ThemeTokens.text-primary : ThemeTokens.text-secondary);
+        animate icon-color { duration: ThemeTokens.dur-fast; }
+    }
+
+    // Floating glass hover tooltip to the right of the icon
+    if ta.has-hover && root.tooltip-text != "": Rectangle {
+        x: parent.width + 12px;
+        y: (parent.height - self.height) / 2;
+        width: tt-lbl.preferred-width + 20px;
+        height: 28px;
+        border-radius: ThemeTokens.radius-sm;
+        background: ThemeTokens.bg-panel;
+        border-width: 1px;
+        border-color: ThemeTokens.glass-border-hover;
+        drop-shadow-blur: 16px;
+        drop-shadow-offset-y: 4px;
+        drop-shadow-color: ThemeTokens.glass-shadow-dock;
+
+        tt-lbl := Text {
+            width: 100%;
+            height: 100%;
+            text: root.tooltip-text;
+            font-size: 11px;
+            font-weight: 600;
+            color: ThemeTokens.text-primary;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component IconSidebar inherits Rectangle {
+    in property <string> active-route: "listen-now";
+    in property <string> active-panel: "none";
+    in property <bool> yt-signed-in: false;
+    in property <bool> search-active: false;
+
+    callback navigate(string);
+    callback focus-search();
+    callback toggle-panel(string);
+
+    // Compute active slot index for smooth sliding left-edge indicator
+    // Slots: 0=listen-now, 1=browse, 2=search, 3=radio, 4=collection, 5=recently-added, 6=downloads, 7=albums, 8=queue, 9=settings
+    property <int> active-slot: search-active ? 2
+        : (active-panel == "queue" ? 8
+        : (active-route == "listen-now" ? 0
+        : (active-route == "browse" ? 1
+        : (active-route == "radio" ? 3
+        : (active-route == "playlists" ? 4
+        : (active-route == "recently-added" ? 5
+        : (active-route == "songs" ? 6
+        : (active-route == "albums" ? 7
+        : (active-route == "settings" ? 9 : 0)))))))));
+
+    width: ThemeTokens.sidebar-width;
+    border-radius: 20px;
+    background: ThemeTokens.glass-bg;
+    border-width: 1px;
+    border-color: ThemeTokens.glass-border;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: ThemeTokens.glass-shadow-card;
+
+    // Top specular glass highlight
+    Rectangle {
+        x: 14px;
+        y: 1px;
+        width: max(0px, parent.width - 28px);
+        height: 1px;
+        background: ThemeTokens.glass-highlight-top;
+    }
+
+    // Smoothly sliding thin vertical accent indicator on left edge (hidden for bottom settings slot which uses its own)
+    if active-slot < 9: Rectangle {
+        x: 3px;
+        y: active-slot == 0 ? 78px
+            : (active-slot == 1 ? 122px
+            : (active-slot == 2 ? 166px
+            : (active-slot == 3 ? 210px
+            : (active-slot == 4 ? 254px
+            : (active-slot == 5 ? 311px
+            : (active-slot == 6 ? 355px
+            : (active-slot == 7 ? 399px : 443px)))))));
+        width: 3px;
+        height: 20px;
+        border-radius: 1.5px;
+        background: ThemeTokens.accent;
+        animate y { duration: ThemeTokens.dur-page; easing: ThemeTokens.ease-out; }
+    }
+
+    VerticalLayout {
+        padding-top: 14px;
+        padding-bottom: 14px;
+        spacing: 4px;
+        alignment: start;
+
+        // Top: Brand Logo
+        HorizontalLayout {
+            alignment: center;
+            padding-bottom: 10px;
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: 12px;
+                background: logo-ta.has-hover
+                    ? @linear-gradient(135deg, ThemeTokens.accent-hover 0%, ThemeTokens.accent 100%)
+                    : @linear-gradient(135deg, ThemeTokens.accent-grad-start 0%, ThemeTokens.accent-grad-end 100%);
+                border-width: 1px;
+                border-color: #FFFFFF26;
+                logo-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.navigate("listen-now"); }
+                }
+                VectorIcon {
+                    x: 10px;
+                    y: 10px;
+                    icon-size: 20px;
+                    path-data: IconPaths.brand-mark;
+                    icon-color: #FFFFFF;
+                }
+            }
+        }
+
+        // Group 1: Discovery & Core
+        HorizontalLayout {
+            alignment: center;
+            SidebarIconItem {
+                icon-path: IconPaths.home;
+                tooltip-text: "Beranda";
+                active: !root.search-active && root.active-panel != "queue" && root.active-route == "listen-now";
+                clicked => { root.navigate("listen-now"); }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            SidebarIconItem {
+                icon-path: IconPaths.browse;
+                tooltip-text: "Jelajah";
+                active: !root.search-active && root.active-panel != "queue" && root.active-route == "browse";
+                clicked => { root.navigate("browse"); }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            SidebarIconItem {
+                icon-path: IconPaths.search;
+                tooltip-text: "Cari";
+                active: root.search-active;
+                clicked => { root.focus-search(); }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            SidebarIconItem {
+                icon-path: IconPaths.radio;
+                tooltip-text: "Radio / Live";
+                active: !root.search-active && root.active-panel != "queue" && root.active-route == "radio";
+                clicked => { root.navigate("radio"); }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            SidebarIconItem {
+                icon-path: IconPaths.collection;
+                tooltip-text: "Koleksi";
+                active: !root.search-active && root.active-panel != "queue" && root.active-route == "playlists";
+                clicked => { root.navigate("playlists"); }
+            }
+        }
+
+        // Divider
+        HorizontalLayout {
+            alignment: center;
+            padding-top: 6px;
+            padding-bottom: 6px;
+            Rectangle {
+                width: 32px;
+                height: 1px;
+                background: ThemeTokens.glass-border;
+            }
+        }
+
+        // Group 2: Library & Queue
+        HorizontalLayout {
+            alignment: center;
+            SidebarIconItem {
+                icon-path: IconPaths.clock;
+                tooltip-text: "Riwayat";
+                active: !root.search-active && root.active-panel != "queue" && root.active-route == "recently-added";
+                clicked => { root.navigate("recently-added"); }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            SidebarIconItem {
+                icon-path: IconPaths.downloads;
+                tooltip-text: "Unduhan";
+                active: !root.search-active && root.active-panel != "queue" && root.active-route == "songs";
+                clicked => { root.navigate("songs"); }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            SidebarIconItem {
+                icon-path: IconPaths.albums;
+                tooltip-text: "Perpustakaan";
+                active: !root.search-active && root.active-panel != "queue" && root.active-route == "albums";
+                clicked => { root.navigate("albums"); }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            SidebarIconItem {
+                icon-path: IconPaths.queue;
+                tooltip-text: "Antrean";
+                active: root.active-panel == "queue";
+                clicked => { root.toggle-panel("queue"); }
+            }
+        }
+
+        Rectangle { vertical-stretch: 1; }
+
+        // Bottom: Account Avatar + Settings
+        HorizontalLayout {
+            alignment: center;
+            SidebarIconItem {
+                icon-path: IconPaths.artists;
+                tooltip-text: root.yt-signed-in ? "Akun Terhubung" : "Hubungkan Akun";
+                active: false;
+                clicked => { root.navigate("settings"); }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            SidebarIconItem {
+                icon-path: IconPaths.settings;
+                tooltip-text: "Pengaturan";
+                active: !root.search-active && root.active-route == "settings";
+                clicked => { root.navigate("settings"); }
+            }
+        }
+    }
+}

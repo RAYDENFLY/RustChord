@@ -1,0 +1,14 @@
+[package]
+name = "bitchord-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[dependencies]
+bitchord-settings = { path = "../settings" }
+slint.workspace = true
+tracing.workspace = true
+
+[build-dependencies]
+slint-build.workspace = true

@@ -1,0 +1,1003 @@
+import { ThemeTokens } from "tokens.slint";
+import { VectorIcon, IconPaths } from "icons.slint";
+import { SidePanel, TrackDetailsModel, AudioOutputUiModel, AudioDeviceUiItem, QueueUiItem, AutoplayUiItem, LyricLineUiItem } from "components/SidePanel.slint";
+import { IconSidebar } from "components/IconSidebar.slint";
+import { ContentArea, SearchResultItem, AddonUiItem, EqUiModel, EqBandUiItem, HomeShelfUiItem } from "components/ContentViews.slint";
+import { FullscreenPlayerView } from "components/FullscreenPlayerView.slint";
+import { NowPlayingBar } from "components/NowPlayingBar.slint";
+import { MiniPlayerWindow } from "MiniPlayerWindow.slint";
+
+export { ThemeTokens, SearchResultItem, AddonUiItem, HomeShelfUiItem, TrackDetailsModel, AudioOutputUiModel, AudioDeviceUiItem, QueueUiItem, AutoplayUiItem, LyricLineUiItem, EqUiModel, EqBandUiItem, MiniPlayerWindow }
+
+export component MainWindow inherits Window {
+    title: "RustCord";
+    min-width: 880px;
+    min-height: 580px;
+    preferred-width: 1280px;
+    preferred-height: 820px;
+    background: ThemeTokens.bg-window;
+    forward-focus: key-handler;
+
+    in-out property <image> mesh-backdrop;
+    in-out property <string> active-route: "listen-now";
+    in-out property <string> page-title: "Beranda";
+    in-out property <bool> can-go-back: false;
+    in-out property <bool> can-go-forward: false;
+    in-out property <string> search-query: "";
+    in-out property <bool> search-loading: false;
+    in-out property <string> search-error: "";
+    in-out property <[SearchResultItem]> search-results;
+    in-out property <string> active-panel: "none";
+    in-out property <bool> bit-perfect-exclusive: false;
+    in-out property <string> settings-path: "%APPDATA%\\BitChord\\settings.toml";
+
+    // Source & Addon Management properties
+    in-out property <bool> yt-enabled: true;
+    in-out property <string> yt-health: "Siap";
+    in-out property <string> yt-last-connected: "Belum dikueri";
+    in-out property <string> yt-proxy-mode: "Inherit";
+    in-out property <bool> yt-signed-in: false;
+    in-out property <string> yt-account-status: "Belum terhubung (WEB_REMIX anonim)";
+    in-out property <string> addon-url-input: "";
+    in-out property <string> addon-status-message: "";
+    in-out property <bool> addon-busy: false;
+    in-out property <[AddonUiItem]> addons;
+    in-out property <bool> global-proxy-enabled: false;
+    in-out property <string> global-proxy-protocol: "http";
+    in-out property <string> global-proxy-host: "";
+    in-out property <string> global-proxy-port: "";
+
+    // Playback & Track Details properties
+    in-out property <string> track-title: "Tidak Memutar";
+    in-out property <string> track-subtitle: "Pilih lagu untuk diputar";
+    in-out property <string> playback-status: "Siap";
+    in-out property <TrackDetailsModel> track-details;
+    in-out property <AudioOutputUiModel> audio-output;
+    in-out property <bool> using-system-default: true;
+    in-out property <[AudioDeviceUiItem]> audio-devices;
+    in-out property <[QueueUiItem]> queue-items;
+    in-out property <bool> autoplay-enabled: true;
+    in-out property <bool> autoplay-loading: false;
+    in-out property <string> autoplay-error: "";
+    in-out property <string> autoplay-seed-title: "";
+    in-out property <[AutoplayUiItem]> autoplay-items;
+    in-out property <[LyricLineUiItem]> lyrics-lines;
+    in-out property <int> active-lyric-index: -1;
+    in-out property <bool> lyrics-synced: false;
+    in-out property <bool> lyrics-instrumental: false;
+    in-out property <string> lyrics-source-name: "";
+    in-out property <string> lyrics-status: "Lirik tidak tersedia untuk lagu ini.";
+    in-out property <bool> lyrics-lrclib-enabled: true;
+    in-out property <bool> lyrics-yt-enabled: true;
+    in-out property <bool> lyrics-ovh-enabled: true;
+    in-out property <bool> lyrics-local-enabled: true;
+    in-out property <bool> lyrics-prefer-synced: true;
+    in-out property <float> lyrics-font-size: 22.0;
+    in-out property <string> lyrics-priority-text: "LRCLIB -> YouTube Music -> Lyrics.ovh -> Lokal";
+    in-out property <bool> is-favorite: false;
+    in-out property <image> track-artwork;
+    in-out property <image> prev-track-artwork;
+    in-out property <image> ambient-artwork;
+    in-out property <bool> has-track-artwork: false;
+    in-out property <bool> has-prev-track-artwork: false;
+    in-out property <bool> fullscreen-open: false;
+    in-out property <float> fullscreen-morph: 0.0;
+    in-out property <bool> fullscreen-lyrics-mode: false;
+    in-out property <bool> fullscreen-output-popover: false;
+    in-out property <float> page-motion: 1.0;
+    in-out property <float> page-stagger-ms: 500.0;
+    in-out property <float> search-motion: 1.0;
+    in-out property <float> search-stagger-ms: 500.0;
+    in-out property <float> track-transition: 1.0;
+    in-out property <float> fav-burst-progress: 0.0;
+    in-out property <string> toast-message: "";
+    in-out property <float> toast-progress: 0.0;
+    in-out property <string> home-greeting-name: "Pendengar RustCord";
+    in-out property <string> home-time-greeting: "Selamat pagi";
+    in-out property <string> home-subtab: "home";
+    in-out property <image> home-hero-artwork;
+    in-out property <bool> has-home-hero-artwork: false;
+    in-out property <[SearchResultItem]> home-featured;
+    in-out property <[SearchResultItem]> home-listen-again;
+    in-out property <[SearchResultItem]> home-for-you;
+    in-out property <[SearchResultItem]> home-hits;
+    in-out property <[SearchResultItem]> home-similar;
+    in-out property <string> home-similar-title: "Mirip & Berikutnya";
+    in-out property <[SearchResultItem]> home-liked;
+    in-out property <[HomeShelfUiItem]> home-shelves;
+    in-out property <bool> home-has-more: false;
+    in-out property <bool> home-continuation-loading: false;
+    in-out property <bool> home-loading: false;
+    in-out property <string> home-error: "";
+    in-out property <EqUiModel> eq;
+    in-out property <[EqBandUiItem]> eq-bands;
+    in-out property <bool> is-playing: false;
+    in-out property <bool> shuffle-enabled: false;
+    in-out property <int> repeat-mode: 0;
+    in-out property <float> progress: 0.0;
+    in-out property <string> elapsed-text: "0:00";
+    in-out property <string> duration-text: "0:00";
+    in-out property <float> volume: 0.75;
+    in-out property <bool> muted: false;
+
+    callback navigate(string);
+    callback go-back();
+    callback go-forward();
+    callback search-changed(string);
+    callback select-search-result(int);
+    callback toggle-theme();
+    callback toggle-panel(string);
+    callback close-panel();
+    callback toggle-bit-perfect();
+    callback copy-settings-path();
+
+    // Source & Addon callbacks
+    callback toggle-yt-enabled();
+    callback cycle-yt-proxy-mode();
+    callback connect-yt-account();
+    callback switch-yt-channel();
+    callback validate-yt-account();
+    callback disconnect-yt-account();
+    callback add-addon(string);
+    callback toggle-addon-enabled(int);
+    callback move-addon(int, int);
+    callback test-addon(int);
+    callback cycle-addon-quality(int);
+    callback remove-addon(int);
+    callback toggle-global-proxy();
+    callback cycle-global-proxy-protocol();
+    callback save-global-proxy(string, string);
+
+    // Playback interface callbacks
+    callback toggle-play();
+    callback previous-track();
+    callback next-track();
+    callback toggle-shuffle();
+    callback cycle-repeat();
+    callback seek-requested(float);
+    callback volume-changed(float);
+    callback toggle-mute();
+    callback refresh-audio-devices();
+    callback select-audio-device(string);
+    callback select-queue-item(int);
+    callback remove-manual-queue-item(int);
+    callback move-manual-queue-item(int, int);
+    callback play-autoplay-item(int);
+    callback autoplay-play-next(int);
+    callback autoplay-add-to-queue(int);
+    callback remove-autoplay-item(int);
+    callback refresh-autoplay();
+    callback toggle-autoplay();
+    callback toggle-favorite();
+    callback open-mini-player();
+    callback toggle-fullscreen();
+    callback set-fullscreen-lyrics-mode(bool);
+    callback trigger-page-transition();
+    callback trigger-fav-burst();
+    callback retry-home-feed();
+    callback load-more-home();
+    callback play-home-track(string);
+    callback seek-lyric(float);
+    callback refresh-lyrics(string, string);
+    callback toggle-lyrics-source(string);
+    callback move-lyrics-source(string, int);
+    callback toggle-lyrics-prefer-synced();
+    callback set-lyrics-font-size(float);
+    callback clear-lyrics-cache();
+    callback quit-app();
+    callback toggle-eq-enabled();
+    callback toggle-eq-mode();
+    callback cycle-eq-preset();
+    callback reset-eq();
+    callback toggle-auto-preamp();
+    callback set-preamp-db(float);
+    callback toggle-band-enabled(int);
+    callback cycle-band-filter(int);
+    callback update-band(int, float, float, float);
+    callback switch-to-enhanced();
+    callback toggle-loudness();
+    callback toggle-limiter();
+    callback toggle-crossfade();
+    callback import-autoeq(string);
+
+    property <bool> compact-layout: root.width < 1020px;
+    property <bool> narrow-window: root.width < 1100px;
+
+    key-handler := FocusScope {
+        width: 100%;
+        height: 100%;
+
+        key-pressed(event) => {
+            if (event.modifiers.control && (event.text == "f" || event.text == "F")) {
+                if (root.fullscreen-open) {
+                    root.fullscreen-output-popover = false;
+                    root.toggle-fullscreen();
+                }
+                if (root.active-route == "settings") {
+                    root.navigate("listen-now");
+                }
+                top-search-input.focus();
+                return accept;
+            }
+            if (event.modifiers.alt && event.text == Key.LeftArrow) {
+                root.go-back();
+                return accept;
+            }
+            if (event.modifiers.alt && event.text == Key.RightArrow) {
+                root.go-forward();
+                return accept;
+            }
+            if (event.text == Key.Escape) {
+                if (root.fullscreen-open) {
+                    if (root.fullscreen-output-popover) {
+                        root.fullscreen-output-popover = false;
+                        return accept;
+                    }
+                    root.toggle-fullscreen();
+                    return accept;
+                }
+                if (root.active-panel != "none") {
+                    root.close-panel();
+                    return accept;
+                }
+                if (root.search-query != "") {
+                    root.search-query = "";
+                    root.search-changed("");
+                    return accept;
+                }
+            }
+            if (event.text == " ") {
+                root.toggle-play();
+                return accept;
+            }
+            if (event.text == "m" || event.text == "M") {
+                root.toggle-mute();
+                return accept;
+            }
+            if (event.text == "l" || event.text == "L") {
+                root.toggle-panel("lyrics");
+                return accept;
+            }
+            if (event.text == "q" || event.text == "Q") {
+                root.toggle-panel("queue");
+                return accept;
+            }
+            reject
+        }
+
+        // Fixed Viewport Linear Gradient (#000000 -> #4C0909)
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            background: ThemeTokens.bg-gradient;
+        }
+
+        // Main Liquid Glass Workspace: Left IconSidebar + Right Content & Player
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            background: transparent;
+            opacity: 1.0 - (clamp(root.fullscreen-morph, 0.0, 1.0) * 0.28);
+
+            HorizontalLayout {
+                width: 100%;
+                height: 100%;
+
+                // Left Vertical Glass Icon Sidebar (~64px)
+                VerticalLayout {
+                    padding-left: 14px;
+                    padding-top: 14px;
+                    padding-bottom: 14px;
+
+                    IconSidebar {
+                        vertical-stretch: 1;
+                        active-route: root.active-route;
+                        active-panel: root.active-panel;
+                        yt-signed-in: root.yt-signed-in;
+                        search-active: root.search-query != "";
+                        navigate(r) => {
+                            if (root.search-query != "") {
+                                root.search-query = "";
+                                root.search-changed("");
+                            }
+                            if (r != root.active-route) {
+                                root.trigger-page-transition();
+                            }
+                            root.navigate(r);
+                        }
+                        focus-search => {
+                            if (root.active-route == "settings") {
+                                root.navigate("listen-now");
+                            }
+                            top-search-input.focus();
+                        }
+                        toggle-panel(p) => { root.toggle-panel(p); }
+                    }
+                }
+
+                // Right Column: Minimal TopBar + ContentArea/SidePanel + Floating NowPlayingBar
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    height: 100%;
+
+                    // Minimal Top Bar: Back + Optional Title on Left · Search + Theme (or Close in Settings) on Right
+                    Rectangle {
+                        height: ThemeTokens.topbar-height;
+                        background: transparent;
+
+                        HorizontalLayout {
+                            x: 0px;
+                            y: 0px;
+                            width: 100%;
+                            height: 100%;
+                            padding-left: 20px;
+                            padding-right: 20px;
+                            spacing: 12px;
+
+                            // Left: Back button (when inside Search/Settings/Subroute) + Section Title
+                            HorizontalLayout {
+                                horizontal-stretch: 1;
+                                min-width: 140px;
+                                spacing: 10px;
+                                alignment: start;
+
+                                if root.search-query != "" || root.active-route != "listen-now": VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 30px;
+                                        height: 30px;
+                                        border-radius: 15px;
+                                        background: back-ta.has-hover ? ThemeTokens.glass-bg-elevated : ThemeTokens.glass-bg;
+                                        border-width: 1px;
+                                        border-color: back-ta.has-hover ? ThemeTokens.glass-border-hover : ThemeTokens.glass-border;
+                                        animate background, border-color { duration: 150ms; }
+                                        back-ta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                if (root.search-query != "") {
+                                                    root.search-query = "";
+                                                    root.search-changed("");
+                                                } else {
+                                                    root.navigate("listen-now");
+                                                }
+                                            }
+                                        }
+                                        VectorIcon {
+                                            x: 8px;
+                                            y: 8px;
+                                            icon-size: 14px;
+                                            path-data: IconPaths.chevron-left;
+                                            icon-color: ThemeTokens.text-primary;
+                                        }
+                                    }
+                                }
+
+                                if root.active-route == "settings" && root.search-query == "": VerticalLayout {
+                                    alignment: center;
+                                    Text {
+                                        text: "Pengaturan";
+                                        font-size: 16px;
+                                        font-weight: 700;
+                                        letter-spacing: -0.2px;
+                                        color: ThemeTokens.text-primary;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                        // Right: Pill Glass Search + Theme / Settings Glass Buttons (or Close button in Settings)
+                        HorizontalLayout {
+                            horizontal-stretch: 1;
+                            min-width: 180px;
+                            alignment: end;
+                            spacing: 8px;
+
+                            if root.active-route == "settings" && root.search-query == "": VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 34px;
+                                    height: 34px;
+                                    border-radius: 17px;
+                                    background: close-cfg-ta.has-hover ? ThemeTokens.glass-bg-elevated : ThemeTokens.glass-bg;
+                                    border-width: 1px;
+                                    border-color: close-cfg-ta.has-hover ? ThemeTokens.glass-border-hover : ThemeTokens.glass-border;
+                                    animate background, border-color { duration: 150ms; }
+                                    close-cfg-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.navigate("listen-now");
+                                        }
+                                    }
+                                    VectorIcon {
+                                        x: 9px;
+                                        y: 9px;
+                                        icon-size: 16px;
+                                        path-data: IconPaths.close;
+                                        icon-color: ThemeTokens.text-primary;
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+                                visible: !(root.active-route == "settings" && root.search-query == "");
+                                Rectangle {
+                                    clip: true;
+                                    width: (root.active-route == "settings" && root.search-query == "")
+                                        ? 0px
+                                        : (root.compact-layout
+                                            ? (top-search-input.has-focus ? 204px : 176px)
+                                            : (top-search-input.has-focus ? 292px : 254px));
+                                    height: 36px;
+                                    border-radius: ThemeTokens.radius-pill;
+                                    background: top-search-input.has-focus ? ThemeTokens.glass-bg-elevated : ThemeTokens.glass-bg;
+                                    border-width: 1px;
+                                    border-color: top-search-input.has-focus ? ThemeTokens.border-focus : ThemeTokens.glass-border;
+                                    animate width, background, border-color {
+                                        duration: ThemeTokens.dur-tab-text;
+                                        easing: ThemeTokens.ease-out;
+                                    }
+
+                                    Rectangle {
+                                        x: 16px;
+                                        y: 1px;
+                                        width: parent.width - 32px;
+                                        height: 1px;
+                                        background: ThemeTokens.glass-highlight-top;
+                                    }
+
+                                    HorizontalLayout {
+                                        padding-left: 12px;
+                                        padding-right: 10px;
+                                        spacing: 8px;
+
+                                        VerticalLayout {
+                                            alignment: center;
+                                            VectorIcon {
+                                                path-data: IconPaths.search;
+                                                icon-size: 14px;
+                                                icon-color: top-search-input.has-focus ? ThemeTokens.text-primary : ThemeTokens.text-tertiary;
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            horizontal-stretch: 1;
+                                            top-search-input := TextInput {
+                                                width: 100%;
+                                                height: 100%;
+                                                text <=> root.search-query;
+                                                font-size: 12px;
+                                                color: ThemeTokens.text-primary;
+                                                vertical-alignment: center;
+                                                edited => { root.search-changed(self.text); }
+                                            }
+                                            if root.search-query == "" && !top-search-input.has-focus: Text {
+                                                width: 100%;
+                                                height: 100%;
+                                                text: "Cari lagu, artis...";
+                                                font-size: 12px;
+                                                color: ThemeTokens.text-tertiary;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+                                        }
+
+                                        if root.search-query == "" && !top-search-input.has-focus && !root.compact-layout: VerticalLayout {
+                                            alignment: center;
+                                            Rectangle {
+                                                height: 20px;
+                                                border-radius: ThemeTokens.radius-pill;
+                                                background: ThemeTokens.glass-bg-elevated;
+                                                border-width: 1px;
+                                                border-color: ThemeTokens.glass-border;
+                                                HorizontalLayout {
+                                                    padding-left: 7px;
+                                                    padding-right: 7px;
+                                                    Text {
+                                                        text: "Ctrl+F";
+                                                        font-size: 10px;
+                                                        font-weight: 500;
+                                                        color: ThemeTokens.text-tertiary;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        if root.search-query != "": VerticalLayout {
+                                            alignment: center;
+                                            Rectangle {
+                                                width: 20px;
+                                                height: 20px;
+                                                border-radius: 10px;
+                                                background: clr-ta.has-hover ? ThemeTokens.glass-bg-elevated : transparent;
+                                                clr-ta := TouchArea {
+                                                    mouse-cursor: pointer;
+                                                    clicked => {
+                                                        root.search-query = "";
+                                                        root.search-changed("");
+                                                    }
+                                                }
+                                                VectorIcon {
+                                                    x: 4px;
+                                                    y: 4px;
+                                                    icon-size: 12px;
+                                                    path-data: IconPaths.close;
+                                                    icon-color: ThemeTokens.text-secondary;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if !(root.active-route == "settings" && root.search-query == ""): VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 34px;
+                                    height: 34px;
+                                    border-radius: 17px;
+                                    background: thm-ta.has-hover ? ThemeTokens.glass-bg-elevated : ThemeTokens.glass-bg;
+                                    border-width: 1px;
+                                    border-color: thm-ta.has-hover ? ThemeTokens.glass-border-hover : ThemeTokens.glass-border;
+                                    animate background, border-color { duration: 150ms; }
+                                    thm-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.toggle-theme(); }
+                                    }
+                                    VectorIcon {
+                                        x: 9px;
+                                        y: 9px;
+                                        icon-size: 16px;
+                                        path-data: ThemeTokens.is-dark ? IconPaths.theme-sun : IconPaths.theme-moon;
+                                        icon-color: ThemeTokens.text-secondary;
+                                    }
+                                }
+                            }
+
+                            if !(root.active-route == "settings" && root.search-query == ""): VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 34px;
+                                    height: 34px;
+                                    border-radius: 17px;
+                                    background: root.active-route == "settings"
+                                        ? ThemeTokens.bg-active-nav
+                                        : (cfg-ta.has-hover ? ThemeTokens.glass-bg-elevated : ThemeTokens.glass-bg);
+                                    border-width: 1px;
+                                    border-color: root.active-route == "settings"
+                                        ? ThemeTokens.accent
+                                        : (cfg-ta.has-hover ? ThemeTokens.glass-border-hover : ThemeTokens.glass-border);
+                                    animate background, border-color { duration: 150ms; }
+                                    cfg-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.search-query = "";
+                                            if (root.active-route == "settings") {
+                                                root.navigate("listen-now");
+                                            } else {
+                                                root.navigate("settings");
+                                            }
+                                        }
+                                    }
+                                    VectorIcon {
+                                        x: 9px;
+                                        y: 9px;
+                                        icon-size: 16px;
+                                        path-data: IconPaths.settings;
+                                        icon-color: root.active-route == "settings" ? ThemeTokens.accent : ThemeTokens.text-secondary;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Body: HorizontalLayout [ContentArea | SidePanel] on desktop (>= 1100px), overlay+scrim on narrow (< 1100px)
+                Rectangle {
+                    vertical-stretch: 1;
+                    background: transparent;
+                    clip: true;
+
+                    HorizontalLayout {
+                        x: 0px;
+                        y: 0px;
+                        width: 100%;
+                        height: 100%;
+
+                        ContentArea {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            height: 100%;
+                            active-route: root.active-route;
+                        home-subtab <=> root.home-subtab;
+                        search-query <=> root.search-query;
+                        search-loading: root.search-loading;
+                        search-error: root.search-error;
+                        search-results: root.search-results;
+                        is-dark: ThemeTokens.is-dark;
+                        bit-perfect-exclusive: root.bit-perfect-exclusive;
+                        settings-path: root.settings-path;
+                        yt-enabled: root.yt-enabled;
+                        yt-health: root.yt-health;
+                        yt-last-connected: root.yt-last-connected;
+                        yt-proxy-mode: root.yt-proxy-mode;
+                        yt-signed-in: root.yt-signed-in;
+                        yt-account-status: root.yt-account-status;
+                        addon-url-input <=> root.addon-url-input;
+                        addon-status-message: root.addon-status-message;
+                        addon-busy: root.addon-busy;
+                        addons: root.addons;
+                        global-proxy-enabled: root.global-proxy-enabled;
+                        global-proxy-protocol <=> root.global-proxy-protocol;
+                        global-proxy-host <=> root.global-proxy-host;
+                        global-proxy-port <=> root.global-proxy-port;
+                        eq: root.eq;
+                        eq-bands: root.eq-bands;
+                        home-greeting-name: root.home-greeting-name;
+                        home-time-greeting: root.home-time-greeting;
+                        home-hero-artwork: root.home-hero-artwork;
+                        has-home-hero-artwork: root.has-home-hero-artwork;
+                        home-featured: root.home-featured;
+                        home-listen-again: root.home-listen-again;
+                        home-for-you: root.home-for-you;
+                        home-hits: root.home-hits;
+                            home-similar: root.home-similar;
+                            home-similar-title: root.home-similar-title;
+                            home-liked: root.home-liked;
+                            home-shelves: root.home-shelves;
+                            home-has-more: root.home-has-more;
+                            home-continuation-loading: root.home-continuation-loading;
+                            home-loading: root.home-loading;
+                            home-error: root.home-error;
+                            retry-home-feed => { root.retry-home-feed(); }
+                            load-more-home => { root.load-more-home(); }
+                        page-motion: root.page-motion;
+                        page-stagger-ms: root.page-stagger-ms;
+                        search-motion: root.search-motion;
+                        search-stagger-ms: root.search-stagger-ms;
+                        playing-track-title: root.track-title;
+                        is-playing: root.is-playing;
+                        trigger-page-transition => { root.trigger-page-transition(); }
+                        audio-device-label: root.audio-output.device-name;
+                        audio-format-label: root.audio-output.sample-rate + " · " + root.audio-output.sample-format;
+                        play-home-track(k) => { root.play-home-track(k); }
+                        search-changed(q) => { root.search-changed(q); }
+                        focus-search => { top-search-input.focus(); }
+                        open-settings => {
+                            root.search-query = "";
+                            root.navigate("settings");
+                        }
+                        go-home => {
+                            root.search-query = "";
+                            root.home-subtab = "home";
+                            root.navigate("listen-now");
+                        }
+                        open-panel(p) => { root.toggle-panel(p); }
+                        open-mini-player => { root.open-mini-player(); }
+                        toggle-theme => { root.toggle-theme(); }
+                        toggle-bit-perfect => { root.toggle-bit-perfect(); }
+                        copy-settings-path => { root.copy-settings-path(); }
+                        toggle-favorite => { root.toggle-favorite(); }
+                        toggle-shuffle => { root.toggle-shuffle(); }
+                        autoplay-enabled: root.autoplay-enabled;
+                        toggle-autoplay => { root.toggle-autoplay(); }
+                        lyrics-lrclib-enabled: root.lyrics-lrclib-enabled;
+                        lyrics-yt-enabled: root.lyrics-yt-enabled;
+                        lyrics-ovh-enabled: root.lyrics-ovh-enabled;
+                        lyrics-local-enabled: root.lyrics-local-enabled;
+                        lyrics-prefer-synced: root.lyrics-prefer-synced;
+                        lyrics-priority-text: root.lyrics-priority-text;
+                        toggle-lyrics-source(id) => { root.toggle-lyrics-source(id); }
+                        move-lyrics-source(id, d) => { root.move-lyrics-source(id, d); }
+                        toggle-lyrics-prefer-synced => { root.toggle-lyrics-prefer-synced(); }
+                        clear-lyrics-cache => { root.clear-lyrics-cache(); }
+                        select-search-result(idx) => { root.select-search-result(idx); }
+                        toggle-yt-enabled => { root.toggle-yt-enabled(); }
+                        cycle-yt-proxy-mode => { root.cycle-yt-proxy-mode(); }
+                        connect-yt-account => { root.connect-yt-account(); }
+                        switch-yt-channel => { root.switch-yt-channel(); }
+                        validate-yt-account => { root.validate-yt-account(); }
+                        disconnect-yt-account => { root.disconnect-yt-account(); }
+                        add-addon(u) => { root.add-addon(u); }
+                        toggle-addon-enabled(idx) => { root.toggle-addon-enabled(idx); }
+                        move-addon(idx, d) => { root.move-addon(idx, d); }
+                        test-addon(idx) => { root.test-addon(idx); }
+                        cycle-addon-quality(idx) => { root.cycle-addon-quality(idx); }
+                        remove-addon(idx) => { root.remove-addon(idx); }
+                        toggle-global-proxy => { root.toggle-global-proxy(); }
+                        cycle-global-proxy-protocol => { root.cycle-global-proxy-protocol(); }
+                        save-global-proxy(h, p) => { root.save-global-proxy(h, p); }
+                        toggle-eq-enabled => { root.toggle-eq-enabled(); }
+                        toggle-eq-mode => { root.toggle-eq-mode(); }
+                        cycle-eq-preset => { root.cycle-eq-preset(); }
+                        reset-eq => { root.reset-eq(); }
+                        toggle-auto-preamp => { root.toggle-auto-preamp(); }
+                        set-preamp-db(db) => { root.set-preamp-db(db); }
+                        toggle-band-enabled(i) => { root.toggle-band-enabled(i); }
+                        cycle-band-filter(i) => { root.cycle-band-filter(i); }
+                        update-band(i, f, g, q) => { root.update-band(i, f, g, q); }
+                        switch-to-enhanced => { root.switch-to-enhanced(); }
+                        toggle-loudness => { root.toggle-loudness(); }
+                        toggle-limiter => { root.toggle-limiter(); }
+                        toggle-crossfade => { root.toggle-crossfade(); }
+                        import-autoeq(t) => { root.import-autoeq(t); }
+                        }
+
+                        // Desktop SidePanel column (>= 1100px): shrinks ContentArea smoothly, never covers it
+                        Rectangle {
+                            width: (!root.narrow-window && root.active-panel != "none") ? (ThemeTokens.sidepanel-width + 14px) : 0px;
+                            height: parent.height;
+                            clip: true;
+                            visible: !root.narrow-window && self.width > 1px;
+                            animate width { duration: 280ms; easing: ThemeTokens.ease-out; }
+
+                            if !root.narrow-window: SidePanel {
+                                x: 0px;
+                                y: 0px;
+                                width: ThemeTokens.sidepanel-width;
+                                height: parent.height;
+                                active-panel: root.active-panel;
+                                bit-perfect-exclusive: root.bit-perfect-exclusive;
+                                is-playing: root.is-playing;
+                                volume: root.volume;
+                                playback-status: root.playback-status;
+                                track-details: root.track-details;
+                                audio-output: root.audio-output;
+                                audio-devices: root.audio-devices;
+                                queue-items: root.queue-items;
+                                autoplay-enabled: root.autoplay-enabled;
+                                autoplay-loading: root.autoplay-loading;
+                                autoplay-error: root.autoplay-error;
+                                autoplay-seed-title: root.autoplay-seed-title;
+                                autoplay-items: root.autoplay-items;
+                                lyrics-lines: root.lyrics-lines;
+                                active-lyric-index: root.active-lyric-index;
+                                lyrics-font-size: root.lyrics-font-size;
+                                lyrics-synced: root.lyrics-synced;
+                                lyrics-instrumental: root.lyrics-instrumental;
+                                lyrics-source-name: root.lyrics-source-name;
+                                lyrics-status: root.lyrics-status;
+                                set-lyrics-font-size(d) => { root.set-lyrics-font-size(d); }
+                                select-panel(p) => { root.toggle-panel(p); }
+                                close-panel => { root.close-panel(); }
+                                toggle-bit-perfect => { root.toggle-bit-perfect(); }
+                                refresh-audio-devices => { root.refresh-audio-devices(); }
+                                select-audio-device(id) => { root.select-audio-device(id); }
+                                select-queue-item(idx) => { root.select-queue-item(idx); }
+                                remove-manual-queue-item(idx) => { root.remove-manual-queue-item(idx); }
+                                move-manual-queue-item(idx, d) => { root.move-manual-queue-item(idx, d); }
+                                play-autoplay-item(idx) => { root.play-autoplay-item(idx); }
+                                autoplay-play-next(idx) => { root.autoplay-play-next(idx); }
+                                autoplay-add-to-queue(idx) => { root.autoplay-add-to-queue(idx); }
+                                remove-autoplay-item(idx) => { root.remove-autoplay-item(idx); }
+                                refresh-autoplay => { root.refresh-autoplay(); }
+                                toggle-autoplay => { root.toggle-autoplay(); }
+                                open-equalizer => { root.navigate("equalizer"); }
+                                seek-lyric(s) => { root.seek-lyric(s); }
+                                refresh-lyrics(t, a) => { root.refresh-lyrics(t, a); }
+                            }
+                        }
+                    }
+
+                    // Narrow window (< 1100px) scrim + overlay SidePanel (dismissible by click outside or Esc)
+                    if root.narrow-window && root.active-panel != "none": Rectangle {
+                        width: 100%;
+                        height: 100%;
+                        background: #00000066;
+                        TouchArea {
+                            clicked => { root.close-panel(); }
+                        }
+                    }
+
+                    if root.narrow-window: SidePanel {
+                        x: root.active-panel != "none" ? (parent.width - self.width - 14px) : (parent.width + 20px);
+                        y: 0px;
+                        width: min(ThemeTokens.sidepanel-width, max(260px, parent.width - 28px));
+                        height: parent.height;
+                        opacity: root.active-panel != "none" ? 1.0 : 0.0;
+                        visible: self.opacity > 0.01;
+                        animate x, opacity { duration: ThemeTokens.dur-base; easing: ThemeTokens.ease-out; }
+                        active-panel: root.active-panel;
+                        bit-perfect-exclusive: root.bit-perfect-exclusive;
+                        is-playing: root.is-playing;
+                        volume: root.volume;
+                        playback-status: root.playback-status;
+                        track-details: root.track-details;
+                        audio-output: root.audio-output;
+                        audio-devices: root.audio-devices;
+                        queue-items: root.queue-items;
+                        autoplay-enabled: root.autoplay-enabled;
+                        autoplay-loading: root.autoplay-loading;
+                        autoplay-error: root.autoplay-error;
+                        autoplay-seed-title: root.autoplay-seed-title;
+                        autoplay-items: root.autoplay-items;
+                        lyrics-lines: root.lyrics-lines;
+                        active-lyric-index: root.active-lyric-index;
+                        lyrics-font-size: root.lyrics-font-size;
+                        lyrics-synced: root.lyrics-synced;
+                        lyrics-instrumental: root.lyrics-instrumental;
+                        lyrics-source-name: root.lyrics-source-name;
+                        lyrics-status: root.lyrics-status;
+                        set-lyrics-font-size(d) => { root.set-lyrics-font-size(d); }
+                        select-panel(p) => { root.toggle-panel(p); }
+                        close-panel => { root.close-panel(); }
+                        toggle-bit-perfect => { root.toggle-bit-perfect(); }
+                        refresh-audio-devices => { root.refresh-audio-devices(); }
+                        select-audio-device(id) => { root.select-audio-device(id); }
+                        select-queue-item(idx) => { root.select-queue-item(idx); }
+                        remove-manual-queue-item(idx) => { root.remove-manual-queue-item(idx); }
+                        move-manual-queue-item(idx, d) => { root.move-manual-queue-item(idx, d); }
+                        play-autoplay-item(idx) => { root.play-autoplay-item(idx); }
+                        autoplay-play-next(idx) => { root.autoplay-play-next(idx); }
+                        autoplay-add-to-queue(idx) => { root.autoplay-add-to-queue(idx); }
+                        remove-autoplay-item(idx) => { root.remove-autoplay-item(idx); }
+                        refresh-autoplay => { root.refresh-autoplay(); }
+                        toggle-autoplay => { root.toggle-autoplay(); }
+                        open-equalizer => { root.navigate("equalizer"); }
+                        seek-lyric(s) => { root.seek-lyric(s); }
+                        refresh-lyrics(t, a) => { root.refresh-lyrics(t, a); }
+                    }
+                }
+
+                // Floating Glass Bottom Player Bar with edge margins
+                Rectangle {
+                    height: ThemeTokens.nowplaying-height + 20px;
+                    background: transparent;
+
+                    NowPlayingBar {
+                        x: (parent.width - self.width) / 2;
+                        y: 6px;
+                        width: min(1160px, parent.width - 32px);
+                        track-title: root.track-title;
+                        track-subtitle: root.track-subtitle;
+                        quality-badge: root.track-details.resolved-quality;
+                        is-playing: root.is-playing;
+                        shuffle-enabled: root.shuffle-enabled;
+                        repeat-mode: root.repeat-mode;
+                        progress: root.progress;
+                        elapsed-text: root.elapsed-text;
+                        duration-text: root.duration-text;
+                        volume: root.volume;
+                        muted: root.muted;
+                        active-panel: root.active-panel;
+                        is-favorite: root.is-favorite;
+                        track-artwork: root.track-artwork;
+                        ambient-artwork: root.ambient-artwork;
+                        has-track-artwork: root.has-track-artwork;
+                        compact-width: root.compact-layout;
+                        toggle-play => { root.toggle-play(); }
+                        previous-track => { root.previous-track(); }
+                        next-track => { root.next-track(); }
+                        toggle-shuffle => { root.toggle-shuffle(); }
+                        cycle-repeat => { root.cycle-repeat(); }
+                        seek-requested(r) => { root.seek-requested(r); }
+                        volume-changed(v) => { root.volume-changed(v); }
+                        toggle-mute => { root.toggle-mute(); }
+                        toggle-panel(p) => { root.toggle-panel(p); }
+                        toggle-favorite => { root.toggle-favorite(); }
+                        open-mini-player => { root.open-mini-player(); }
+                        toggle-fullscreen => { root.toggle-fullscreen(); }
+                    }
+                }
+            }
+            }
+        }
+
+        // Floating Glass Toast Notification above Mini Player (slide-in + auto fade-out)
+        if root.toast-progress > 0.01 && root.toast-message != "": Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: parent.height - ThemeTokens.nowplaying-height - 64px + (ThemeTokens.reduced-motion ? 0px : ((1.0 - root.toast-progress) * 14px));
+            width: min(460px, toast-row.preferred-width + 32px);
+            height: 36px;
+            opacity: root.toast-progress;
+            border-radius: ThemeTokens.radius-pill;
+            background: ThemeTokens.glass-dock-bg;
+            border-width: 1px;
+            border-color: ThemeTokens.glass-border-hover;
+            drop-shadow-blur: 18px;
+            drop-shadow-color: ThemeTokens.glass-shadow-dock;
+
+            toast-row := HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                alignment: center;
+                Text {
+                    text: root.toast-message;
+                    font-size: 12px;
+                    font-weight: 500;
+                    color: ThemeTokens.text-primary;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+
+        // Fullscreen Player Overlay with 400ms ease-out slide + 0.96->1.0 scale morph
+        if root.fullscreen-open || root.fullscreen-morph > 0.005: FullscreenPlayerView {
+            property <float> m: clamp(root.fullscreen-morph, 0.0, 1.0);
+            property <float> s: ThemeTokens.reduced-motion ? 1.0 : (0.96 + 0.04 * m);
+            x: (parent.width - self.width) / 2;
+            y: ThemeTokens.reduced-motion ? 0px : ((1.0 - m) * parent.height);
+            width: parent.width * s;
+            height: parent.height * s;
+            opacity: m;
+            mesh-backdrop: root.mesh-backdrop;
+            track-title: root.track-title;
+            track-subtitle: root.track-subtitle;
+            track-artwork: root.track-artwork;
+            prev-track-artwork: root.prev-track-artwork;
+            ambient-artwork: root.ambient-artwork;
+            has-track-artwork: root.has-track-artwork;
+            has-prev-track-artwork: root.has-prev-track-artwork;
+            track-transition: root.track-transition;
+            fav-burst-progress: root.fav-burst-progress;
+            is-playing: root.is-playing;
+            shuffle-enabled: root.shuffle-enabled;
+            repeat-mode: root.repeat-mode;
+            is-favorite: root.is-favorite;
+            progress: root.progress;
+            elapsed-text: root.elapsed-text;
+            duration-text: root.duration-text;
+            volume: root.volume;
+            muted: root.muted;
+            audio-quality-text: root.track-details.resolved-quality != "" ? root.track-details.resolved-quality : root.playback-status;
+            output-device-text: root.audio-output.device-name;
+            using-system-default: root.using-system-default;
+            audio-devices: root.audio-devices;
+            output-popover-open <=> root.fullscreen-output-popover;
+            lyrics-lines: root.lyrics-lines;
+            active-lyric-index: root.active-lyric-index;
+            lyrics-font-size: root.lyrics-font-size;
+            lyrics-synced: root.lyrics-synced;
+            lyrics-instrumental: root.lyrics-instrumental;
+            lyrics-source-name: root.lyrics-source-name;
+            lyrics-status: root.lyrics-status;
+            set-lyrics-font-size(d) => { root.set-lyrics-font-size(d); }
+            lyrics-mode <=> root.fullscreen-lyrics-mode;
+            close-fullscreen => {
+                root.fullscreen-output-popover = false;
+                root.toggle-fullscreen();
+            }
+            set-lyrics-mode(m) => { root.set-fullscreen-lyrics-mode(m); }
+            toggle-play => { root.toggle-play(); }
+            previous-track => { root.previous-track(); }
+            next-track => { root.next-track(); }
+            toggle-shuffle => { root.toggle-shuffle(); }
+            cycle-repeat => { root.cycle-repeat(); }
+            toggle-favorite => { root.toggle-favorite(); }
+            seek-requested(r) => { root.seek-requested(r); }
+            seek-lyric(s) => { root.seek-lyric(s); }
+            volume-changed(v) => { root.volume-changed(v); }
+            toggle-mute => { root.toggle-mute(); }
+            select-audio-device(id) => { root.select-audio-device(id); }
+            refresh-audio-devices => { root.refresh-audio-devices(); }
+        }
+
+        // Shared-Element Cover Proxy flying between Mini Player artwork and Fullscreen cover
+        if !ThemeTokens.reduced-motion && root.has-track-artwork && root.fullscreen-morph > 0.01 && root.fullscreen-morph < 0.99: Rectangle {
+            property <float> k: clamp(root.fullscreen-morph, 0.0, 1.0);
+            property <length> mini-bar-left: (parent.width - min(1160px, parent.width - 32px)) / 2;
+            property <length> start-x: mini-bar-left + 16px;
+            property <length> start-y: parent.height - ThemeTokens.nowplaying-height - 14px + 14px;
+            property <length> end-size: root.width < 900px ? 240px : min(400px, max(280px, parent.height - 290px));
+            property <length> end-x: root.width < 900px ? ((parent.width - end-size) / 2) : (parent.width / 2 - end-size - 24px);
+            property <length> end-y: root.width < 900px ? 120px : ((parent.height - 140px - end-size) / 2 + 40px);
+
+            x: start-x + (end-x - start-x) * k;
+            y: start-y + (end-y - start-y) * k;
+            width: 48px + (end-size - 48px) * k;
+            height: self.width;
+            border-radius: ThemeTokens.radius-sm + (ThemeTokens.radius-lg + 4px - ThemeTokens.radius-sm) * k;
+            opacity: sin(k * 180deg) * 0.92;
+            clip: true;
+
+            Image {
+                width: 100%;
+                height: 100%;
+                source: root.track-artwork;
+                image-fit: cover;
+            }
+        }
+    }
+}

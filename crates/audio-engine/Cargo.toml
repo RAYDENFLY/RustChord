@@ -1,0 +1,17 @@
+[package]
+name = "bitchord-audio-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+bitchord-streaming = { path = "../streaming" }
+symphonia.workspace = true
+symphonia-opus.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+wiremock = "0.6"
