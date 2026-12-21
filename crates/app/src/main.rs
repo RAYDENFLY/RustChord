@@ -501,6 +501,7 @@ fn sync_playback_to_ui(window: &MainWindow, controller: &AppController) {
         safe_progress,
         snap.duration_seconds as f32,
         snap.is_playing,
+        snap.status_label == "Mencari posisi...",
     );
     window.set_track_title(SharedString::from(snap.title));
     window.set_track_subtitle(SharedString::from(snap.subtitle));
@@ -511,8 +512,13 @@ fn sync_playback_to_ui(window: &MainWindow, controller: &AppController) {
     }
     window.set_elapsed_text(SharedString::from(format_mm_ss(snap.elapsed_seconds)));
     window.set_duration_text(SharedString::from(format_mm_ss(snap.duration_seconds)));
-    let mini_opt = UI_MOTION.with(|m| m.borrow().mini_ui.as_ref().and_then(|w| w.upgrade()));
-    sync_active_lyric(window, mini_opt.as_ref(), snap.elapsed_seconds as f32);
+    if snap.is_playing {
+        // Lyrics are synced exclusively from the single monotonic clock in the UI timer.
+    } else if window.get_active_lyric_index() < 0 && window.get_lyrics_synced() {
+        let elapsed_est = UI_MOTION.with(|m| m.borrow().progress_interp.elapsed_secs);
+        let mini_opt = UI_MOTION.with(|m| m.borrow().mini_ui.as_ref().and_then(|w| w.upgrade()));
+        sync_active_lyric(window, mini_opt.as_ref(), elapsed_est, true, "paused_init");
+    }
 
     let pb_snap = controller.playback_ctrl.snapshot();
     sync_discord_presence(controller, &pb_snap);
@@ -757,6 +763,15 @@ fn spawn_lyrics_lookup(
                     } else {
                         "Lirik tidak tersinkron"
                     }));
+                    let (elapsed_est, mini_opt) = UI_MOTION.with(|m| {
+                        let mut g = m.borrow_mut();
+                        g.last_lyric_elapsed_secs = g.progress_interp.elapsed_secs;
+                        (
+                            g.progress_interp.elapsed_secs,
+                            g.mini_ui.as_ref().and_then(|w| w.upgrade()),
+                        )
+                    });
+                    sync_active_lyric(&win, mini_opt.as_ref(), elapsed_est, true, "lyrics_loaded");
                 }
                 bitchord_lyrics::LyricsLookupOutcome::NotFound => {
                     tracing::info!(
@@ -800,6 +815,7 @@ struct UiMotionCoordinator {
     toast_hold_secs: f32,
     toast_dismissing: bool,
     progress_interp: ProgressInterpolator,
+    last_lyric_elapsed_secs: f32,
     last_tick: Option<Instant>,
     timer: slint::Timer,
     drift_timer: slint::Timer,
@@ -827,6 +843,7 @@ impl Default for UiMotionCoordinator {
             toast_hold_secs: 0.0,
             toast_dismissing: false,
             progress_interp: ProgressInterpolator::default(),
+            last_lyric_elapsed_secs: 0.0,
             last_tick: None,
             timer: slint::Timer::default(),
             drift_timer: slint::Timer::default(),
@@ -836,38 +853,110 @@ impl Default for UiMotionCoordinator {
     }
 }
 
-fn sync_active_lyric(win: &MainWindow, mini: Option<&MiniPlayerWindow>, elapsed_secs: f32) {
+const LYRIC_SYNC_OFFSET_SECS: f32 = 0.15;
+const LYRIC_HYSTERESIS_SECS: f32 = 0.12;
+
+/// Compute the active lyric index using binary search with constant offset,
+/// 120ms boundary hysteresis, and monotonic forward-only clamping during normal playback.
+pub(crate) fn compute_active_lyric_index(
+    timestamps_secs: &[Option<f32>],
+    current_idx: i32,
+    prev_elapsed_secs: f32,
+    new_elapsed_secs: f32,
+    explicit_seek_or_track_change: bool,
+) -> i32 {
+    if timestamps_secs.is_empty() {
+        return -1;
+    }
+    let target = new_elapsed_secs + LYRIC_SYNC_OFFSET_SECS;
+    let mut lo = 0usize;
+    let mut hi = timestamps_secs.len();
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if let Some(ts) = timestamps_secs[mid]
+            && ts <= target
+        {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    let candidate = if lo > 0 { (lo - 1) as i32 } else { -1 };
+    let allow_backward =
+        explicit_seek_or_track_change || (new_elapsed_secs - prev_elapsed_secs) < -1.0;
+
+    if !allow_backward && candidate < current_idx {
+        return current_idx;
+    }
+    if allow_backward
+        && !explicit_seek_or_track_change
+        && candidate < current_idx
+        && let Some(cur_ts) = usize::try_from(current_idx)
+            .ok()
+            .and_then(|i| timestamps_secs.get(i).copied().flatten())
+        && target >= cur_ts - LYRIC_HYSTERESIS_SECS
+    {
+        return current_idx;
+    }
+    candidate
+}
+
+fn sync_active_lyric(
+    win: &MainWindow,
+    mini: Option<&MiniPlayerWindow>,
+    elapsed_secs: f32,
+    explicit_seek_or_track_change: bool,
+    source: &'static str,
+) {
     let model = win.get_lyrics_lines();
+    let current_idx = win.get_active_lyric_index();
+    let prev_elapsed = UI_MOTION.with(|m| {
+        let mut g = m.borrow_mut();
+        let prev = g.last_lyric_elapsed_secs;
+        if explicit_seek_or_track_change || elapsed_secs > prev || (elapsed_secs - prev) < -1.0 {
+            g.last_lyric_elapsed_secs = elapsed_secs;
+        }
+        prev
+    });
+
     let mut active_idx: i32 = -1;
     let mut active_text = String::new();
     if let Some(vm) = model.as_any().downcast_ref::<VecModel<LyricLineUiItem>>() {
         let count = vm.row_count();
         if count > 0 && win.get_lyrics_synced() {
-            // Binary search: last line with start_secs <= elapsed_secs + 0.15
-            let target = elapsed_secs + 0.15;
-            let mut lo = 0usize;
-            let mut hi = count;
-            while lo < hi {
-                let mid = lo + (hi - lo) / 2;
-                if let Some(row) = vm.row_data(mid) {
-                    if row.has_timestamp && row.start_secs <= target {
-                        lo = mid + 1;
-                    } else {
-                        hi = mid;
-                    }
-                } else {
-                    break;
-                }
-            }
-            if lo > 0 {
-                let idx = lo - 1;
-                active_idx = idx as i32;
-                if let Some(row) = vm.row_data(idx) {
-                    active_text = row.text.to_string();
-                }
+            let timestamps: Vec<Option<f32>> = (0..count)
+                .map(|i| {
+                    vm.row_data(i).and_then(|r| {
+                        if r.has_timestamp {
+                            Some(r.start_secs)
+                        } else {
+                            None
+                        }
+                    })
+                })
+                .collect();
+            active_idx = compute_active_lyric_index(
+                &timestamps,
+                current_idx,
+                prev_elapsed,
+                elapsed_secs,
+                explicit_seek_or_track_change,
+            );
+            if let Ok(idx) = usize::try_from(active_idx)
+                && let Some(row) = vm.row_data(idx)
+            {
+                active_text = row.text.to_string();
             }
         }
-        if win.get_active_lyric_index() != active_idx {
+        if current_idx != active_idx {
+            tracing::info!(
+                target: "bitchord::lyrics",
+                source,
+                elapsed_secs = %format!("{:.3}", elapsed_secs),
+                prev_idx = current_idx,
+                new_idx = active_idx,
+                "Active lyric index changed"
+            );
             for i in 0..vm.row_count() {
                 if let Some(mut row) = vm.row_data(i) {
                     let should_be_active = (i as i32) == active_idx;
@@ -879,7 +968,7 @@ fn sync_active_lyric(win: &MainWindow, mini: Option<&MiniPlayerWindow>, elapsed_
             }
             win.set_active_lyric_index(active_idx);
         }
-    } else if win.get_active_lyric_index() != active_idx {
+    } else if current_idx != active_idx {
         win.set_active_lyric_index(active_idx);
     }
     if let Some(m) = mini
@@ -894,7 +983,10 @@ fn sync_active_lyric(win: &MainWindow, mini: Option<&MiniPlayerWindow>, elapsed_
         m.set_track_artwork(win.get_track_artwork());
         m.set_ambient_artwork(win.get_ambient_artwork());
         m.set_has_track_artwork(win.get_has_track_artwork());
-        if !active_text.is_empty() && m.get_active_lyric_text().as_str() != active_text {
+        if current_idx != active_idx
+            && !active_text.is_empty()
+            && m.get_active_lyric_text().as_str() != active_text
+        {
             m.set_active_lyric_text(SharedString::from(active_text));
         }
     }
@@ -1114,17 +1206,44 @@ fn ensure_motion_timer_running() {
                             0.0
                         };
                         win.set_toast_progress(toast_p.clamp(0.0, 1.0));
-                        if playing {
+                        let lyric_sync_args = if playing {
                             win.set_progress(next_progress);
                             win.global::<ThemeTokens>().set_eq_bar_phase(st.eq_phase);
-                            let elapsed_est =
-                                next_progress * st.progress_interp.duration_secs.max(0.0);
-                            let mini_opt = st.mini_ui.as_ref().and_then(|w| w.upgrade());
-                            sync_active_lyric(&win, mini_opt.as_ref(), elapsed_est);
-                        }
+                            Some((
+                                st.progress_interp.elapsed_secs,
+                                st.mini_ui.as_ref().and_then(|w| w.upgrade()),
+                            ))
+                        } else {
+                            None
+                        };
                         if amb_active || fs_active {
                             push_mesh_frame(&mut st, &win);
                         }
+                        if !fs_active
+                            && !amb_active
+                            && !page_active
+                            && !stagger_active
+                            && !search_active
+                            && !search_stagger_active
+                            && !track_active
+                            && !fav_active
+                            && !toast_active
+                            && !playing
+                        {
+                            st.timer.stop();
+                            st.last_tick = None;
+                        }
+                        drop(st);
+                        if let Some((elapsed_est, mini_opt)) = lyric_sync_args {
+                            sync_active_lyric(
+                                &win,
+                                mini_opt.as_ref(),
+                                elapsed_est,
+                                false,
+                                "ui_timer",
+                            );
+                        }
+                        return;
                     }
 
                     if !fs_active
@@ -1221,13 +1340,16 @@ fn trigger_search_transition(open: bool) {
     ensure_motion_timer_running();
 }
 
-fn sync_playback_motion_snapshot(title: &str, progress: f32, duration_secs: f32, is_playing: bool) {
+fn sync_playback_motion_snapshot(
+    title: &str,
+    progress: f32,
+    duration_secs: f32,
+    is_playing: bool,
+    is_seeking: bool,
+) {
     let mut track_changed = false;
     UI_MOTION.with(|m| {
         let mut guard = m.borrow_mut();
-        guard
-            .progress_interp
-            .sync_snapshot(progress, duration_secs, is_playing);
         if !title.is_empty() && guard.last_track_title != title {
             if !guard.last_track_title.is_empty() {
                 let dur = if guard.reduced_motion { 0.10 } else { 0.30 };
@@ -1235,7 +1357,14 @@ fn sync_playback_motion_snapshot(title: &str, progress: f32, duration_secs: f32,
                 track_changed = true;
             }
             guard.last_track_title = title.to_string();
+            guard.last_lyric_elapsed_secs = 0.0;
         }
+        guard.progress_interp.sync_snapshot_with_seek(
+            progress,
+            duration_secs,
+            is_playing,
+            track_changed || is_seeking,
+        );
     });
     if is_playing || track_changed {
         ensure_motion_timer_running();
@@ -1373,6 +1502,7 @@ struct HomeShelfData {
 struct CachedHomeFeed {
     fetched_at: Instant,
     shelves: Vec<HomeShelfData>,
+    recents: Vec<SourceTrack>,
     liked: Vec<SourceTrack>,
     continuation: Option<String>,
 }
@@ -1508,6 +1638,7 @@ fn home_shelves_to_ui(shelves: &[HomeShelfData]) -> ModelRc<HomeShelfUiItem> {
 
 struct HomeShelvesUpdate {
     shelves: Vec<HomeShelfData>,
+    recents: Vec<SourceTrack>,
     liked_tracks: Vec<SourceTrack>,
     continuation: Option<String>,
     error_msg: String,
@@ -1522,12 +1653,20 @@ fn apply_home_shelves_to_ui(
 ) {
     let HomeShelvesUpdate {
         shelves,
+        recents,
         liked_tracks,
         continuation,
         error_msg,
         append_mode,
     } = update;
     let mut art_targets: Vec<(String, String)> = Vec::new();
+    for t in &recents {
+        if let Some(u) = t.artwork_url.clone()
+            && !art_targets.iter().any(|(k, _)| k == &t.track_key)
+        {
+            art_targets.push((t.track_key.clone(), u));
+        }
+    }
     for shelf in &shelves {
         for t in &shelf.tracks {
             if let Some(u) = t.artwork_url.clone()
@@ -1554,80 +1693,45 @@ fn apply_home_shelves_to_ui(
             shelves.clone(),
         )
     } else {
-        let mut featured_pool: Vec<SourceTrack> = Vec::new();
-        let mut rilis_pool: Vec<SourceTrack> = Vec::new();
-        let mut hits_pool: Vec<SourceTrack> = Vec::new();
-        let mut top_songs: Vec<SourceTrack> = Vec::new();
-        let mut remaining_shelves: Vec<HomeShelfData> = Vec::new();
-
-        for (idx, shelf) in shelves.iter().enumerate() {
-            let lower = shelf.title.to_lowercase();
-            if rilis_pool.is_empty()
-                && (lower.contains("rilis") || lower.contains("new release") || idx == 1)
-            {
-                rilis_pool = shelf.tracks.clone();
-                continue;
-            }
-            if featured_pool.is_empty() && (shelf.category == "album" || idx == 0) {
-                featured_pool = shelf.tracks.clone();
-                if idx == 0 {
-                    remaining_shelves.push(shelf.clone());
-                }
-                continue;
-            }
-            if hits_pool.is_empty() && shelf.category == "playlist" {
-                hits_pool = shelf.tracks.clone();
-            }
-            remaining_shelves.push(shelf.clone());
-        }
-
-        for shelf in &shelves {
-            for t in &shelf.tracks {
-                if !rilis_pool.iter().any(|r| r.track_key == t.track_key)
-                    && !top_songs.iter().any(|s| s.track_key == t.track_key)
-                {
-                    top_songs.push(t.clone());
-                }
-                if top_songs.len() >= 8 {
-                    break;
-                }
-            }
-            if top_songs.len() >= 8 {
-                break;
-            }
-        }
-
-        if featured_pool.is_empty() {
-            featured_pool = shelves
-                .first()
-                .map(|s| s.tracks.clone())
-                .unwrap_or_default();
-        }
-        if rilis_pool.is_empty() && shelves.len() >= 2 {
-            rilis_pool = shelves[1].tracks.clone();
-        }
-        if hits_pool.is_empty() {
-            hits_pool = shelves.last().map(|s| s.tracks.clone()).unwrap_or_default();
-        }
+        let featured_pool = shelves
+            .first()
+            .map(|s| s.tracks.clone())
+            .unwrap_or_default();
+        let rilis_pool = shelves
+            .iter()
+            .find(|s| s.category == "album")
+            .map(|s| s.tracks.clone())
+            .unwrap_or_default();
+        let top_songs = shelves
+            .iter()
+            .find(|s| s.title.to_lowercase().contains("teratas"))
+            .map(|s| s.tracks.clone())
+            .unwrap_or_default();
+        let hits_pool = shelves
+            .iter()
+            .find(|s| s.title.to_lowercase().contains("trending"))
+            .map(|s| s.tracks.clone())
+            .unwrap_or_default();
 
         (
             featured_pool,
             rilis_pool,
             top_songs,
             hits_pool,
-            remaining_shelves,
+            shelves.clone(),
         )
     };
 
     let ctrl_for_map = Arc::clone(ctrl_arc);
     let weak_for_ui = weak_ui.clone();
+    let recents_for_ui = recents.clone();
     let liked_for_ui = liked_tracks.clone();
     let has_more = continuation.is_some();
     let _ = slint::invoke_from_event_loop(move || {
         if let Ok(mut st) = ctrl_for_map.lock() {
-            for t in shelves
+            for t in recents_for_ui
                 .iter()
-                .flat_map(|s| s.tracks.iter())
+                .chain(shelves.iter().flat_map(|s| s.tracks.iter()))
                 .chain(liked_for_ui.iter())
             {
                 st.sources
@@ -1659,6 +1763,9 @@ fn apply_home_shelves_to_ui(
                     win.set_home_shelves(home_shelves_to_ui(&display_shelves));
                 }
             } else {
+                if !recents_for_ui.is_empty() {
+                    win.set_home_recents(source_tracks_to_ui(&recents_for_ui));
+                }
                 if !featured.is_empty() || !rilis_terbaru.is_empty() || !display_shelves.is_empty()
                 {
                     win.set_home_featured(source_tracks_to_ui(&featured));
@@ -1711,6 +1818,7 @@ fn apply_home_shelves_to_ui(
                     if let Some(win) = w.upgrade() {
                         let img = decoded.to_slint_image();
                         for model in [
+                            win.get_home_recents(),
                             win.get_home_featured(),
                             win.get_home_listen_again(),
                             win.get_home_for_you(),
@@ -1774,6 +1882,8 @@ fn spawn_home_feed_load(
         yt_auth,
         art_pipeline,
         db_history,
+        db_most_played,
+        db_top_artist,
         db_liked,
         db_playlist_tracks,
     ) = {
@@ -1785,6 +1895,22 @@ fn spawn_home_feed_load(
             .iter()
             .map(stored_track_to_source)
             .collect();
+        let most_played: Vec<SourceTrack> = st
+            .db
+            .query_tracks("", bitchord_storage::TrackSort::PlayCountDesc, 16, 0)
+            .unwrap_or_default()
+            .iter()
+            .filter(|t| t.play_count > 0)
+            .map(stored_track_to_source)
+            .collect();
+        let top_artist = st
+            .db
+            .query_artists(1, 0)
+            .unwrap_or_default()
+            .into_iter()
+            .next()
+            .map(|a| a.name)
+            .filter(|n| !n.trim().is_empty() && n != "Unknown Artist");
         let liked: Vec<SourceTrack> = st
             .db
             .query_favorites(16, 0)
@@ -1812,6 +1938,8 @@ fn spawn_home_feed_load(
             Arc::clone(&st.sources.yt_auth),
             st.artwork_pipeline.clone(),
             history,
+            most_played,
+            top_artist,
             liked,
             pl_tracks,
         )
@@ -1824,6 +1952,7 @@ fn spawn_home_feed_load(
             && cached.fetched_at.elapsed() < HOME_CACHE_TTL
         {
             let shelves = cached.shelves.clone();
+            let recents = cached.recents.clone();
             let liked = cached.liked.clone();
             let cont = cached.continuation.clone();
             let c = Arc::clone(&ctrl_arc);
@@ -1836,6 +1965,7 @@ fn spawn_home_feed_load(
                     p,
                     HomeShelvesUpdate {
                         shelves,
+                        recents,
                         liked_tracks: liked,
                         continuation: cont,
                         error_msg: String::new(),
@@ -1855,16 +1985,16 @@ fn spawn_home_feed_load(
     if !yt_enabled {
         let mut seen = std::collections::HashSet::new();
         let mut raw = Vec::new();
-        if !db_history.is_empty() {
+        if !db_most_played.is_empty() {
             raw.push(HomeShelfData {
-                title: "Riwayat Putar".to_string(),
+                title: "Lagu teratas".to_string(),
                 category: "music".to_string(),
-                tracks: db_history,
+                tracks: db_most_played,
             });
         }
         if !db_liked.is_empty() {
             raw.push(HomeShelfData {
-                title: "Lagu yang Disukai".to_string(),
+                title: "Disukai".to_string(),
                 category: "music".to_string(),
                 tracks: db_liked.clone(),
             });
@@ -1887,6 +2017,7 @@ fn spawn_home_feed_load(
                 p,
                 HomeShelvesUpdate {
                     shelves: deduped,
+                    recents: db_history,
                     liked_tracks: db_liked,
                     continuation: None,
                     error_msg: String::new(),
@@ -1935,24 +2066,25 @@ fn spawn_home_feed_load(
             }
         }
 
+        let mut recents_tracks: Vec<SourceTrack> = Vec::new();
+        for t in db_history {
+            if !recents_tracks.iter().any(|x| x.track_key == t.track_key) {
+                recents_tracks.push(t);
+            }
+        }
+
         if is_auth {
-            if raw_shelves.len() < 3
-                && let Ok(hist) = client
-                    .browse_section("FEmusic_history", true, CancellationToken::new())
-                    .await
+            if let Ok(hist) = client
+                .browse_section("FEmusic_history", true, CancellationToken::new())
+                .await
             {
-                let mut hist_tracks = Vec::new();
                 for shelf in hist.shelves {
                     for trk in shelf.tracks {
-                        push_unique_yt_track(&mut hist_tracks, trk, "Riwayat Putar");
+                        let src = innertube_track_to_source(trk, "Terputar terakhir");
+                        if !recents_tracks.iter().any(|x| x.track_key == src.track_key) {
+                            recents_tracks.push(src);
+                        }
                     }
-                }
-                if !hist_tracks.is_empty() {
-                    raw_shelves.push(HomeShelfData {
-                        title: "Riwayat Putar".to_string(),
-                        category: "music".to_string(),
-                        tracks: hist_tracks,
-                    });
                 }
             }
             if let Ok(liked_page) = client
@@ -1961,23 +2093,98 @@ fn spawn_home_feed_load(
             {
                 for shelf in liked_page.shelves {
                     for trk in shelf.tracks {
-                        push_unique_yt_track(&mut liked_tracks, trk, "Lagu Disukai");
+                        push_unique_yt_track(&mut liked_tracks, trk, "Disukai");
                     }
                 }
             }
         }
 
-        // Distinct non-repeating fallbacks when YouTube Music returns few sections
-        if raw_shelves.len() < 3 && !db_history.is_empty() {
-            raw_shelves.push(HomeShelfData {
-                title: "Riwayat Putar".to_string(),
-                category: "music".to_string(),
-                tracks: db_history,
-            });
+        // Distinct non-repeating fallbacks when YouTube Music returns few sections (e.g. 401):
+        // "Album & single", "Lagu teratas", "Trending", "Disukai"
+        if raw_shelves.len() < 3 {
+            let album_query = match &db_top_artist {
+                Some(a) => format!("{a} album"),
+                None => "album single hits".to_string(),
+            };
+            if let Ok(album_page) = client
+                .search(
+                    &album_query,
+                    Some(bitchord_streaming::youtube::SearchFilter::Albums),
+                    CancellationToken::new(),
+                )
+                .await
+            {
+                let mut album_tracks = Vec::new();
+                for trk in album_page.tracks {
+                    let mut src = innertube_track_to_source(trk, "Album & single");
+                    if !src.artist.starts_with("Album ·") && !src.artist.starts_with("Single ·") {
+                        src.artist = format!("Album · {}", src.artist);
+                    }
+                    if !album_tracks.iter().any(|x: &SourceTrack| x.track_key == src.track_key) {
+                        album_tracks.push(src);
+                    }
+                }
+                if !album_tracks.is_empty() {
+                    raw_shelves.push(HomeShelfData {
+                        title: "Album & single".to_string(),
+                        category: "album".to_string(),
+                        tracks: album_tracks,
+                    });
+                }
+            }
         }
-        if raw_shelves.len() < 3 && !liked_tracks.is_empty() {
+        if raw_shelves.len() < 3 {
+            if !db_most_played.is_empty() {
+                raw_shelves.push(HomeShelfData {
+                    title: "Lagu teratas".to_string(),
+                    category: "music".to_string(),
+                    tracks: db_most_played.clone(),
+                });
+            } else if let Ok(hits_page) = client
+                .search(
+                    "top hits indonesia",
+                    Some(bitchord_streaming::youtube::SearchFilter::Songs),
+                    CancellationToken::new(),
+                )
+                .await
+            {
+                let mut pop_tracks = Vec::new();
+                for trk in hits_page.tracks {
+                    push_unique_yt_track(&mut pop_tracks, trk, "Lagu teratas");
+                }
+                if !pop_tracks.is_empty() {
+                    raw_shelves.push(HomeShelfData {
+                        title: "Lagu teratas".to_string(),
+                        category: "music".to_string(),
+                        tracks: pop_tracks,
+                    });
+                }
+            }
+        }
+        if raw_shelves.len() < 3
+            && let Ok(trending_page) = client
+                .search(
+                    "trending music",
+                    Some(bitchord_streaming::youtube::SearchFilter::Songs),
+                    CancellationToken::new(),
+                )
+                .await
+        {
+            let mut tr_tracks = Vec::new();
+            for trk in trending_page.tracks {
+                push_unique_yt_track(&mut tr_tracks, trk, "Trending");
+            }
+            if !tr_tracks.is_empty() {
+                raw_shelves.push(HomeShelfData {
+                    title: "Trending".to_string(),
+                    category: "music".to_string(),
+                    tracks: tr_tracks,
+                });
+            }
+        }
+        if !liked_tracks.is_empty() {
             raw_shelves.push(HomeShelfData {
-                title: "Lagu yang Disukai".to_string(),
+                title: "Disukai".to_string(),
                 category: "music".to_string(),
                 tracks: liked_tracks.clone(),
             });
@@ -1989,51 +2196,26 @@ fn spawn_home_feed_load(
                 tracks: db_playlist_tracks,
             });
         }
-        if raw_shelves.len() < 3
-            && let Ok(hits_page) = client
-                .search(
-                    "top music",
-                    Some(bitchord_streaming::youtube::SearchFilter::Songs),
-                    CancellationToken::new(),
-                )
-                .await
-        {
-            let mut pop_tracks = Vec::new();
-            for trk in hits_page.tracks {
-                push_unique_yt_track(&mut pop_tracks, trk, "Pilihan Populer");
-            }
-            if !pop_tracks.is_empty() {
-                raw_shelves.push(HomeShelfData {
-                    title: "Pilihan Populer".to_string(),
-                    category: "music".to_string(),
-                    tracks: pop_tracks,
-                });
-            }
-        }
-        if raw_shelves.len() < 3
-            && let Ok(chill_page) = client
-                .search(
-                    "indonesian hits",
-                    Some(bitchord_streaming::youtube::SearchFilter::Songs),
-                    CancellationToken::new(),
-                )
-                .await
-        {
-            let mut id_tracks = Vec::new();
-            for trk in chill_page.tracks {
-                push_unique_yt_track(&mut id_tracks, trk, "Hits Indonesia");
-            }
-            if !id_tracks.is_empty() {
-                raw_shelves.push(HomeShelfData {
-                    title: "Hits Indonesia".to_string(),
-                    category: "music".to_string(),
-                    tracks: id_tracks,
-                });
-            }
-        }
 
         let mut seen_keys = std::collections::HashSet::new();
         let deduped_shelves = dedupe_home_shelves(raw_shelves, &mut seen_keys);
+
+        // Ensure recents is capped at 16 and seeded if local play history is empty
+        if recents_tracks.is_empty() {
+            for t in liked_tracks
+                .iter()
+                .chain(db_most_played.iter())
+                .chain(deduped_shelves.iter().flat_map(|s| s.tracks.iter()))
+            {
+                if !recents_tracks.iter().any(|x| x.track_key == t.track_key) {
+                    recents_tracks.push(t.clone());
+                }
+                if recents_tracks.len() >= 16 {
+                    break;
+                }
+            }
+        }
+        recents_tracks.truncate(16);
 
         let cont_state = HOME_CONTINUATION_STATE.get_or_init(|| Mutex::new(HomeContinuationState::default()));
         if let Ok(mut guard) = cont_state.lock() {
@@ -2048,6 +2230,7 @@ fn spawn_home_feed_load(
                 *guard = Some(CachedHomeFeed {
                     fetched_at: Instant::now(),
                     shelves: deduped_shelves.clone(),
+                    recents: recents_tracks.clone(),
                     liked: liked_tracks.clone(),
                     continuation: continuation.clone(),
                 });
@@ -2060,6 +2243,7 @@ fn spawn_home_feed_load(
             art_pipeline,
             HomeShelvesUpdate {
                 shelves: deduped_shelves,
+                recents: recents_tracks,
                 liked_tracks,
                 continuation,
                 error_msg: home_err,
@@ -2152,6 +2336,7 @@ fn spawn_home_continuation_load(
             art_pipeline,
             HomeShelvesUpdate {
                 shelves: deduped,
+                recents: Vec::new(),
                 liked_tracks: Vec::new(),
                 continuation: next_cont,
                 error_msg: String::new(),
@@ -4898,11 +5083,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     {
         let ctrl = Arc::clone(&controller);
+        let weak_seek = window.as_weak();
         window.on_seek_requested(move |ratio| {
+            let clamped = ratio.clamp(0.0, 1.0);
             ctrl.lock()
                 .unwrap()
                 .playback
-                .dispatch(PlaybackCommand::SeekNormalized(ratio.clamp(0.0, 1.0)));
+                .dispatch(PlaybackCommand::SeekNormalized(clamped));
+            let (elapsed_est, mini_opt) = UI_MOTION.with(|m| {
+                let mut g = m.borrow_mut();
+                let dur = g.progress_interp.duration_secs;
+                let playing = g.progress_interp.is_playing;
+                g.progress_interp
+                    .sync_snapshot_with_seek(clamped, dur, playing, true);
+                g.last_lyric_elapsed_secs = g.progress_interp.elapsed_secs;
+                (
+                    g.progress_interp.elapsed_secs,
+                    g.mini_ui.as_ref().and_then(|w| w.upgrade()),
+                )
+            });
+            if let Some(win) = weak_seek.upgrade() {
+                win.set_progress(clamped);
+                sync_active_lyric(&win, mini_opt.as_ref(), elapsed_est, true, "seek");
+            }
         });
     }
 
@@ -5442,11 +5645,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     {
         let ctrl = Arc::clone(&controller);
+        let weak_lyric_seek = window.as_weak();
         window.on_seek_lyric(move |secs| {
+            let target_secs = secs.max(0.0);
             ctrl.lock()
                 .unwrap()
                 .playback_ctrl
-                .send(PlaybackEngineCommand::Seek(f64::from(secs.max(0.0))));
+                .send(PlaybackEngineCommand::Seek(f64::from(target_secs)));
+            let mini_opt = UI_MOTION.with(|m| {
+                let mut g = m.borrow_mut();
+                let dur = g.progress_interp.duration_secs;
+                let playing = g.progress_interp.is_playing;
+                if dur > 0.0 {
+                    g.progress_interp.sync_snapshot_with_seek(
+                        (target_secs / dur).clamp(0.0, 1.0),
+                        dur,
+                        playing,
+                        true,
+                    );
+                }
+                g.last_lyric_elapsed_secs = target_secs;
+                g.mini_ui.as_ref().and_then(|w| w.upgrade())
+            });
+            if let Some(win) = weak_lyric_seek.upgrade() {
+                sync_active_lyric(&win, mini_opt.as_ref(), target_secs, true, "lyric_seek");
+            }
         });
     }
     {
@@ -5617,12 +5840,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 });
                 let c_seek = Arc::clone(&ctrl);
+                let main_w_seek = weak_main.clone();
                 mini.on_seek_requested(move |ratio| {
+                    let clamped = ratio.clamp(0.0, 1.0);
                     c_seek
                         .lock()
                         .unwrap()
                         .playback
-                        .dispatch(PlaybackCommand::SeekNormalized(ratio));
+                        .dispatch(PlaybackCommand::SeekNormalized(clamped));
+                    let (elapsed_est, mini_opt) = UI_MOTION.with(|m| {
+                        let mut g = m.borrow_mut();
+                        let dur = g.progress_interp.duration_secs;
+                        let playing = g.progress_interp.is_playing;
+                        g.progress_interp
+                            .sync_snapshot_with_seek(clamped, dur, playing, true);
+                        g.last_lyric_elapsed_secs = g.progress_interp.elapsed_secs;
+                        (
+                            g.progress_interp.elapsed_secs,
+                            g.mini_ui.as_ref().and_then(|w| w.upgrade()),
+                        )
+                    });
+                    if let Some(win) = main_w_seek.upgrade() {
+                        win.set_progress(clamped);
+                        sync_active_lyric(&win, mini_opt.as_ref(), elapsed_est, true, "mini_seek");
+                    }
                 });
                 let c4 = Arc::clone(&ctrl);
                 let mw = mini.as_weak();
@@ -6034,5 +6275,26 @@ mod tests {
         assert_eq!(deduped[1].title, "Mix kamu");
         assert_eq!(deduped[1].tracks.len(), 1);
         assert_eq!(deduped[1].tracks[0].track_id, "c");
+    }
+
+    #[test]
+    fn lyric_index_monotonic_on_200ms_jitter_and_seeks_back_on_5s() {
+        let timestamps = vec![Some(2.0), Some(6.0), Some(10.0), Some(15.0), Some(20.0)];
+        // Normal playback at 10.20s -> index 2 (10.0 <= 10.35)
+        let idx = compute_active_lyric_index(&timestamps, 1, 10.0, 10.20, false);
+        assert_eq!(idx, 2);
+
+        // 200ms backward jitter (10.20 -> 9.80, before 10.0s boundary even with 0.15s offset)
+        // must NOT move active lyric index backwards
+        let jitter_idx = compute_active_lyric_index(&timestamps, idx, 10.20, 9.80, false);
+        assert_eq!(jitter_idx, 2);
+
+        // 5s backward seek (10.20 -> 5.20) MUST move active lyric index back to 0 (2.0s)
+        let seek_back_idx = compute_active_lyric_index(&timestamps, idx, 10.20, 5.20, false);
+        assert_eq!(seek_back_idx, 0);
+
+        // Explicit seek back to 5.20s also updates index to 0
+        let explicit_seek_idx = compute_active_lyric_index(&timestamps, idx, 10.20, 5.20, true);
+        assert_eq!(explicit_seek_idx, 0);
     }
 }

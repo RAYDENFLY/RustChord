@@ -811,12 +811,12 @@ export component SidePanel inherits Rectangle {
                     color: ThemeTokens.text-tertiary;
                     vertical-alignment: center;
                 }
-                if root.lyrics-synced: Rectangle {
+                if root.lyrics-synced && root.lyrics-user-scrolling: Rectangle {
                     width: 74px; height: 22px;
                     border-radius: ThemeTokens.radius-pill;
-                    background: root.lyrics-user-scrolling ? ThemeTokens.accent : ThemeTokens.glass-bg;
+                    background: ThemeTokens.accent;
                     border-width: 1px;
-                    border-color: root.lyrics-user-scrolling ? ThemeTokens.accent : ThemeTokens.glass-border;
+                    border-color: ThemeTokens.accent;
                     sp-flw-ta := TouchArea {
                         mouse-cursor: pointer;
                         clicked => {
@@ -827,7 +827,7 @@ export component SidePanel inherits Rectangle {
                         width: 100%; height: 100%;
                         text: "Ikuti lirik";
                         font-size: 10px; font-weight: 700;
-                        color: root.lyrics-user-scrolling ? #FFFFFF : ThemeTokens.text-secondary;
+                        color: #FFFFFF;
                         horizontal-alignment: center; vertical-alignment: center;
                     }
                 }
@@ -867,70 +867,119 @@ export component SidePanel inherits Rectangle {
                 }
             }
 
-            if !lyrics-instrumental && lyrics-lines.length > 0: sp-lyr-flick := Flickable {
-                property <int> synced-index: root.active-lyric-index;
-                property <bool> following-active: !root.lyrics-user-scrolling;
-                changed synced-index => {
-                    if (!root.lyrics-user-scrolling && root.lyrics-synced && self.synced-index >= 0) {
-                        self.content-y = -clamp(
-                            self.synced-index * 42px + 21px - self.height * 0.50,
-                            0px,
-                            max(0px, self.content-height - self.height)
-                        );
-                    }
-                }
-                changed following-active => {
-                    if (self.following-active && root.lyrics-synced && self.synced-index >= 0) {
-                        self.content-y = -clamp(
-                            self.synced-index * 42px + 21px - self.height * 0.50,
-                            0px,
-                            max(0px, self.content-height - self.height)
-                        );
-                    }
-                }
+            if !lyrics-instrumental && lyrics-lines.length > 0: Rectangle {
                 vertical-stretch: 1;
-                content-height: lyr-list.preferred-height + 80px;
-                animate content-y {
-                    duration: ThemeTokens.reduced-motion ? 100ms : 350ms;
-                    easing: ThemeTokens.ease-out;
-                }
-                flicked => {
-                    root.lyrics-user-scrolling = true;
-                }
+                background: transparent;
+                clip: true;
 
-                lyr-list := VerticalLayout {
-                    spacing: 6px;
-                    for lyr in lyrics-lines: Rectangle {
-                        property <bool> is-interlude: lyr.text == "• • •";
-                        min-height: is-interlude ? 18px : 34px;
-                        background: transparent;
-                        lt := TouchArea {
-                            mouse-cursor: (lyrics-synced && lyr.has-timestamp) ? pointer : default;
-                            clicked => {
-                                if (lyrics-synced && lyr.has-timestamp) {
-                                    root.lyrics-user-scrolling = false;
-                                    root.seek-lyric(lyr.start-secs);
+                sp-lyr-flick := Flickable {
+                    property <length> active-row-y: 0px;
+                    property <length> active-row-h: 34px;
+                    property <int> active-row-gen: 0;
+                    property <bool> following-active: !root.lyrics-user-scrolling;
+                    changed active-row-gen => {
+                        if (!root.lyrics-user-scrolling && root.lyrics-synced && root.active-lyric-index >= 0) {
+                            self.content-y = clamp(
+                                -(self.active-row-y + self.active-row-h / 2 - self.height / 2),
+                                -max(0px, self.content-height - self.height),
+                                0px
+                            );
+                        }
+                    }
+                    changed following-active => {
+                        if (self.following-active && root.lyrics-synced && root.active-lyric-index >= 0) {
+                            self.content-y = clamp(
+                                -(self.active-row-y + self.active-row-h / 2 - self.height / 2),
+                                -max(0px, self.content-height - self.height),
+                                0px
+                            );
+                        }
+                    }
+                    width: 100%;
+                    height: 100%;
+                    content-height: lyr-list.preferred-height;
+                    animate content-y {
+                        duration: ThemeTokens.reduced-motion ? 100ms : 400ms;
+                        easing: ThemeTokens.ease-out;
+                    }
+                    flicked => {
+                        root.lyrics-user-scrolling = true;
+                    }
+
+                    lyr-list := VerticalLayout {
+                        spacing: 6px;
+                        padding-top: sp-lyr-flick.height / 2;
+                        padding-bottom: sp-lyr-flick.height / 2;
+                        for lyr[sidx] in lyrics-lines: Rectangle {
+                            property <bool> is-interlude: lyr.text == "• • •";
+                            property <bool> is-curr-active: lyrics-synced && sidx == root.active-lyric-index;
+                            changed is-curr-active => {
+                                if (self.is-curr-active) {
+                                    sp-lyr-flick.active-row-y = self.y;
+                                    sp-lyr-flick.active-row-h = self.height;
+                                    sp-lyr-flick.active-row-gen += 1;
+                                }
+                            }
+                            changed y => {
+                                if (self.is-curr-active) {
+                                    sp-lyr-flick.active-row-y = self.y;
+                                    sp-lyr-flick.active-row-h = self.height;
+                                    sp-lyr-flick.active-row-gen += 1;
+                                }
+                            }
+                            changed height => {
+                                if (self.is-curr-active) {
+                                    sp-lyr-flick.active-row-y = self.y;
+                                    sp-lyr-flick.active-row-h = self.height;
+                                    sp-lyr-flick.active-row-gen += 1;
+                                }
+                            }
+                            min-height: is-interlude ? 18px : 34px;
+                            background: transparent;
+                            lt := TouchArea {
+                                mouse-cursor: (lyrics-synced && lyr.has-timestamp) ? pointer : default;
+                                clicked => {
+                                    if (lyrics-synced && lyr.has-timestamp) {
+                                        root.lyrics-user-scrolling = false;
+                                        root.seek-lyric(lyr.start-secs);
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                padding-top: 5px;
+                                padding-bottom: 5px;
+                                Text {
+                                    text: lyr.text;
+                                    font-size: max(15px, (root.lyrics-font-size - 6.0) * 1px);
+                                    font-weight: (!is-interlude && lyrics-synced && lyr.is-active) ? 700 : 500;
+                                    color: (!is-interlude && lyrics-synced && lyr.is-active) ? #FFFFFF : ThemeTokens.text-secondary;
+                                    opacity: is-interlude
+                                        ? (lyr.is-active ? 0.65 : 0.18)
+                                        : ((!lyrics-synced || lyr.is-active) ? 1.0 : 0.50);
+                                    wrap: word-wrap;
+                                    animate opacity, color { duration: 300ms; easing: ThemeTokens.ease-out; }
                                 }
                             }
                         }
-                        HorizontalLayout {
-                            padding-left: 8px;
-                            padding-right: 8px;
-                            padding-top: 5px;
-                            padding-bottom: 5px;
-                            Text {
-                                text: lyr.text;
-                                font-size: max(15px, (root.lyrics-font-size - 6.0) * 1px);
-                                font-weight: (!is-interlude && lyrics-synced && lyr.is-active) ? 700 : 500;
-                                color: (!is-interlude && lyrics-synced && lyr.is-active) ? #FFFFFF : ThemeTokens.text-secondary;
-                                opacity: is-interlude
-                                    ? (lyr.is-active ? 0.65 : 0.18)
-                                    : ((!lyrics-synced || lyr.is-active) ? 1.0 : 0.50);
-                                wrap: word-wrap;
-                                animate opacity, color { duration: 300ms; easing: ThemeTokens.ease-out; }
-                            }
-                        }
                     }
+                }
+
+                // 15% Top & Bottom Fade Gradients
+                Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: 100%;
+                    height: parent.height * 0.15;
+                    background: @linear-gradient(180deg, rgba(20, 6, 10, 0.80) 0%, transparent 100%);
+                }
+                Rectangle {
+                    x: 0px;
+                    y: parent.height - self.height;
+                    width: 100%;
+                    height: parent.height * 0.15;
+                    background: @linear-gradient(180deg, transparent 0%, rgba(28, 6, 10, 0.80) 100%);
                 }
             }
 

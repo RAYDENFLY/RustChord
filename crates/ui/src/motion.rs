@@ -177,37 +177,75 @@ impl TimedTween {
     }
 }
 
-/// Per-frame progress bar interpolator so playback scrubbers glide at 60fps between backend ticks.
+/// Per-frame monotonic progress interpolator so playback scrubbers & lyrics glide smoothly without backward jitter.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ProgressInterpolator {
     pub progress: f32,
+    pub elapsed_secs: f32,
     pub duration_secs: f32,
     pub is_playing: bool,
+    last_instant: Option<std::time::Instant>,
 }
 
 impl ProgressInterpolator {
     pub fn sync_snapshot(&mut self, progress: f32, duration_secs: f32, is_playing: bool) {
+        self.sync_snapshot_with_seek(progress, duration_secs, is_playing, false);
+    }
+
+    pub fn sync_snapshot_with_seek(
+        &mut self,
+        progress: f32,
+        duration_secs: f32,
+        is_playing: bool,
+        force_sync: bool,
+    ) {
         let valid_dur = duration_secs.is_finite() && duration_secs > 0.0;
         let clamped = if valid_dur && progress.is_finite() {
             progress.clamp(0.0, 1.0)
         } else {
             0.0
         };
-        // Snap immediately on seek, track change, or significant drift (> 2.5%)
-        if !is_playing || (clamped - self.progress).abs() > 0.025 || clamped < self.progress {
-            self.progress = clamped;
+        let backend_elapsed = if valid_dur {
+            clamped * duration_secs
         } else {
-            // Softly blend toward authoritative backend progress
-            self.progress += (clamped - self.progress) * 0.5;
+            0.0
+        };
+        let dur_changed = (self.duration_secs - duration_secs).abs() > 0.5;
+        let diff = backend_elapsed - self.elapsed_secs;
+
+        if force_sync || !is_playing || !valid_dur || dur_changed {
+            self.elapsed_secs = backend_elapsed;
+            self.last_instant = Some(std::time::Instant::now());
+        } else if diff > 0.30 || diff < -1.0 {
+            // Only apply correction when drift exceeds 300ms forward or >1s backward (seek)
+            self.elapsed_secs = backend_elapsed;
+            self.last_instant = Some(std::time::Instant::now());
         }
+
         self.duration_secs = if valid_dur { duration_secs } else { 0.0 };
         self.is_playing = is_playing && valid_dur;
+        self.progress = if valid_dur {
+            (self.elapsed_secs / duration_secs).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
     }
 
     pub fn step(&mut self, dt_secs: f32) -> f32 {
         if self.is_playing && self.duration_secs > 0.1 {
-            let delta = dt_secs.clamp(0.0, 0.05) / self.duration_secs;
-            self.progress = (self.progress + delta).clamp(0.0, 1.0);
+            let now = std::time::Instant::now();
+            let wall_dt = self
+                .last_instant
+                .map(|t| now.duration_since(t).as_secs_f32())
+                .unwrap_or(dt_secs);
+            self.last_instant = Some(now);
+            let eff_dt = if wall_dt > 0.0005 {
+                wall_dt.clamp(0.0, 0.1)
+            } else {
+                dt_secs.clamp(0.0, 0.05)
+            };
+            self.elapsed_secs = (self.elapsed_secs + eff_dt).clamp(0.0, self.duration_secs);
+            self.progress = (self.elapsed_secs / self.duration_secs).clamp(0.0, 1.0);
         }
         self.progress
     }

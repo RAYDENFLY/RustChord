@@ -209,13 +209,119 @@ component SpotifyQuickCard inherits Rectangle {
 }
 
 // Big Album / Shelf Card (lightweight, hover lift 4px, play orb at corner)
+component RecentsGridCell inherits Rectangle {
+    in property <SearchResultItem> item;
+    callback play-clicked();
+    callback queue-clicked();
+
+    height: 60px;
+    border-radius: 8px;
+    background: cell-ta.has-hover ? rgba(255, 255, 255, 0.06) : transparent;
+    animate background { duration: ThemeTokens.dur-ui; easing: ThemeTokens.ease-out; }
+
+    cell-ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.play-clicked(); }
+    }
+
+    HorizontalLayout {
+        padding: 6px;
+        spacing: 12px;
+
+        // 48px square cover (rounded 6px) + hover play overlay
+        Rectangle {
+            width: 48px;
+            height: 48px;
+            border-radius: 6px;
+            background: ThemeTokens.bg-artwork;
+            clip: true;
+
+            if item.has-artwork: Image {
+                width: 100%;
+                height: 100%;
+                source: item.artwork;
+                image-fit: cover;
+                image-rendering: smooth;
+            }
+            if !item.has-artwork: VectorIcon {
+                x: 14px;
+                y: 14px;
+                icon-size: 20px;
+                path-data: IconPaths.songs;
+                icon-color: ThemeTokens.text-tertiary;
+            }
+
+            Rectangle {
+                width: 100%;
+                height: 100%;
+                background: rgba(0, 0, 0, 0.48);
+                opacity: cell-ta.has-hover ? 1.0 : 0.0;
+                animate opacity { duration: 150ms; easing: ThemeTokens.ease-out; }
+
+                VectorIcon {
+                    x: 15px;
+                    y: 15px;
+                    icon-size: 18px;
+                    path-data: IconPaths.play;
+                    icon-color: #FFFFFF;
+                }
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+
+            Text {
+                text: item.title;
+                font-size: 13px;
+                font-weight: 600;
+                color: ThemeTokens.text-primary;
+                overflow: elide;
+            }
+            Text {
+                text: item.artist;
+                font-size: 12px;
+                color: ThemeTokens.text-secondary;
+                overflow: elide;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 28px;
+                height: 28px;
+                border-radius: 14px;
+                opacity: (cell-ta.has-hover || menu-ta.has-hover) ? 1.0 : 0.0;
+                background: menu-ta.has-hover ? rgba(255, 255, 255, 0.12) : transparent;
+                animate opacity, background { duration: 150ms; }
+
+                menu-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.queue-clicked(); }
+                }
+
+                VectorIcon {
+                    x: 6px;
+                    y: 6px;
+                    icon-size: 16px;
+                    path-data: IconPaths.more-vert;
+                    icon-color: ThemeTokens.text-secondary;
+                }
+            }
+        }
+    }
+}
+
 component SpotifyShelfCard inherits Rectangle {
     in property <SearchResultItem> item;
-    in property <length> card-width: 220px;
+    in property <length> card-width: 150px;
     callback clicked();
 
     width: root.card-width;
-    height: root.card-width + 58px;
+    height: root.card-width + 52px;
     background: transparent;
 
     sc-ta := TouchArea {
@@ -225,30 +331,25 @@ component SpotifyShelfCard inherits Rectangle {
 
     Rectangle {
         x: 0px;
-        y: sc-ta.has-hover && !ThemeTokens.reduced-motion ? -4px : 0px;
+        y: sc-ta.has-hover && !ThemeTokens.reduced-motion ? -3px : 0px;
         width: parent.width;
         height: parent.height;
-        border-radius: 16px;
-        background: sc-ta.has-hover ? ThemeTokens.glass-bg-elevated : ThemeTokens.glass-bg;
-        border-width: 1px;
-        border-color: sc-ta.has-hover ? ThemeTokens.glass-border-hover : transparent;
-        drop-shadow-blur: sc-ta.has-hover ? 18px : 0px;
-        drop-shadow-offset-y: sc-ta.has-hover ? 6px : 0px;
-        drop-shadow-color: sc-ta.has-hover ? ThemeTokens.glass-shadow-card : transparent;
-        animate y, background, border-color, drop-shadow-blur {
+        border-radius: 10px;
+        background: transparent;
+        animate y {
             duration: ThemeTokens.dur-ui;
             easing: ThemeTokens.ease-out;
         }
 
         VerticalLayout {
-            padding: 10px;
-            spacing: 10px;
+            padding: 0px;
+            spacing: 8px;
 
-            // Square rounded 16px cover
+            // Square rounded 10px 150px cover
             Rectangle {
-                width: root.card-width - 20px;
-                height: root.card-width - 20px;
-                border-radius: 16px;
+                width: root.card-width;
+                height: root.card-width;
+                border-radius: 10px;
                 background: ThemeTokens.bg-artwork;
                 clip: true;
 
@@ -260,30 +361,30 @@ component SpotifyShelfCard inherits Rectangle {
                     image-rendering: smooth;
                 }
                 if !item.has-artwork: VectorIcon {
-                    x: (parent.width - 44px) / 2;
-                    y: (parent.height - 44px) / 2;
-                    icon-size: 44px;
+                    x: (parent.width - 40px) / 2;
+                    y: (parent.height - 40px) / 2;
+                    icon-size: 40px;
                     path-data: IconPaths.albums;
                     icon-color: ThemeTokens.text-tertiary;
                 }
 
                 // Bottom-right play orb: slide-up + fade on hover
                 Rectangle {
-                    x: parent.width - 50px;
-                    y: sc-ta.has-hover ? (parent.height - 50px) : (parent.height - 38px);
-                    width: 40px;
-                    height: 40px;
-                    border-radius: 20px;
+                    x: parent.width - 42px;
+                    y: sc-ta.has-hover ? (parent.height - 42px) : (parent.height - 34px);
+                    width: 34px;
+                    height: 34px;
+                    border-radius: 17px;
                     opacity: sc-ta.has-hover ? 1.0 : 0.0;
                     background: @linear-gradient(135deg, ThemeTokens.accent-grad-start 0%, ThemeTokens.accent-grad-end 100%);
-                    drop-shadow-blur: 12px;
+                    drop-shadow-blur: 10px;
                     drop-shadow-color: ThemeTokens.accent-glow;
                     animate y, opacity { duration: ThemeTokens.dur-ui; easing: ThemeTokens.ease-out; }
 
                     VectorIcon {
-                        x: 12px;
-                        y: 12px;
-                        icon-size: 16px;
+                        x: 10px;
+                        y: 10px;
+                        icon-size: 14px;
                         path-data: IconPaths.play;
                         icon-color: #FFFFFF;
                     }
@@ -291,10 +392,10 @@ component SpotifyShelfCard inherits Rectangle {
             }
 
             VerticalLayout {
-                spacing: 3px;
+                spacing: 2px;
                 Text {
                     text: item.title;
-                    font-size: 14px;
+                    font-size: 13px;
                     font-weight: 600;
                     color: ThemeTokens.text-primary;
                     overflow: elide;
@@ -317,10 +418,10 @@ component SpotifyHorizontalShelf inherits VerticalLayout {
     callback play-track(string);
     callback see-all();
 
-    property <int> visible-cards: root.width >= 1480px ? 6 : (root.width >= 1180px ? 5 : (root.width >= 880px ? 4 : 3));
-    property <length> card-gap: 16px;
-    property <length> card-w: clamp((root.width - (root.visible-cards - 1) * root.card-gap) / root.visible-cards, 160px, 270px);
+    property <length> card-gap: 14px;
+    property <length> card-w: 150px;
     property <length> step-stride: root.card-w + root.card-gap;
+    property <int> visible-cards: max(1, floor((root.width + root.card-gap) / root.step-stride));
     property <bool> shelf-scrolling: false;
 
     spacing: 12px;
@@ -919,7 +1020,9 @@ export component ContentArea inherits Rectangle {
     in property <[SearchResultItem]> home-similar;
     in property <string> home-similar-title: "Mirip & Berikutnya";
     in property <[SearchResultItem]> home-liked;
+    in property <[SearchResultItem]> home-recents;
     in property <[HomeShelfUiItem]> home-shelves;
+    property <bool> recents-grid-mode: true;
     in property <bool> home-has-more: false;
     in property <bool> home-continuation-loading: false;
     in property <bool> home-loading: false;
@@ -1104,8 +1207,8 @@ export component ContentArea inherits Rectangle {
 
             main-col := VerticalLayout {
                 alignment: start;
-                padding-left: root.compact-width ? 20px : 36px;
-                padding-right: root.compact-width ? 20px : 36px;
+                padding-left: root.compact-width ? 20px : 32px;
+                padding-right: root.compact-width ? 20px : 32px;
                 padding-top: 24px;
                 padding-bottom: ThemeTokens.nowplaying-height + 44px;
                 spacing: 24px;
@@ -1537,146 +1640,73 @@ export component ContentArea inherits Rectangle {
                     spacing: 24px;
 
                     if root.home-subtab == "home": VerticalLayout {
-                        spacing: 20px;
+                        spacing: 24px;
 
-                        // 1. Time-of-day Greeting Header (left-aligned, bold, no subtitle, no summary box)
-                        Text {
-                            text: root.home-time-greeting;
-                            font-size: 30px;
-                            font-weight: 700;
-                            color: ThemeTokens.text-primary;
-                        }
-
-                        // Error banner (non-blocking) with Coba Lagi button when feed fails
-                        if root.home-error != "": Rectangle {
-                            min-height: 48px;
-                            border-radius: ThemeTokens.radius-md;
-                            background: ThemeTokens.bg-active-nav;
-                            border-width: 1px;
-                            border-color: ThemeTokens.accent;
-
-                            HorizontalLayout {
-                                padding-left: 16px;
-                                padding-right: 16px;
-                                padding-top: 8px;
-                                padding-bottom: 8px;
-                                spacing: 12px;
-
-                                Text {
-                                    horizontal-stretch: 1;
-                                    text: root.home-error;
-                                    font-size: 12px;
-                                    font-weight: 500;
-                                    color: ThemeTokens.text-primary;
-                                    vertical-alignment: center;
-                                    wrap: word-wrap;
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    ActionButton {
-                                        label: "Coba lagi";
-                                        accent-style: true;
-                                        btn-height: 30px;
-                                        clicked => { root.retry-home-feed(); }
-                                    }
-                                }
+                        // 1. Single-line Header: Greeting on left + non-pushing thin 401 reconnect pill on right
+                        HorizontalLayout {
+                            alignment: space-between;
+                            spacing: 12px;
+                            Text {
+                                text: root.home-time-greeting;
+                                font-size: 28px;
+                                font-weight: 700;
+                                color: ThemeTokens.text-primary;
+                                vertical-alignment: center;
                             }
-                        }
-
-                        // EMPTY / LOADING STATE: Full-width glass banner + full Spotify-style Shimmer Skeleton layout
-                        if root.home-featured.length == 0 && root.home-listen-again.length == 0: VerticalLayout {
-                            spacing: 20px;
-
-                            // Thin full-width glass banner (hidden if error banner already shown)
-                            if root.home-error == "": Rectangle {
-                                min-height: 58px;
-                                border-radius: ThemeTokens.radius-md;
-                                background: ThemeTokens.glass-bg;
+                            if root.home-error != "": Rectangle {
+                                height: 34px;
+                                border-radius: 17px;
+                                background: rgba(255, 255, 255, 0.06);
                                 border-width: 1px;
-                                border-color: ThemeTokens.glass-border;
-
-                                Rectangle {
-                                    x: 16px;
-                                    y: 1px;
-                                    width: max(0px, parent.width - 32px);
-                                    height: 1px;
-                                    background: ThemeTokens.glass-highlight-top;
-                                }
-
+                                border-color: rgba(220, 60, 80, 0.45);
                                 HorizontalLayout {
-                                    padding-left: 16px;
-                                    padding-right: 16px;
-                                    padding-top: 10px;
-                                    padding-bottom: 10px;
-                                    spacing: 12px;
-
+                                    padding-left: 12px;
+                                    padding-right: 6px;
+                                    spacing: 10px;
                                     Text {
-                                        horizontal-stretch: 1;
-                                        text: root.home-loading
-                                            ? "Memuat rekomendasi Beranda dari YouTube Music..."
-                                            : "Feed belum dimuat. Cari lagu atau hubungkan Addon untuk mulai.";
-                                        font-size: 13px;
-                                        font-weight: 500;
-                                        color: ThemeTokens.text-primary;
+                                        text: "Sesi YouTube Music berakhir";
+                                        font-size: 12px;
+                                        color: ThemeTokens.text-secondary;
                                         vertical-alignment: center;
-                                        wrap: word-wrap;
                                     }
-
                                     VerticalLayout {
                                         alignment: center;
-                                        HorizontalLayout {
-                                            spacing: 8px;
-                                            ActionButton {
-                                                label: "Cari Lagu";
-                                                accent-style: true;
-                                                btn-height: 34px;
-                                                clicked => { root.focus-search(); }
-                                            }
-                                            ActionButton {
-                                                label: "Kelola Addon";
-                                                btn-height: 34px;
-                                                clicked => {
-                                                    root.settings-tab = "sources";
-                                                    root.open-settings();
-                                                }
-                                            }
+                                        ActionButton {
+                                            label: "Hubungkan ulang";
+                                            accent-style: true;
+                                            btn-height: 24px;
+                                            clicked => { root.connect-yt-account(); }
                                         }
                                     }
                                 }
                             }
+                        }
 
-                            // Filter chip skeletons
-                            HorizontalLayout {
-                                alignment: start;
-                                spacing: 8px;
-                                for w in [72px, 68px, 72px, 80px]: SkeletonBlock {
-                                    width: w;
-                                    height: 32px;
-                                    border-radius: ThemeTokens.radius-pill;
-                                }
-                            }
+                        // EMPTY / LOADING STATE: Shimmer Skeleton layout
+                        if root.home-recents.length == 0 && root.home-shelves.length == 0 && root.home-listen-again.length == 0: VerticalLayout {
+                            spacing: 20px;
 
                             // Quick Access 2x4 Grid Skeleton
                             VerticalLayout {
-                                spacing: 12px;
+                                spacing: 10px;
                                 for r in [0, 1]: HorizontalLayout {
                                     spacing: 12px;
                                     for c in (root.compact-width ? [0, 1] : [0, 1, 2, 3]): Rectangle {
                                         horizontal-stretch: 1;
-                                        height: 58px;
-                                        border-radius: ThemeTokens.radius-sm;
+                                        height: 60px;
+                                        border-radius: 8px;
                                         background: ThemeTokens.glass-bg;
                                         border-width: 1px;
                                         border-color: ThemeTokens.glass-border;
                                         clip: true;
 
                                         HorizontalLayout {
+                                            padding: 6px;
                                             spacing: 12px;
-                                            padding-right: 12px;
                                             SkeletonBlock {
-                                                width: 58px;
-                                                height: 58px;
+                                                width: 48px;
+                                                height: 48px;
+                                                border-radius: 6px;
                                             }
                                             VerticalLayout {
                                                 horizontal-stretch: 1;
@@ -1693,7 +1723,7 @@ export component ContentArea inherits Rectangle {
                                 }
                             }
 
-                            // 2 Shelf Shimmer Skeletons
+                            // 2 Shelf Shimmer Skeletons (150px cards)
                             for s in [0, 1]: VerticalLayout {
                                 spacing: 12px;
                                 HorizontalLayout {
@@ -1712,12 +1742,12 @@ export component ContentArea inherits Rectangle {
                                 HorizontalLayout {
                                     spacing: 14px;
                                     for k in (root.compact-width ? [0, 1, 2, 3] : [0, 1, 2, 3, 4, 5]): VerticalLayout {
-                                        horizontal-stretch: 1;
-                                        min-width: 0px;
-                                        spacing: 10px;
+                                        width: 150px;
+                                        spacing: 8px;
                                         SkeletonBlock {
-                                            height: 156px;
-                                            border-radius: ThemeTokens.radius-md;
+                                            width: 150px;
+                                            height: 150px;
+                                            border-radius: 10px;
                                         }
                                         SkeletonBlock {
                                             width: 82%;
@@ -1734,19 +1764,71 @@ export component ContentArea inherits Rectangle {
                             }
                         }
 
-                        // POPULATED STATE: Greeting + Big Album Card Shelves (no Hero, no Lagu Teratas)
-                        if root.home-featured.length > 0 || root.home-listen-again.length > 0 || root.home-shelves.length > 0: VerticalLayout {
-                            spacing: 28px;
+                        // POPULATED STATE: Terputar terakhir (4x4 Grid) + BitChord 150px Horizontal Shelves
+                        if root.home-recents.length > 0 || root.home-shelves.length > 0 || root.home-listen-again.length > 0: VerticalLayout {
+                            spacing: 26px;
 
-                            if (root.home-filter == "all" || root.home-filter == "album") && root.home-listen-again.length > 0: SpotifyHorizontalShelf {
-                                title: "Rilis baru";
-                                items: root.home-listen-again;
-                                stagger-ms: root.page-stagger-ms;
-                                play-track(k) => { root.play-home-track(k); }
-                                see-all => { root.open-see-all("Rilis baru", root.home-listen-again); }
+                            // a. "Terputar terakhir" (Recents): responsive 4/3/2 cols x up to 4 rows
+                            if root.home-recents.length > 0: VerticalLayout {
+                                property <int> recents-cols: !root.recents-grid-mode
+                                    ? 1
+                                    : (root.width >= 1500px ? 4 : (root.width >= 1100px ? 3 : 2));
+                                property <int> recents-total: min(root.home-recents.length, 16);
+                                spacing: 10px;
+
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    Text {
+                                        text: "Terputar terakhir";
+                                        font-size: 20px;
+                                        font-weight: 700;
+                                        color: ThemeTokens.text-primary;
+                                        vertical-alignment: center;
+                                    }
+                                    Rectangle {
+                                        width: 30px;
+                                        height: 30px;
+                                        border-radius: 8px;
+                                        background: toggle-ta.has-hover ? rgba(255, 255, 255, 0.08) : rgba(255, 255, 255, 0.04);
+                                        border-width: 1px;
+                                        border-color: ThemeTokens.glass-border;
+                                        toggle-ta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.recents-grid-mode = !root.recents-grid-mode; }
+                                        }
+                                        VectorIcon {
+                                            x: 7px;
+                                            y: 7px;
+                                            icon-size: 16px;
+                                            path-data: root.recents-grid-mode ? IconPaths.queue : IconPaths.browse;
+                                            icon-color: ThemeTokens.text-secondary;
+                                        }
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    spacing: 6px;
+                                    for r in [0, 1, 2, 3]: VerticalLayout {
+                                        if r * recents-cols < recents-total: HorizontalLayout {
+                                            spacing: 12px;
+                                            for c in [0, 1, 2, 3]: HorizontalLayout {
+                                                if c < recents-cols && (r * recents-cols + c) < recents-total: RecentsGridCell {
+                                                    horizontal-stretch: 1;
+                                                    item: root.home-recents[r * recents-cols + c];
+                                                    play-clicked => { root.play-home-track(root.home-recents[r * recents-cols + c].track-key); }
+                                                    queue-clicked => { root.play-home-track(root.home-recents[r * recents-cols + c].track-key); }
+                                                }
+                                                if c < recents-cols && (r * recents-cols + c) >= recents-total: Rectangle {
+                                                    horizontal-stretch: 1;
+                                                    height: 0px;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
 
-                            // Dynamic Deduplicated Horizontal Shelves from YouTube Music + Distinct Fallbacks
+                            // b. Horizontal Shelves (Album & single, Lagu teratas, Trending, Feed YT Music)
                             for shelf[sidx] in root.home-shelves: VerticalLayout {
                                 if (root.home-filter == "all" || root.home-filter == shelf.category) && shelf.items.length > 0: SpotifyHorizontalShelf {
                                     title: shelf.title;
@@ -1757,7 +1839,6 @@ export component ContentArea inherits Rectangle {
                                 }
                             }
 
-                            // Active-track radio shelf when available
                             if (root.home-filter == "all" || root.home-filter == "music") && root.home-similar.length > 0: SpotifyHorizontalShelf {
                                 title: root.home-similar-title;
                                 items: root.home-similar;
@@ -1777,12 +1858,12 @@ export component ContentArea inherits Rectangle {
                                 HorizontalLayout {
                                     spacing: 14px;
                                     for k in (root.compact-width ? [0, 1, 2, 3] : [0, 1, 2, 3, 4, 5]): VerticalLayout {
-                                        horizontal-stretch: 1;
-                                        min-width: 0px;
-                                        spacing: 10px;
+                                        width: 150px;
+                                        spacing: 8px;
                                         SkeletonBlock {
+                                            width: 150px;
                                             height: 150px;
-                                            border-radius: ThemeTokens.radius-md;
+                                            border-radius: 10px;
                                         }
                                         SkeletonBlock {
                                             width: 80%;

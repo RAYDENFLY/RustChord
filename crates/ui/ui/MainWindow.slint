@@ -110,6 +110,7 @@ export component MainWindow inherits Window {
     in-out property <[SearchResultItem]> home-similar;
     in-out property <string> home-similar-title: "Mirip & Berikutnya";
     in-out property <[SearchResultItem]> home-liked;
+    in-out property <[SearchResultItem]> home-recents;
     in-out property <[HomeShelfUiItem]> home-shelves;
     in-out property <bool> home-has-more: false;
     in-out property <bool> home-continuation-loading: false;
@@ -698,6 +699,7 @@ export component MainWindow inherits Window {
                             home-similar: root.home-similar;
                             home-similar-title: root.home-similar-title;
                             home-liked: root.home-liked;
+                            home-recents: root.home-recents;
                             home-shelves: root.home-shelves;
                             home-has-more: root.home-has-more;
                             home-continuation-loading: root.home-continuation-loading;
