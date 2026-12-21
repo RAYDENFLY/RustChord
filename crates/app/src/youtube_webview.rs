@@ -290,9 +290,9 @@ mod win_impl {
         }
 
         let title = match mode {
-            LoginWindowMode::SignIn => "BitChord — Google Sign-In (Select Channel, then Confirm)",
+            LoginWindowMode::SignIn => "RustCord — Google Sign-In (Select Channel, then Confirm)",
             LoginWindowMode::SwitchChannel => {
-                "BitChord — Switch YouTube Music Channel, then Confirm"
+                "RustCord — Switch YouTube Music Channel, then Confirm"
             }
         };
         let title_h = HSTRING::from(title);
@@ -577,7 +577,7 @@ mod win_impl {
     }
 
     fn show_info(hwnd: HWND, text: &str) {
-        let title = HSTRING::from("BitChord Google Sign-In");
+        let title = HSTRING::from("RustCord Google Sign-In");
         let body = HSTRING::from(text);
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::MessageBoxW(

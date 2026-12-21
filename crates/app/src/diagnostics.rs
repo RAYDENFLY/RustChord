@@ -60,7 +60,7 @@ pub fn export_diagnostics_summary(
         fs::create_dir_all(parent)?;
     }
     let body = format!(
-        "BitChord Desktop Diagnostics\n\
+        "RustCord Desktop Diagnostics\n\
          Version: {version}\n\
          OS: {} {}\n\
          Library Tracks: {track_count}\n\

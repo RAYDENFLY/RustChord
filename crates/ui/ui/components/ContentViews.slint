@@ -957,6 +957,7 @@ export component ContentArea inherits Rectangle {
     callback toggle-discord-rpc();
     callback toggle-discord-show-cover();
     callback toggle-discord-hide-when-paused();
+    callback reconnect-discord();
 
     callback toggle-theme();
     callback toggle-bit-perfect();
@@ -1031,6 +1032,12 @@ export component ContentArea inherits Rectangle {
         page-flick.content-y = 0px;
     }
 
+    changed search-query => {
+        if (self.search-query == "") {
+            page-flick.content-y = 0px;
+        }
+    }
+
     scroll-idle-timer := Timer {
         interval: 900ms;
         running: false;
@@ -1099,13 +1106,7 @@ export component ContentArea inherits Rectangle {
                 alignment: start;
                 padding-left: root.compact-width ? 20px : 36px;
                 padding-right: root.compact-width ? 20px : 36px;
-                padding-top: ThemeTokens.reduced-motion ? 24px : (
-                    search-query != ""
-                        ? (24px - (1.0 - root.search-motion) * 8px)
-                        : (active-route == "listen-now"
-                            ? (24px + (1.0 - root.page-motion) * 12px)
-                            : (24px + (1.0 - root.page-motion) * 16px))
-                );
+                padding-top: 24px;
                 padding-bottom: ThemeTokens.nowplaying-height + 44px;
                 spacing: 24px;
 
@@ -2203,6 +2204,12 @@ export component ContentArea inherits Rectangle {
                                 description: root.discord-status-text;
                                 action-label: root.discord-rpc-enabled ? "Aktif" : "Nonaktif";
                                 clicked => { root.toggle-discord-rpc(); }
+                            }
+                            SettingActionRow {
+                                title: "Koneksi IPC Discord";
+                                description: "Sambungkan ulang ke aplikasi Discord desktop";
+                                action-label: "Coba sambung ulang";
+                                clicked => { root.reconnect-discord(); }
                             }
                             SettingActionRow {
                                 title: "Tampilkan cover";

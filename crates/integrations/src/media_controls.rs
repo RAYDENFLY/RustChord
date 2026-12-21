@@ -20,8 +20,8 @@ impl MediaControlsBridge {
             return Err("Windows media controls require an HWND".to_string());
         }
         let config = PlatformConfig {
-            dbus_name: "bitchord",
-            display_name: "BitChord",
+            dbus_name: "rustcord",
+            display_name: "RustCord",
             hwnd,
         };
         let mut controls =

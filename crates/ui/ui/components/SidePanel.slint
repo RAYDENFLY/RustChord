@@ -295,30 +295,32 @@ export component SidePanel inherits Rectangle {
             }
         }
 
-        // Glass pill switcher (308px wide = 340 - 32 padding)
+        // Glass pill switcher (4 equal columns, exact proportional pill width & position)
         Rectangle {
-            height: 34px;
+            property <int> tab-idx: active-panel == "lyrics" ? 1
+                : (active-panel == "track-info" ? 2
+                : (active-panel == "audio-output" ? 3 : 0));
+            property <length> tab-w: max(0px, (self.width - 8px) / 4);
+            height: 36px;
             border-radius: ThemeTokens.radius-pill;
             background: ThemeTokens.glass-bg;
             border-width: 1px;
             border-color: ThemeTokens.glass-border;
 
             Rectangle {
-                x: active-panel == "lyrics" ? 79px
-                    : (active-panel == "track-info" ? 155px
-                    : (active-panel == "audio-output" ? 231px : 3px));
-                y: 3px;
-                width: 74px;
-                height: 28px;
-                border-radius: ThemeTokens.radius-pill;
+                x: 4px + parent.tab-idx * parent.tab-w;
+                y: 4px;
+                width: parent.tab-w;
+                height: parent.height - 8px;
+                border-radius: self.height / 2;
                 background: ThemeTokens.glass-bg-elevated;
                 border-width: 1px;
                 border-color: ThemeTokens.glass-border-hover;
-                animate x { duration: ThemeTokens.dur-page; easing: ThemeTokens.ease-out; }
+                animate x { duration: 250ms; easing: ThemeTokens.ease-out; }
             }
 
             HorizontalLayout {
-                padding: 3px;
+                padding: 4px;
                 for tab in [
                     { id: "queue", label: "Antrean" },
                     { id: "lyrics", label: "Lirik" },
@@ -809,10 +811,12 @@ export component SidePanel inherits Rectangle {
                     color: ThemeTokens.text-tertiary;
                     vertical-alignment: center;
                 }
-                if root.lyrics-user-scrolling && root.lyrics-synced: Rectangle {
-                    width: 68px; height: 22px;
+                if root.lyrics-synced: Rectangle {
+                    width: 74px; height: 22px;
                     border-radius: ThemeTokens.radius-pill;
-                    background: ThemeTokens.accent;
+                    background: root.lyrics-user-scrolling ? ThemeTokens.accent : ThemeTokens.glass-bg;
+                    border-width: 1px;
+                    border-color: root.lyrics-user-scrolling ? ThemeTokens.accent : ThemeTokens.glass-border;
                     sp-flw-ta := TouchArea {
                         mouse-cursor: pointer;
                         clicked => {
@@ -821,9 +825,9 @@ export component SidePanel inherits Rectangle {
                     }
                     Text {
                         width: 100%; height: 100%;
-                        text: "Ikuti Lirik";
+                        text: "Ikuti lirik";
                         font-size: 10px; font-weight: 700;
-                        color: #FFFFFF;
+                        color: root.lyrics-user-scrolling ? #FFFFFF : ThemeTokens.text-secondary;
                         horizontal-alignment: center; vertical-alignment: center;
                     }
                 }
@@ -869,7 +873,7 @@ export component SidePanel inherits Rectangle {
                 changed synced-index => {
                     if (!root.lyrics-user-scrolling && root.lyrics-synced && self.synced-index >= 0) {
                         self.content-y = -clamp(
-                            self.synced-index * 42px - self.height * 0.35,
+                            self.synced-index * 42px + 21px - self.height * 0.50,
                             0px,
                             max(0px, self.content-height - self.height)
                         );
@@ -878,14 +882,14 @@ export component SidePanel inherits Rectangle {
                 changed following-active => {
                     if (self.following-active && root.lyrics-synced && self.synced-index >= 0) {
                         self.content-y = -clamp(
-                            self.synced-index * 42px - self.height * 0.35,
+                            self.synced-index * 42px + 21px - self.height * 0.50,
                             0px,
                             max(0px, self.content-height - self.height)
                         );
                     }
                 }
                 vertical-stretch: 1;
-                content-height: lyr-list.preferred-height + 40px;
+                content-height: lyr-list.preferred-height + 80px;
                 animate content-y {
                     duration: ThemeTokens.reduced-motion ? 100ms : 350ms;
                     easing: ThemeTokens.ease-out;
@@ -897,11 +901,9 @@ export component SidePanel inherits Rectangle {
                 lyr-list := VerticalLayout {
                     spacing: 6px;
                     for lyr in lyrics-lines: Rectangle {
-                        min-height: 32px;
-                        border-radius: ThemeTokens.radius-sm;
-                        background: (lyrics-synced && lyr.is-active)
-                            ? ThemeTokens.glass-bg-elevated
-                            : (lt.has-hover ? ThemeTokens.glass-bg : transparent);
+                        property <bool> is-interlude: lyr.text == "• • •";
+                        min-height: is-interlude ? 18px : 34px;
+                        background: transparent;
                         lt := TouchArea {
                             mouse-cursor: (lyrics-synced && lyr.has-timestamp) ? pointer : default;
                             clicked => {
@@ -912,19 +914,20 @@ export component SidePanel inherits Rectangle {
                             }
                         }
                         HorizontalLayout {
-                            padding-left: 10px;
-                            padding-right: 10px;
-                            padding-top: 6px;
-                            padding-bottom: 6px;
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            padding-top: 5px;
+                            padding-bottom: 5px;
                             Text {
                                 text: lyr.text;
-                                font-size: (lyrics-synced && lyr.is-active)
-                                    ? max(16px, (root.lyrics-font-size - 5.0) * 1px)
-                                    : max(14px, (root.lyrics-font-size - 8.0) * 1px);
-                                font-weight: (lyrics-synced && lyr.is-active) ? 700 : 400;
-                                color: (lyrics-synced && lyr.is-active) ? #FFFFFF : ThemeTokens.text-secondary;
-                                opacity: (!lyrics-synced || lyr.is-active) ? 1.0 : 0.65;
+                                font-size: max(15px, (root.lyrics-font-size - 6.0) * 1px);
+                                font-weight: (!is-interlude && lyrics-synced && lyr.is-active) ? 700 : 500;
+                                color: (!is-interlude && lyrics-synced && lyr.is-active) ? #FFFFFF : ThemeTokens.text-secondary;
+                                opacity: is-interlude
+                                    ? (lyr.is-active ? 0.65 : 0.18)
+                                    : ((!lyrics-synced || lyr.is-active) ? 1.0 : 0.50);
                                 wrap: word-wrap;
+                                animate opacity, color { duration: 300ms; easing: ThemeTokens.ease-out; }
                             }
                         }
                     }

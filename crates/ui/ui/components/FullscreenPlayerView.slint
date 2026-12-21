@@ -614,7 +614,7 @@ export component FullscreenPlayerView inherits Rectangle {
                         changed synced-index => {
                             if (!root.user-scrolling && root.lyrics-synced && self.synced-index >= 0) {
                                 self.content-y = -clamp(
-                                    self.synced-index * 62px - self.height * 0.36,
+                                    self.synced-index * 66px + 33px - self.height * 0.50,
                                     0px,
                                     max(0px, self.content-height - self.height)
                                 );
@@ -623,7 +623,7 @@ export component FullscreenPlayerView inherits Rectangle {
                         changed following-active => {
                             if (self.following-active && root.lyrics-synced && self.synced-index >= 0) {
                                 self.content-y = -clamp(
-                                    self.synced-index * 62px - self.height * 0.36,
+                                    self.synced-index * 66px + 33px - self.height * 0.50,
                                     0px,
                                     max(0px, self.content-height - self.height)
                                 );
@@ -667,10 +667,9 @@ export component FullscreenPlayerView inherits Rectangle {
                                 property <bool> show-row: !is-interlude || (root.lyrics-synced && dist == 0);
                                 height: show-row ? max(46px, lyr-line-txt.preferred-height + 14px) : 0px;
                                 clip: true;
-                                border-radius: ThemeTokens.radius-md;
-                                background: show-row && l-ta.has-hover ? ThemeTokens.glass-bg : transparent;
+                                background: transparent;
                                 opacity: show-row ? 1.0 : 0.0;
-                                animate height, opacity, background { duration: 300ms; easing: ThemeTokens.ease-out; }
+                                animate height, opacity { duration: 300ms; easing: ThemeTokens.ease-out; }
                                 l-ta := TouchArea {
                                     mouse-cursor: (root.lyrics-synced && line.has-timestamp) ? pointer : default;
                                     clicked => {
@@ -681,26 +680,25 @@ export component FullscreenPlayerView inherits Rectangle {
                                     }
                                 }
                                 HorizontalLayout {
-                                    padding-left: 12px;
+                                    padding-left: (root.lyrics-synced && dist == 0 && !is-interlude) ? 18px : 12px;
                                     padding-right: 12px;
                                     padding-top: 6px;
                                     padding-bottom: 6px;
+                                    animate padding-left { duration: 300ms; easing: ThemeTokens.ease-out; }
                                     lyr-line-txt := Text {
                                         width: 100%;
                                         text: is-interlude ? "•  •  •" : line.text;
-                                        font-size: !root.lyrics-synced
-                                            ? clamp((root.lyrics-font-size + 6.0) * 1px, 24px, 34px)
-                                            : (dist == 0
-                                                ? clamp((root.lyrics-font-size + 20.0) * 1px, 36px, 48px)
-                                                : clamp((root.lyrics-font-size + 6.0) * 1px, 24px, 32px));
-                                        font-weight: (root.lyrics-synced && dist == 0) ? 700 : 600;
-                                        color: (root.lyrics-synced && dist == 0) ? #FFFFFF : ThemeTokens.text-secondary;
-                                        opacity: !root.lyrics-synced
-                                            ? 0.85
-                                            : (dist == 0 ? 1.0 : (dist == 1 ? 0.55 : (dist == 2 ? 0.35 : 0.22)));
+                                        font-size: clamp((root.lyrics-font-size + 14.0) * 1px, 28px, 40px);
+                                        font-weight: 700;
+                                        color: (root.lyrics-synced && dist == 0 && !is-interlude) ? #FFFFFF : ThemeTokens.text-secondary;
+                                        opacity: is-interlude
+                                            ? (dist == 0 ? 0.65 : 0.0)
+                                            : (!root.lyrics-synced
+                                                ? 0.85
+                                                : (dist == 0 ? 1.0 : (dist == 1 ? 0.52 : (dist == 2 ? 0.34 : 0.20))));
                                         wrap: word-wrap;
                                         horizontal-alignment: left;
-                                        animate font-size, opacity, color {
+                                        animate opacity, color {
                                             duration: 300ms;
                                             easing: ThemeTokens.ease-out;
                                         }
@@ -725,11 +723,13 @@ export component FullscreenPlayerView inherits Rectangle {
                         alignment: end;
                         spacing: 6px;
 
-                        if root.user-scrolling && root.lyrics-synced: Rectangle {
+                        if root.lyrics-synced: Rectangle {
                             width: 82px;
                             height: 26px;
                             border-radius: ThemeTokens.radius-pill;
-                            background: ThemeTokens.accent;
+                            background: root.user-scrolling ? ThemeTokens.accent : ThemeTokens.glass-bg;
+                            border-width: 1px;
+                            border-color: root.user-scrolling ? ThemeTokens.accent : ThemeTokens.glass-border;
                             flw-ta := TouchArea {
                                 mouse-cursor: pointer;
                                 clicked => {
@@ -738,10 +738,10 @@ export component FullscreenPlayerView inherits Rectangle {
                             }
                             Text {
                                 width: 100%; height: 100%;
-                                text: "Ikuti Lirik";
+                                text: "Ikuti lirik";
                                 font-size: 10px;
                                 font-weight: 700;
-                                color: #FFFFFF;
+                                color: root.user-scrolling ? #FFFFFF : ThemeTokens.text-secondary;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
                             }

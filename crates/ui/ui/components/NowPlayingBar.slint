@@ -86,6 +86,7 @@ export component NowPlayingBar inherits Rectangle {
     in property <string> track-subtitle: "Pilih lagu untuk diputar";
     in property <string> quality-badge: "";
     in property <bool> is-playing: false;
+    in property <bool> is-resolving: false;
     in property <bool> shuffle-enabled: false;
     in property <int> repeat-mode: 0; // 0=Mati, 1=Semua, 2=Satu
     in property <float> progress: 0.0;
@@ -279,6 +280,8 @@ export component NowPlayingBar inherits Rectangle {
                     icon-path: root.is-playing ? IconPaths.pause : IconPaths.play;
                     icon-size: 18px;
                     primary: true;
+                    opacity: root.is-resolving ? 0.65 : 1.0;
+                    animate opacity { duration: 180ms; }
                     clicked => { root.toggle-play(); }
                 }
                 DockIconButton {

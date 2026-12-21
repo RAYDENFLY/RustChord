@@ -1,4 +1,5 @@
 use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -7,7 +8,7 @@ use discord_rich_presence::{
     activity::{Activity, ActivityType, Assets, Button, Timestamps},
 };
 
-/// Public Discord Application ID (non-secret; replace with your Discord Developer Portal App ID).
+/// Public Discord Application ID (17-20 digit numeric ID from Discord Developer Portal).
 pub const DEFAULT_DISCORD_APP_ID: &str = "1321000000000000000";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,22 +54,30 @@ impl Default for DiscordPresenceConfig {
 enum WorkerMsg {
     UpdateConfig(DiscordPresenceConfig),
     UpdateActivity(Option<DiscordActivity>),
+    ReconnectNow,
     Shutdown,
 }
 
 /// Non-blocking Discord Rich Presence manager running on a dedicated IPC thread.
 pub struct DiscordPresenceManager {
     tx: Sender<WorkerMsg>,
+    status_text: Arc<Mutex<String>>,
 }
 
 impl DiscordPresenceManager {
     pub fn spawn(initial_cfg: DiscordPresenceConfig) -> Self {
         let (tx, rx) = mpsc::channel::<WorkerMsg>();
+        let status_text = Arc::new(Mutex::new(if initial_cfg.enabled {
+            "Menghubungkan ke Discord desktop...".to_string()
+        } else {
+            "Nonaktif".to_string()
+        }));
+        let st_clone = Arc::clone(&status_text);
         thread::Builder::new()
             .name("rustcord-discord-rpc".to_string())
-            .spawn(move || discord_worker_loop(initial_cfg, rx))
+            .spawn(move || discord_worker_loop(initial_cfg, rx, st_clone))
             .ok();
-        Self { tx }
+        Self { tx, status_text }
     }
 
     pub fn update_config(&self, cfg: DiscordPresenceConfig) {
@@ -77,6 +86,17 @@ impl DiscordPresenceManager {
 
     pub fn update_activity(&self, activity: Option<DiscordActivity>) {
         let _ = self.tx.send(WorkerMsg::UpdateActivity(activity));
+    }
+
+    pub fn reconnect(&self) {
+        let _ = self.tx.send(WorkerMsg::ReconnectNow);
+    }
+
+    pub fn status_text(&self) -> String {
+        self.status_text
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| "Status tidak tersedia".to_string())
     }
 
     pub fn shutdown(&self) {
@@ -93,7 +113,70 @@ fn effective_app_id(raw: &str) -> &str {
     }
 }
 
-fn discord_worker_loop(mut cfg: DiscordPresenceConfig, rx: mpsc::Receiver<WorkerMsg>) {
+fn is_valid_app_id(app_id: &str) -> bool {
+    let len = app_id.len();
+    (17..=20).contains(&len) && app_id.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn truncate_discord_field(s: &str, max_chars: usize) -> String {
+    let trimmed = s.trim();
+    if trimmed.chars().count() <= max_chars {
+        trimmed.to_string()
+    } else {
+        let mut out: String = trimmed.chars().take(max_chars.saturating_sub(1)).collect();
+        out.push('…');
+        out
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn diagnose_discord_pipes() -> &'static str {
+    let mut saw_permission_denied = false;
+    let mut saw_any_pipe = false;
+    for i in 0..10 {
+        let path = format!(r"\\.\pipe\discord-ipc-{i}");
+        match std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+        {
+            Ok(_) => {
+                saw_any_pipe = true;
+                break;
+            }
+            Err(err) => {
+                if err.kind() == std::io::ErrorKind::PermissionDenied {
+                    saw_permission_denied = true;
+                    saw_any_pipe = true;
+                }
+            }
+        }
+    }
+    if saw_permission_denied {
+        "Beda hak akses (jalankan RustCord & Discord di level yang sama)"
+    } else if !saw_any_pipe {
+        "Discord tidak terdeteksi (pastikan Discord desktop berjalan)"
+    } else {
+        "Gagal terhubung ke pipe IPC Discord"
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn diagnose_discord_pipes() -> &'static str {
+    "Discord tidak terdeteksi"
+}
+
+fn set_status(status: &Arc<Mutex<String>>, msg: &str) {
+    if let Ok(mut guard) = status.lock() {
+        *guard = msg.to_string();
+    }
+}
+
+fn discord_worker_loop(
+    mut cfg: DiscordPresenceConfig,
+    rx: mpsc::Receiver<WorkerMsg>,
+    status: Arc<Mutex<String>>,
+) {
     let mut client: Option<DiscordIpcClient> = None;
     let mut connected = false;
     let mut current_activity: Option<DiscordActivity> = None;
@@ -121,11 +204,25 @@ fn discord_worker_loop(mut cfg: DiscordPresenceConfig, rx: mpsc::Receiver<Worker
                     }
                     client = None;
                     connected = false;
+                    if !cfg.enabled {
+                        set_status(&status, "Nonaktif");
+                    } else {
+                        last_reconnect_attempt = Instant::now() - Duration::from_secs(30);
+                    }
                 }
                 dirty = true;
             }
             Ok(WorkerMsg::UpdateActivity(act)) => {
                 current_activity = act;
+                dirty = true;
+            }
+            Ok(WorkerMsg::ReconnectNow) => {
+                if connected && let Some(ref mut c) = client {
+                    let _ = c.close();
+                }
+                client = None;
+                connected = false;
+                last_reconnect_attempt = Instant::now() - Duration::from_secs(30);
                 dirty = true;
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -136,14 +233,32 @@ fn discord_worker_loop(mut cfg: DiscordPresenceConfig, rx: mpsc::Receiver<Worker
             continue;
         }
 
-        if !connected && last_reconnect_attempt.elapsed() >= Duration::from_secs(12) {
+        if !connected && last_reconnect_attempt.elapsed() >= Duration::from_secs(10) {
             last_reconnect_attempt = Instant::now();
             let app_id = effective_app_id(&cfg.app_id);
+            if !is_valid_app_id(app_id) {
+                tracing::warn!(target: "rustcord::discord", app_id = %app_id, "Invalid Discord Application ID");
+                set_status(
+                    &status,
+                    "Application ID tidak valid (harus 17-20 digit angka)",
+                );
+                continue;
+            }
             let mut new_client = DiscordIpcClient::new(app_id);
-            if new_client.connect().is_ok() {
-                client = Some(new_client);
-                connected = true;
-                dirty = true;
+            match new_client.connect() {
+                Ok(()) => {
+                    tracing::info!(target: "rustcord::discord", app_id = %app_id, "Connected to Discord IPC");
+                    set_status(&status, "Tersambung");
+                    client = Some(new_client);
+                    connected = true;
+                    dirty = true;
+                    last_sent = Instant::now() - Duration::from_secs(10);
+                }
+                Err(err) => {
+                    let diag = diagnose_discord_pipes();
+                    tracing::warn!(target: "rustcord::discord", error = %err, diagnosis = %diag, "Discord IPC connect failed");
+                    set_status(&status, diag);
+                }
             }
         }
 
@@ -152,19 +267,26 @@ fn discord_worker_loop(mut cfg: DiscordPresenceConfig, rx: mpsc::Receiver<Worker
             && last_sent.elapsed() >= Duration::from_secs(5)
             && let Some(ref mut c) = client
         {
-            let ok = match &current_activity {
+            let res = match &current_activity {
                 Some(act) if !(cfg.hide_when_paused && !act.is_playing) => {
-                    send_discord_activity(c, &cfg, act).is_ok()
+                    send_discord_activity(c, &cfg, act)
                 }
-                _ => c.clear_activity().is_ok(),
+                _ => c
+                    .clear_activity()
+                    .map_err(|e| Box::new(e) as Box<dyn std::error::Error>),
             };
-            if ok {
-                last_sent = Instant::now();
-                dirty = false;
-            } else {
-                let _ = c.close();
-                client = None;
-                connected = false;
+            match res {
+                Ok(()) => {
+                    last_sent = Instant::now();
+                    dirty = false;
+                }
+                Err(err) => {
+                    tracing::warn!(target: "rustcord::discord", error = %err, "Discord set_activity failed");
+                    let _ = c.close();
+                    client = None;
+                    connected = false;
+                    set_status(&status, "Terputus, mencoba ulang...");
+                }
             }
         }
     }
@@ -178,15 +300,15 @@ fn send_discord_activity(
     let details = if cfg.privacy_hide_details {
         "Listening to music".to_string()
     } else {
-        act.title.clone()
+        truncate_discord_field(&act.title, 128)
     };
 
     let state = if cfg.privacy_hide_details {
-        "RustChord".to_string()
+        "RustCord".to_string()
     } else if act.is_playing {
-        act.artist.clone()
+        truncate_discord_field(&act.artist, 128)
     } else {
-        format!("Dijeda · {}", act.artist)
+        truncate_discord_field(&format!("Dijeda · {}", act.artist), 128)
     };
 
     let large_image_url = if cfg.show_cover && !cfg.privacy_hide_details {
@@ -199,9 +321,9 @@ fn send_discord_activity(
 
     let large_key = large_image_url.unwrap_or("rustcord_icon");
     let large_text = if cfg.privacy_hide_details || act.album.trim().is_empty() {
-        "RustChord".to_string()
+        "RustCord".to_string()
     } else {
-        act.album.clone()
+        truncate_discord_field(&act.album, 128)
     };
 
     let mut payload = Activity::new()
@@ -228,7 +350,9 @@ fn send_discord_activity(
         .filter(|id| !id.trim().is_empty())
         .map(|id| format!("https://music.youtube.com/watch?v={id}"));
 
-    if let Some(ref url) = watch_url {
+    if let Some(ref url) = watch_url
+        && url.starts_with("https://")
+    {
         payload = payload.buttons(vec![Button::new("Dengarkan di YouTube Music", url)]);
     }
 
@@ -258,7 +382,11 @@ impl DiscordRpcClient {
         if !self.cfg.enabled || self.cfg.app_id.trim().is_empty() {
             return DiscordStatus::Disabled;
         }
-        let mut client = DiscordIpcClient::new(effective_app_id(&self.cfg.app_id));
+        let app_id = effective_app_id(&self.cfg.app_id);
+        if !is_valid_app_id(app_id) {
+            return DiscordStatus::Disconnected;
+        }
+        let mut client = DiscordIpcClient::new(app_id);
         if client.connect().is_err() {
             return DiscordStatus::Disconnected;
         }

@@ -118,6 +118,7 @@ export component MainWindow inherits Window {
     in-out property <EqUiModel> eq;
     in-out property <[EqBandUiItem]> eq-bands;
     in-out property <bool> is-playing: false;
+    in-out property <bool> is-resolving: false;
     in-out property <bool> shuffle-enabled: false;
     in-out property <int> repeat-mode: 0;
     in-out property <float> progress: 0.0;
@@ -137,6 +138,7 @@ export component MainWindow inherits Window {
     callback toggle-discord-rpc();
     callback toggle-discord-show-cover();
     callback toggle-discord-hide-when-paused();
+    callback reconnect-discord();
     callback toggle-theme();
     callback toggle-panel(string);
     callback close-panel();
@@ -660,6 +662,7 @@ export component MainWindow inherits Window {
                             toggle-discord-rpc => { root.toggle-discord-rpc(); }
                             toggle-discord-show-cover => { root.toggle-discord-show-cover(); }
                             toggle-discord-hide-when-paused => { root.toggle-discord-hide-when-paused(); }
+                            reconnect-discord => { root.reconnect-discord(); }
                         home-subtab <=> root.home-subtab;
                         search-query <=> root.search-query;
                         search-loading: root.search-loading;
@@ -903,6 +906,7 @@ export component MainWindow inherits Window {
                         track-subtitle: root.track-subtitle;
                         quality-badge: root.track-details.resolved-quality;
                         is-playing: root.is-playing;
+                        is-resolving: root.is-resolving;
                         shuffle-enabled: root.shuffle-enabled;
                         repeat-mode: root.repeat-mode;
                         progress: root.progress;

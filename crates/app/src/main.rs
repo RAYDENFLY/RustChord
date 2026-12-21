@@ -146,6 +146,8 @@ struct AppController {
     dsp: DspConfig,
     autoeq_status: String,
     resolve_cancel: Option<CancellationToken>,
+    resolve_generation: u64,
+    consecutive_resolve_failures: u8,
     auto_advancing: bool,
     sources: SourceManager,
     runtime: Arc<Runtime>,
@@ -241,6 +243,8 @@ impl AppController {
             dsp,
             autoeq_status: String::new(),
             resolve_cancel: None,
+            resolve_generation: 0,
+            consecutive_resolve_failures: 0,
             auto_advancing: false,
             sources,
             runtime,
@@ -512,6 +516,10 @@ fn sync_playback_to_ui(window: &MainWindow, controller: &AppController) {
 
     let pb_snap = controller.playback_ctrl.snapshot();
     sync_discord_presence(controller, &pb_snap);
+    let discord_status = controller.discord_rpc.status_text();
+    if window.get_discord_status_text().as_str() != discord_status {
+        window.set_discord_status_text(SharedString::from(discord_status));
+    }
     let mode = if controller.settings.audio.bit_perfect_exclusive {
         OutputMode::Exclusive
     } else {
@@ -833,13 +841,30 @@ fn sync_active_lyric(win: &MainWindow, mini: Option<&MiniPlayerWindow>, elapsed_
     let mut active_idx: i32 = -1;
     let mut active_text = String::new();
     if let Some(vm) = model.as_any().downcast_ref::<VecModel<LyricLineUiItem>>() {
-        for i in 0..vm.row_count() {
-            if let Some(row) = vm.row_data(i)
-                && row.has_timestamp
-                && row.start_secs <= elapsed_secs + 0.15
-            {
-                active_idx = i as i32;
-                active_text = row.text.to_string();
+        let count = vm.row_count();
+        if count > 0 && win.get_lyrics_synced() {
+            // Binary search: last line with start_secs <= elapsed_secs + 0.15
+            let target = elapsed_secs + 0.15;
+            let mut lo = 0usize;
+            let mut hi = count;
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                if let Some(row) = vm.row_data(mid) {
+                    if row.has_timestamp && row.start_secs <= target {
+                        lo = mid + 1;
+                    } else {
+                        hi = mid;
+                    }
+                } else {
+                    break;
+                }
+            }
+            if lo > 0 {
+                let idx = lo - 1;
+                active_idx = idx as i32;
+                if let Some(row) = vm.row_data(idx) {
+                    active_text = row.text.to_string();
+                }
             }
         }
         if win.get_active_lyric_index() != active_idx {
@@ -1964,7 +1989,7 @@ fn spawn_home_feed_load(
                 tracks: db_playlist_tracks,
             });
         }
-        if raw_shelves.len() < 2
+        if raw_shelves.len() < 3
             && let Ok(hits_page) = client
                 .search(
                     "top music",
@@ -1982,6 +2007,27 @@ fn spawn_home_feed_load(
                     title: "Pilihan Populer".to_string(),
                     category: "music".to_string(),
                     tracks: pop_tracks,
+                });
+            }
+        }
+        if raw_shelves.len() < 3
+            && let Ok(chill_page) = client
+                .search(
+                    "indonesian hits",
+                    Some(bitchord_streaming::youtube::SearchFilter::Songs),
+                    CancellationToken::new(),
+                )
+                .await
+        {
+            let mut id_tracks = Vec::new();
+            for trk in chill_page.tracks {
+                push_unique_yt_track(&mut id_tracks, trk, "Hits Indonesia");
+            }
+            if !id_tracks.is_empty() {
+                raw_shelves.push(HomeShelfData {
+                    title: "Hits Indonesia".to_string(),
+                    category: "music".to_string(),
+                    tracks: id_tracks,
                 });
             }
         }
@@ -2435,7 +2481,22 @@ fn spawn_resolve_and_play(
     cancel: CancellationToken,
     ctrl_arc: Arc<Mutex<AppController>>,
 ) {
+    let generation = if let Ok(mut st) = ctrl_arc.lock() {
+        st.resolve_generation = st.resolve_generation.wrapping_add(1);
+        st.resolve_generation
+    } else {
+        0
+    };
+    tracing::info!(
+        target: "rustcord::playback",
+        gen = generation,
+        title = %track.title,
+        artist = %track.artist,
+        track_id = %track.track_id,
+        "[PLAYBACK] Starting track resolve"
+    );
     if let Some(win) = weak_ui.upgrade() {
+        win.set_is_resolving(true);
         win.set_track_title(SharedString::from(&track.title));
         win.set_track_subtitle(SharedString::from(format!(
             "{} · Menyiapkan stream...",
@@ -2543,22 +2604,97 @@ fn spawn_resolve_and_play(
             target_artist: Some(track.artist.clone()),
             ..Default::default()
         };
-        let res = resolver.resolve_track(&track, &req, cancel.clone()).await;
+
+        let mut res = match tokio::time::timeout(
+            Duration::from_secs(10),
+            resolver.resolve_track(&track, &req, cancel.clone()),
+        )
+        .await
+        {
+            Ok(r) => r,
+            Err(_) => {
+                tracing::warn!(target: "rustcord::playback", gen = generation, title = %track.title, "[PLAYBACK] Resolve attempt 1 timed out (10s)");
+                Err(bitchord_streaming::SourceError::Network(
+                    "Timeout menyiapkan stream (10 detik)".to_string(),
+                ))
+            }
+        };
+
+        if res.is_err() && !cancel.is_cancelled() {
+            tracing::warn!(
+                target: "rustcord::playback",
+                gen = generation,
+                title = %track.title,
+                error = ?res.as_ref().err(),
+                "[PLAYBACK] Resolve attempt 1 failed; retrying once"
+            );
+            res = match tokio::time::timeout(
+                Duration::from_secs(10),
+                resolver.resolve_track(&track, &req, cancel.clone()),
+            )
+            .await
+            {
+                Ok(r) => r,
+                Err(_) => Err(bitchord_streaming::SourceError::Network(
+                    "Timeout menyiapkan stream pada percobaan ulang".to_string(),
+                )),
+            };
+        }
+
         if cancel.is_cancelled() {
+            tracing::debug!(target: "rustcord::playback", gen = generation, "[PLAYBACK] Cancelled before dispatch");
             return;
         }
+        let still_current = ctrl_arc
+            .lock()
+            .map(|st| st.resolve_generation == generation)
+            .unwrap_or(false);
+        if !still_current {
+            tracing::debug!(target: "rustcord::playback", gen = generation, "[PLAYBACK] Stale generation ignored");
+            return;
+        }
+
         if let Ok(ref stream) = res {
+            tracing::info!(
+                target: "rustcord::playback",
+                gen = generation,
+                title = %track.title,
+                "[PLAYBACK] Stream resolved; dispatching LoadTrack + Play"
+            );
             pb_ctrl.send(PlaybackEngineCommand::LoadTrack {
                 track: Box::new(track.clone()),
                 stream: Box::new(stream.clone()),
             });
             pb_ctrl.send(PlaybackEngineCommand::Play);
+        } else {
+            tracing::error!(
+                target: "rustcord::playback",
+                gen = generation,
+                title = %track.title,
+                error = ?res.as_ref().err(),
+                "[PLAYBACK] Resolve failed after retry"
+            );
         }
+
         let _ = slint::invoke_from_event_loop(move || {
+            let mut should_skip_next = false;
             if let Ok(mut state) = ctrl_arc.lock() {
+                if state.resolve_generation != generation {
+                    return;
+                }
                 state.auto_advancing = false;
+                if res.is_ok() {
+                    state.consecutive_resolve_failures = 0;
+                } else {
+                    state.consecutive_resolve_failures =
+                        state.consecutive_resolve_failures.saturating_add(1);
+                    if state.consecutive_resolve_failures <= 3 {
+                        should_skip_next = true;
+                    }
+                }
             }
             if let Some(win) = weak_ui.upgrade() {
+                win.set_is_resolving(false);
                 let details = build_track_details(&track, QualityTier::Lossless, res.as_ref());
                 win.set_track_details(details);
                 match &res {
@@ -2573,6 +2709,17 @@ fn spawn_resolve_and_play(
                             "{} · {err}",
                             track.artist
                         )));
+                        trigger_toast(
+                            &win,
+                            &if should_skip_next {
+                                "Gagal memutar lagu, melewati ke berikutnya...".to_string()
+                            } else {
+                                format!("Gagal memutar: {err}")
+                            },
+                        );
+                        if should_skip_next {
+                            win.invoke_next_track();
+                        }
                     }
                 }
             }
@@ -2621,6 +2768,10 @@ fn sync_audio_devices_to_ui(window: &MainWindow, controller: &AppController) {
 fn sync_eq_to_ui(window: &MainWindow, controller: &AppController) {
     let pb_snap = controller.playback_ctrl.snapshot();
     sync_discord_presence(controller, &pb_snap);
+    let discord_status = controller.discord_rpc.status_text();
+    if window.get_discord_status_text().as_str() != discord_status {
+        window.set_discord_status_text(SharedString::from(discord_status));
+    }
     let sample_rate = pb_snap
         .source_format
         .as_ref()
@@ -2778,13 +2929,7 @@ fn sync_discord_settings_to_ui(window: &MainWindow, controller: &AppController) 
     window.set_discord_rpc_enabled(controller.settings.integrations.discord_rpc_enabled);
     window.set_discord_show_cover(controller.settings.integrations.discord_show_cover);
     window.set_discord_hide_when_paused(controller.settings.integrations.discord_hide_when_paused);
-    window.set_discord_status_text(SharedString::from(
-        if controller.settings.integrations.discord_rpc_enabled {
-            "Aktif (IPC lokal otomatis, tanpa login)"
-        } else {
-            "Nonaktif"
-        },
-    ));
+    window.set_discord_status_text(SharedString::from(controller.discord_rpc.status_text()));
 }
 
 fn sync_search_history_to_ui(window: &MainWindow, controller: &AppController) {
@@ -4541,10 +4686,60 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak = window.as_weak();
         let ctrl = Arc::clone(&controller);
         window.on_toggle_play(move || {
-            let state = ctrl.lock().unwrap();
-            state.playback.dispatch(PlaybackCommand::TogglePlayPause);
-            if let Some(win) = weak.upgrade() {
-                sync_playback_to_ui(&win, &state);
+            let re_resolve = {
+                let mut state = ctrl.lock().unwrap();
+                let pb_snap = state.playback_ctrl.snapshot();
+                let needs_reload = matches!(
+                    pb_snap.state,
+                    PlaybackState::Idle | PlaybackState::Ended | PlaybackState::Error(_)
+                ) || pb_snap.current_track.is_none();
+                if needs_reload {
+                    let cur_track = state
+                        .playback_ctrl
+                        .queue()
+                        .lock()
+                        .ok()
+                        .and_then(|q| q.current().cloned());
+                    if let Some(trk) = cur_track {
+                        state.consecutive_resolve_failures = 0;
+                        if let Some(prev_c) = state.resolve_cancel.take() {
+                            prev_c.cancel();
+                        }
+                        let cancel = CancellationToken::new();
+                        state.resolve_cancel = Some(cancel.clone());
+                        Some((
+                            trk,
+                            Arc::clone(&state.sources.resolver),
+                            Arc::clone(&state.runtime),
+                            Arc::clone(&state.playback_ctrl),
+                            cancel,
+                        ))
+                    } else {
+                        state.playback.dispatch(PlaybackCommand::TogglePlayPause);
+                        if let Some(win) = weak.upgrade() {
+                            sync_playback_to_ui(&win, &state);
+                        }
+                        None
+                    }
+                } else {
+                    state.playback.dispatch(PlaybackCommand::TogglePlayPause);
+                    if let Some(win) = weak.upgrade() {
+                        sync_playback_to_ui(&win, &state);
+                    }
+                    None
+                }
+            };
+            if let Some((trk, resolver, rt, pb_ctrl, cancel)) = re_resolve {
+                tracing::info!(target: "rustcord::playback", title = %trk.title, "[PLAYBACK] Play recovery re-resolving current queue track");
+                spawn_resolve_and_play(
+                    trk,
+                    resolver,
+                    rt,
+                    pb_ctrl,
+                    weak.clone(),
+                    cancel,
+                    Arc::clone(&ctrl),
+                );
             }
         });
     }
@@ -4622,9 +4817,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     (None, false)
                 };
                 let Some(track) = next_track else {
+                    tracing::info!(target: "rustcord::playback", "[PLAYBACK] Next requested at end of queue");
                     state.playback.dispatch(PlaybackCommand::NextTrack);
+                    if let Some(win) = weak.upgrade() {
+                        trigger_toast(&win, "Antrean selesai");
+                    }
                     return;
                 };
+                tracing::info!(target: "rustcord::playback", next_title = %track.title, "[PLAYBACK] Next track selected");
                 if let Some(prev_c) = state.resolve_cancel.take() {
                     prev_c.cancel();
                 }
@@ -5228,6 +5428,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_reconnect_discord(move || {
+            let state = ctrl.lock().unwrap();
+            state.discord_rpc.reconnect();
+            if let Some(win) = weak.upgrade() {
+                sync_discord_settings_to_ui(&win, &state);
+                trigger_toast(&win, "Mencoba menyambungkan ulang Discord...");
+            }
+        });
+    }
+
+    {
         let ctrl = Arc::clone(&controller);
         window.on_seek_lyric(move |secs| {
             ctrl.lock()
@@ -5385,26 +5598,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     m.borrow_mut().mini_ui = Some(mini.as_weak());
                 });
 
-                let c1 = Arc::clone(&ctrl);
+                let wm1 = weak_main.clone();
                 mini.on_toggle_play(move || {
-                    c1.lock()
-                        .unwrap()
-                        .playback
-                        .dispatch(PlaybackCommand::TogglePlayPause);
+                    if let Some(win) = wm1.upgrade() {
+                        win.invoke_toggle_play();
+                    }
                 });
-                let c2 = Arc::clone(&ctrl);
+                let wm2 = weak_main.clone();
                 mini.on_previous_track(move || {
-                    c2.lock()
-                        .unwrap()
-                        .playback
-                        .dispatch(PlaybackCommand::PreviousTrack);
+                    if let Some(win) = wm2.upgrade() {
+                        win.invoke_previous_track();
+                    }
                 });
-                let c3 = Arc::clone(&ctrl);
+                let wm3 = weak_main.clone();
                 mini.on_next_track(move || {
-                    c3.lock()
-                        .unwrap()
-                        .playback
-                        .dispatch(PlaybackCommand::NextTrack);
+                    if let Some(win) = wm3.upgrade() {
+                        win.invoke_next_track();
+                    }
                 });
                 let c_seek = Arc::clone(&ctrl);
                 mini.on_seek_requested(move |ratio| {
@@ -5514,7 +5724,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    info!("BitChord Desktop Stage 5-7 launched");
+    info!("RustCord Desktop launched");
     window.run()?;
     Ok(())
 }
