@@ -187,22 +187,62 @@ export component MiniPlayerWindow inherits Window {
                 }
             }
 
-            // 3. Active Lyric Line (scrollable/bounded so seekbar & controls are never pushed out)
-            if root.show-lyrics && root.active-lyric-text != "": Flickable {
-                height: 44px;
-                content-width: self.width;
-                content-height: max(self.height, mini-lyr-txt.preferred-height);
+            // 3. Active Lyric Line (fixed 2-line height, two-layer crossfade 150ms out / 200ms in + 6px slide)
+            if root.show-lyrics: Rectangle {
+                property <string> watched-lyric: root.active-lyric-text;
+                property <bool> use-a: true;
+                property <string> text-a: root.active-lyric-text;
+                property <string> text-b: "";
+                height: 40px;
+                clip: true;
+                background: transparent;
 
-                mini-lyr-txt := Text {
+                changed watched-lyric => {
+                    if (self.watched-lyric != "" && self.watched-lyric != (self.use-a ? self.text-a : self.text-b)) {
+                        if (self.use-a) {
+                            self.text-b = self.watched-lyric;
+                            self.use-a = false;
+                        } else {
+                            self.text-a = self.watched-lyric;
+                            self.use-a = true;
+                        }
+                    }
+                }
+
+                Text {
+                    x: 0px;
+                    y: use-a ? 0px : 6px;
                     width: parent.width;
-                    text: root.active-lyric-text;
-                    font-size: 14px;
+                    height: parent.height;
+                    text: text-a;
+                    font-size: 13px;
                     font-weight: 700;
                     color: ThemeTokens.text-primary;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                     wrap: word-wrap;
-                    animate opacity { duration: 200ms; easing: ThemeTokens.ease-out; }
+                    overflow: elide;
+                    opacity: use-a ? 1.0 : 0.0;
+                    animate opacity { duration: use-a ? 200ms : 150ms; easing: ThemeTokens.ease-out; }
+                    animate y { duration: 200ms; easing: ThemeTokens.ease-out; }
+                }
+
+                Text {
+                    x: 0px;
+                    y: !use-a ? 0px : 6px;
+                    width: parent.width;
+                    height: parent.height;
+                    text: text-b;
+                    font-size: 13px;
+                    font-weight: 700;
+                    color: ThemeTokens.text-primary;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                    overflow: elide;
+                    opacity: !use-a ? 1.0 : 0.0;
+                    animate opacity { duration: !use-a ? 200ms : 150ms; easing: ThemeTokens.ease-out; }
+                    animate y { duration: 200ms; easing: ThemeTokens.ease-out; }
                 }
             }
 

@@ -74,6 +74,7 @@ pub mod ports {
 pub enum NavRoute {
     ListenNow,
     Browse,
+    Search,
     Radio,
     RecentlyAdded,
     Artists,
@@ -89,6 +90,7 @@ impl NavRoute {
         match self {
             Self::ListenNow => "listen-now",
             Self::Browse => "browse",
+            Self::Search => "search",
             Self::Radio => "radio",
             Self::RecentlyAdded => "recently-added",
             Self::Artists => "artists",
@@ -104,6 +106,7 @@ impl NavRoute {
         match self {
             Self::ListenNow => "Listen Now",
             Self::Browse => "Browse",
+            Self::Search => "Pencarian",
             Self::Radio => "Radio",
             Self::RecentlyAdded => "Recently Added",
             Self::Artists => "Artists",
@@ -119,6 +122,7 @@ impl NavRoute {
         match id {
             "listen-now" => Some(Self::ListenNow),
             "browse" => Some(Self::Browse),
+            "search" => Some(Self::Search),
             "radio" => Some(Self::Radio),
             "recently-added" => Some(Self::RecentlyAdded),
             "artists" => Some(Self::Artists),

@@ -208,13 +208,14 @@ component SpotifyQuickCard inherits Rectangle {
     }
 }
 
-// Spotify-style Square Cover Shelf Card (lightweight, no heavy blur per card, slide-up + fade Play button on hover)
+// Big Album / Shelf Card (lightweight, hover lift 4px, play orb at corner)
 component SpotifyShelfCard inherits Rectangle {
     in property <SearchResultItem> item;
+    in property <length> card-width: 220px;
     callback clicked();
 
-    width: 170px;
-    height: 234px;
+    width: root.card-width;
+    height: root.card-width + 58px;
     background: transparent;
 
     sc-ta := TouchArea {
@@ -227,7 +228,7 @@ component SpotifyShelfCard inherits Rectangle {
         y: sc-ta.has-hover && !ThemeTokens.reduced-motion ? -4px : 0px;
         width: parent.width;
         height: parent.height;
-        border-radius: ThemeTokens.radius-md;
+        border-radius: 16px;
         background: sc-ta.has-hover ? ThemeTokens.glass-bg-elevated : ThemeTokens.glass-bg;
         border-width: 1px;
         border-color: sc-ta.has-hover ? ThemeTokens.glass-border-hover : transparent;
@@ -243,11 +244,11 @@ component SpotifyShelfCard inherits Rectangle {
             padding: 10px;
             spacing: 10px;
 
-            // Square rounded 12px cover
+            // Square rounded 16px cover
             Rectangle {
-                width: 150px;
-                height: 150px;
-                border-radius: ThemeTokens.radius-md;
+                width: root.card-width - 20px;
+                height: root.card-width - 20px;
+                border-radius: 16px;
                 background: ThemeTokens.bg-artwork;
                 clip: true;
 
@@ -256,22 +257,23 @@ component SpotifyShelfCard inherits Rectangle {
                     height: 100%;
                     source: item.artwork;
                     image-fit: cover;
+                    image-rendering: smooth;
                 }
                 if !item.has-artwork: VectorIcon {
-                    x: 59px;
-                    y: 59px;
-                    icon-size: 36px;
+                    x: (parent.width - 44px) / 2;
+                    y: (parent.height - 44px) / 2;
+                    icon-size: 44px;
                     path-data: IconPaths.albums;
                     icon-color: ThemeTokens.text-tertiary;
                 }
 
                 // Bottom-right play orb: slide-up + fade on hover
                 Rectangle {
-                    x: parent.width - 46px;
-                    y: sc-ta.has-hover ? (parent.height - 46px) : (parent.height - 34px);
-                    width: 38px;
-                    height: 38px;
-                    border-radius: 19px;
+                    x: parent.width - 50px;
+                    y: sc-ta.has-hover ? (parent.height - 50px) : (parent.height - 38px);
+                    width: 40px;
+                    height: 40px;
+                    border-radius: 20px;
                     opacity: sc-ta.has-hover ? 1.0 : 0.0;
                     background: @linear-gradient(135deg, ThemeTokens.accent-grad-start 0%, ThemeTokens.accent-grad-end 100%);
                     drop-shadow-blur: 12px;
@@ -279,8 +281,8 @@ component SpotifyShelfCard inherits Rectangle {
                     animate y, opacity { duration: ThemeTokens.dur-ui; easing: ThemeTokens.ease-out; }
 
                     VectorIcon {
-                        x: 11px;
-                        y: 11px;
+                        x: 12px;
+                        y: 12px;
                         icon-size: 16px;
                         path-data: IconPaths.play;
                         icon-color: #FFFFFF;
@@ -292,17 +294,15 @@ component SpotifyShelfCard inherits Rectangle {
                 spacing: 3px;
                 Text {
                     text: item.title;
-                    font-size: 13px;
+                    font-size: 14px;
                     font-weight: 600;
                     color: ThemeTokens.text-primary;
                     overflow: elide;
                 }
                 Text {
-                    height: 32px;
-                    text: item.album != "" && item.album != item.title ? (item.artist + " · " + item.album) : item.artist;
+                    text: item.artist;
                     font-size: 12px;
                     color: ThemeTokens.text-secondary;
-                    wrap: word-wrap;
                     overflow: elide;
                 }
             }
@@ -317,13 +317,28 @@ component SpotifyHorizontalShelf inherits VerticalLayout {
     callback play-track(string);
     callback see-all();
 
+    property <int> visible-cards: root.width >= 1480px ? 6 : (root.width >= 1180px ? 5 : (root.width >= 880px ? 4 : 3));
+    property <length> card-gap: 16px;
+    property <length> card-w: clamp((root.width - (root.visible-cards - 1) * root.card-gap) / root.visible-cards, 160px, 270px);
+    property <length> step-stride: root.card-w + root.card-gap;
+    property <bool> shelf-scrolling: false;
+
     spacing: 12px;
+
+    shelf-idle-timer := Timer {
+        interval: 900ms;
+        running: false;
+        triggered => {
+            root.shelf-scrolling = false;
+            self.running = false;
+        }
+    }
 
     HorizontalLayout {
         alignment: space-between;
         Text {
             text: root.title;
-            font-size: 19px;
+            font-size: 20px;
             font-weight: 700;
             color: ThemeTokens.text-primary;
             vertical-alignment: center;
@@ -341,25 +356,48 @@ component SpotifyHorizontalShelf inherits VerticalLayout {
         }
     }
 
-    Rectangle {
-        height: 242px;
+    shelf-area := Rectangle {
+        height: root.card-w + 62px;
         background: transparent;
+
+        hover-ta := TouchArea {
+            scroll-event(event) => {
+                if (event.modifiers.shift || abs(event.delta-x) > abs(event.delta-y)) {
+                    let delta = abs(event.delta-x) > abs(event.delta-y) ? event.delta-x : event.delta-y;
+                    let max_scroll = max(0px, flick.content-width - flick.width);
+                    if (max_scroll > 0px) {
+                        root.shelf-scrolling = true;
+                        shelf-idle-timer.restart();
+                        flick.content-x = clamp(flick.content-x + delta, -max_scroll, 0px);
+                    }
+                    return accept;
+                }
+                reject
+            }
+        }
 
         flick := Flickable {
             x: 0px;
             y: 0px;
             width: parent.width;
             height: parent.height;
+            interactive: false;
             content-width: shelf-row.preferred-width;
             content-height: parent.height;
-            animate content-x { duration: ThemeTokens.dur-base; easing: ThemeTokens.ease-out; }
+            animate content-x {
+                duration: 350ms;
+                easing: ThemeTokens.ease-out;
+            }
 
             shelf-row := HorizontalLayout {
-                spacing: 14px;
+                spacing: root.card-gap;
                 for card[cidx] in root.items: SpotifyShelfCard {
                     property <float> enter-k: (ThemeTokens.reduced-motion || root.items.length > 30)
                         ? 1.0
                         : clamp((root.stagger-ms - min(cidx, 7) * 40.0) / 220.0, 0.0, 1.0);
+                    card-width: root.card-w;
+                    visible: (cidx * root.step-stride + flick.content-x + root.card-w >= -root.step-stride)
+                        && (cidx * root.step-stride + flick.content-x <= flick.width + root.step-stride);
                     opacity: enter-k;
                     item: card;
                     clicked => { root.play-track(card.track-key); }
@@ -367,56 +405,114 @@ component SpotifyHorizontalShelf inherits VerticalLayout {
             }
         }
 
-        // Left / Right scroll arrows (visible when shelf overflows)
-        if flick.content-x < -2px: Rectangle {
-            x: 6px;
-            y: 66px;
-            width: 34px;
-            height: 34px;
-            border-radius: 17px;
-            opacity: left-ta.has-hover ? 1.0 : 0.78;
-            background: left-ta.has-hover ? ThemeTokens.glass-bg-hover : ThemeTokens.glass-dock-bg;
+        // Left / Right page-step arrows (appear on hover, dimmed/disabled at ends)
+        if flick.content-width > flick.width: Rectangle {
+            property <bool> at-start: flick.content-x >= -2px;
+            x: 8px;
+            y: (root.card-w - 20px - 36px) / 2 + 10px;
+            width: 36px;
+            height: 36px;
+            border-radius: 18px;
+            opacity: hover-ta.has-hover ? (at-start ? 0.28 : (left-ta.has-hover ? 1.0 : 0.85)) : 0.0;
+            visible: self.opacity > 0.01;
+            background: left-ta.has-hover && !at-start ? ThemeTokens.glass-bg-hover : ThemeTokens.glass-dock-bg;
             border-width: 1px;
             border-color: ThemeTokens.glass-border-hover;
             animate opacity, background { duration: 150ms; }
             left-ta := TouchArea {
-                mouse-cursor: pointer;
+                mouse-cursor: at-start ? default : pointer;
                 clicked => {
-                    flick.content-x = min(0px, flick.content-x + 380px);
+                    if (!at-start) {
+                        root.shelf-scrolling = true;
+                        shelf-idle-timer.restart();
+                        let page_step = root.visible-cards * root.step-stride;
+                        flick.content-x = min(0px, flick.content-x + page_step);
+                    }
                 }
             }
             VectorIcon {
-                x: 9px;
-                y: 9px;
+                x: 10px;
+                y: 10px;
                 icon-size: 16px;
                 path-data: IconPaths.chevron-left;
                 icon-color: ThemeTokens.text-primary;
             }
         }
 
-        if flick.content-width > flick.width && flick.content-x > -(flick.content-width - flick.width - 2px): Rectangle {
-            x: parent.width - 40px;
-            y: 66px;
-            width: 34px;
-            height: 34px;
-            border-radius: 17px;
-            opacity: right-ta.has-hover ? 1.0 : 0.78;
-            background: right-ta.has-hover ? ThemeTokens.glass-bg-hover : ThemeTokens.glass-dock-bg;
+        if flick.content-width > flick.width: Rectangle {
+            property <bool> at-end: flick.content-x <= -(flick.content-width - flick.width - 2px);
+            x: parent.width - 44px;
+            y: (root.card-w - 20px - 36px) / 2 + 10px;
+            width: 36px;
+            height: 36px;
+            border-radius: 18px;
+            opacity: hover-ta.has-hover ? (at-end ? 0.28 : (right-ta.has-hover ? 1.0 : 0.85)) : 0.0;
+            visible: self.opacity > 0.01;
+            background: right-ta.has-hover && !at-end ? ThemeTokens.glass-bg-hover : ThemeTokens.glass-dock-bg;
             border-width: 1px;
             border-color: ThemeTokens.glass-border-hover;
             animate opacity, background { duration: 150ms; }
             right-ta := TouchArea {
-                mouse-cursor: pointer;
+                mouse-cursor: at-end ? default : pointer;
                 clicked => {
-                    flick.content-x = max(-(flick.content-width - flick.width), flick.content-x - 380px);
+                    if (!at-end) {
+                        root.shelf-scrolling = true;
+                        shelf-idle-timer.restart();
+                        let page_step = root.visible-cards * root.step-stride;
+                        flick.content-x = max(-(flick.content-width - flick.width), flick.content-x - page_step);
+                    }
                 }
             }
             VectorIcon {
-                x: 9px;
-                y: 9px;
+                x: 10px;
+                y: 10px;
                 icon-size: 16px;
                 path-data: IconPaths.chevron-right;
                 icon-color: ThemeTokens.text-primary;
+            }
+        }
+    }
+
+    // Thin draggable horizontal glass slider synced with shelf scroll
+    if flick.content-width > flick.width: Rectangle {
+        property <length> max-scroll: max(1px, flick.content-width - flick.width);
+        property <length> thumb-w: clamp(self.width * (flick.width / flick.content-width), 44px, self.width);
+        property <float> ratio: clamp(-flick.content-x / max-scroll, 0.0, 1.0);
+        height: 12px;
+        background: transparent;
+        opacity: (hover-ta.has-hover || slider-ta.has-hover || slider-ta.pressed || root.shelf-scrolling) ? 1.0 : 0.35;
+        animate opacity { duration: 180ms; easing: ThemeTokens.ease-out; }
+
+        Rectangle {
+            y: 4px;
+            width: 100%;
+            height: 4px;
+            border-radius: 2px;
+            background: ThemeTokens.track-bg;
+
+            Rectangle {
+                x: (parent.width - thumb-w) * ratio;
+                y: 0px;
+                width: thumb-w;
+                height: 4px;
+                border-radius: 2px;
+                background: (slider-ta.has-hover || slider-ta.pressed) ? ThemeTokens.text-primary : ThemeTokens.glass-border-hover;
+            }
+        }
+
+        slider-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                if (self.width > thumb-w) {
+                    let r = clamp((self.mouse-x - thumb-w / 2) / (self.width - thumb-w), 0.0, 1.0);
+                    flick.content-x = -max-scroll * r;
+                }
+            }
+            moved => {
+                if (self.pressed && self.width > thumb-w) {
+                    let r = clamp((self.mouse-x - thumb-w / 2) / (self.width - thumb-w), 0.0, 1.0);
+                    flick.content-x = -max-scroll * r;
+                }
             }
         }
     }
@@ -544,12 +640,13 @@ component ArtistHeroSection inherits Rectangle {
     border-color: ThemeTokens.glass-border;
     clip: true;
 
-    // Full-bleed HD grayscale hero artwork (falling back to item artwork while HD loads)
-    if has-hero-artwork || hero-item.has-artwork: Image {
+    // Full-bleed HD grayscale hero artwork (never upscale low-res thumbnails)
+    if has-hero-artwork: Image {
         width: 100%;
         height: 100%;
-        source: has-hero-artwork ? root.hero-artwork : hero-item.artwork;
+        source: root.hero-artwork;
         image-fit: cover;
+        image-rendering: smooth;
         opacity: 0.78;
     }
 
@@ -557,7 +654,33 @@ component ArtistHeroSection inherits Rectangle {
     Rectangle {
         width: 100%;
         height: 100%;
-        background: @linear-gradient(180deg, #0A040644 0%, #0A0406AA 55%, #080203EE 100%);
+        background: has-hero-artwork
+            ? @linear-gradient(180deg, #0A040644 0%, #0A0406AA 55%, #080203EE 100%)
+            : @linear-gradient(135deg, #4C0909CC 0%, #1B0508EE 55%, #080203F6 100%);
+    }
+
+    // Alternative crisp layout when HD hero photo is unavailable (square album cover on left, no upscaling)
+    if !has-hero-artwork && hero-item.has-artwork: Rectangle {
+        x: 28px;
+        y: (parent.height - 200px) / 2;
+        width: 200px;
+        height: 200px;
+        border-radius: ThemeTokens.radius-lg;
+        background: ThemeTokens.bg-artwork;
+        border-width: 1px;
+        border-color: ThemeTokens.glass-border;
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: ThemeTokens.glass-shadow-dock;
+        clip: true;
+
+        Image {
+            width: 100%;
+            height: 100%;
+            source: hero-item.artwork;
+            image-fit: cover;
+            image-rendering: smooth;
+        }
     }
 
     // Top specular glass highlight
@@ -570,9 +693,9 @@ component ArtistHeroSection inherits Rectangle {
     }
 
     VerticalLayout {
-        x: 24px;
+        x: (!has-hero-artwork && hero-item.has-artwork) ? 252px : 24px;
         y: 0px;
-        width: max(0px, parent.width - 48px);
+        width: max(0px, parent.width - ((!has-hero-artwork && hero-item.has-artwork) ? 280px : 48px));
         height: 100%;
         alignment: end;
         padding-bottom: 24px;
@@ -705,6 +828,7 @@ component TopSongRow inherits Rectangle {
                     height: 100%;
                     source: item.artwork;
                     image-fit: cover;
+                    image-rendering: smooth;
                 }
                 if !item.has-artwork: VectorIcon {
                     x: 11px;
@@ -820,6 +944,20 @@ export component ContentArea inherits Rectangle {
     in property <string> lyrics-priority-text: "LRCLIB -> YouTube Music -> Lyrics.ovh -> Lokal";
     in property <bool> autoplay-enabled: true;
 
+    in property <[string]> recent-search-queries;
+    in property <[SearchResultItem]> search-played-items;
+    in property <bool> discord-rpc-enabled: true;
+    in property <bool> discord-show-cover: true;
+    in property <bool> discord-hide-when-paused: false;
+    in property <string> discord-status-text: "Menunggu Discord desktop";
+
+    callback delete-search-history-item(string);
+    callback clear-search-history();
+    callback play-search-played-item(int);
+    callback toggle-discord-rpc();
+    callback toggle-discord-show-cover();
+    callback toggle-discord-hide-when-paused();
+
     callback toggle-theme();
     callback toggle-bit-perfect();
     callback copy-settings-path();
@@ -902,20 +1040,39 @@ export component ContentArea inherits Rectangle {
         }
     }
 
+    public function scroll-by-key(delta: length) {
+        let max_scroll = max(0px, page-flick.content-height - page-flick.height);
+        page-flick.content-y = clamp(page-flick.content-y + delta, -max_scroll, 0px);
+    }
+
+    public function scroll-to-top() {
+        page-flick.content-y = 0px;
+    }
+
+    public function scroll-to-bottom() {
+        let max_scroll = max(0px, page-flick.content-height - page-flick.height);
+        page-flick.content-y = -max_scroll;
+    }
+
     background: transparent;
 
-    // Background dim (0 -> 40% opacity) when Search overlay is active
-    Rectangle {
+    page-wheel-ta := TouchArea {
         width: 100%;
         height: 100%;
-        background: #00000066;
-        opacity: root.search-query != "" ? root.search-motion : 0.0;
-        animate opacity { duration: ThemeTokens.dur-ui; easing: ThemeTokens.ease-out; }
+        scroll-event(event) => {
+            let max_scroll = max(0px, page-flick.content-height - page-flick.height);
+            if (max_scroll > 0px && abs(event.delta-y) >= abs(event.delta-x)) {
+                page-flick.content-y = clamp(page-flick.content-y + event.delta-y, -max_scroll, 0px);
+                return accept;
+            }
+            reject
+        }
     }
 
     page-flick := Flickable {
         width: 100%;
         height: 100%;
+        interactive: false;
         content-width: self.width;
         content-height: max(self.height, main-col.preferred-height);
 
@@ -952,20 +1109,145 @@ export component ContentArea inherits Rectangle {
                 padding-bottom: ThemeTokens.nowplaying-height + 44px;
                 spacing: 24px;
 
-                // 1. LIVE SEARCH VIEW (fade + slight slide -8px -> 0, skeleton shimmer, 30ms stagger <= 10 rows)
-                if search-query != "": VerticalLayout {
-                    opacity: root.search-motion;
+                // 1. DEDICATED SEARCH PAGE (via sidebar Search icon or typing in search bar)
+                if active-route == "search" || search-query != "": VerticalLayout {
+                    opacity: root.active-route == "search" ? root.page-motion : root.search-motion;
                     alignment: start;
-                    spacing: 16px;
+                    spacing: 20px;
 
+                    // Large Search Input Bar + Clear button (Clear only clears input/results, never history)
                     HorizontalLayout {
+                        spacing: 12px;
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 46px;
+                            border-radius: 14px;
+                            background: search-page-input.has-focus ? ThemeTokens.glass-bg-elevated : ThemeTokens.glass-bg;
+                            border-width: 1px;
+                            border-color: search-page-input.has-focus ? ThemeTokens.border-focus : ThemeTokens.glass-border;
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                spacing: 10px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    VectorIcon {
+                                        icon-size: 18px;
+                                        path-data: IconPaths.search;
+                                        icon-color: ThemeTokens.text-secondary;
+                                    }
+                                }
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    search-page-input := TextInput {
+                                        width: 100%;
+                                        height: 100%;
+                                        text <=> root.search-query;
+                                        font-size: 15px;
+                                        color: ThemeTokens.text-primary;
+                                        vertical-alignment: center;
+                                        edited => { root.search-changed(self.text); }
+                                        accepted => { root.search-changed(self.text); }
+                                    }
+                                    if root.search-query == "": Text {
+                                        width: 100%;
+                                        height: 100%;
+                                        text: "Cari lagu, artis, album, atau podcast...";
+                                        font-size: 14px;
+                                        color: ThemeTokens.text-tertiary;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                        if root.search-query != "": VerticalLayout {
+                            alignment: center;
+                            ActionButton {
+                                label: "Bersihkan";
+                                btn-height: 42px;
+                                clicked => {
+                                    root.search-query = "";
+                                    root.search-changed("");
+                                }
+                            }
+                        }
+                    }
+
+                    // Recent Search Queries (chips, max 10, delete per-item + Clear all)
+                    if root.recent-search-queries.length > 0: VerticalLayout {
+                        spacing: 10px;
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Text {
+                                text: "Pencarian terbaru";
+                                font-size: 16px;
+                                font-weight: 700;
+                                color: ThemeTokens.text-primary;
+                            }
+                            clr-hist-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.clear-search-history(); }
+                                Text {
+                                    text: "Hapus semua";
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    color: clr-hist-ta.has-hover ? ThemeTokens.text-primary : ThemeTokens.text-secondary;
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            for q[qidx] in root.recent-search-queries: Rectangle {
+                                height: 32px;
+                                width: chip-row.preferred-width;
+                                border-radius: ThemeTokens.radius-pill;
+                                background: chip-ta.has-hover ? ThemeTokens.glass-bg-elevated : ThemeTokens.glass-bg;
+                                border-width: 1px;
+                                border-color: chip-ta.has-hover ? ThemeTokens.glass-border-hover : ThemeTokens.glass-border;
+                                chip-row := HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 8px;
+                                    spacing: 6px;
+                                    chip-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.search-query = q;
+                                            root.search-changed(q);
+                                        }
+                                        Text {
+                                            text: q;
+                                            font-size: 12px;
+                                            font-weight: 500;
+                                            color: ThemeTokens.text-primary;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    del-q-ta := TouchArea {
+                                        width: 18px;
+                                        mouse-cursor: pointer;
+                                        clicked => { root.delete-search-history-item(q); }
+                                        Text {
+                                            text: "×";
+                                            font-size: 14px;
+                                            color: del-q-ta.has-hover ? ThemeTokens.accent : ThemeTokens.text-tertiary;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.search-query != "": HorizontalLayout {
                         spacing: 12px;
                         VerticalLayout {
                             horizontal-stretch: 1;
                             spacing: 4px;
                             Text {
                                 text: "Hasil Pencarian";
-                                font-size: 24px;
+                                font-size: 20px;
                                 font-weight: 700;
                                 color: ThemeTokens.text-primary;
                             }
@@ -975,17 +1257,6 @@ export component ContentArea inherits Rectangle {
                                     : (search-results.length + " hasil untuk \"" + root.search-query + "\"");
                                 font-size: 12px;
                                 color: ThemeTokens.text-secondary;
-                            }
-                        }
-                        VerticalLayout {
-                            alignment: center;
-                            ActionButton {
-                                label: "Bersihkan";
-                                btn-height: 32px;
-                                clicked => {
-                                    root.search-query = "";
-                                    root.search-changed("");
-                                }
                             }
                         }
                     }
@@ -1179,6 +1450,42 @@ export component ContentArea inherits Rectangle {
                                 if idx + 1 < search-results.length: Rectangle {
                                     height: 1px;
                                     background: ThemeTokens.glass-border;
+                                }
+                            }
+                        }
+                    }
+
+                    if root.search-query != "" && !search-loading && search-results.length == 0: GlassNoticeCard {
+                        icon-path: IconPaths.search;
+                        heading: "Tidak ada hasil untuk \"" + root.search-query + "\"";
+                        description: "Periksa ejaan kata kunci, atau aktifkan sumber tambahan di Pengaturan.";
+                        primary-label: "Bersihkan";
+                        primary-clicked => {
+                            root.search-query = "";
+                            root.search-changed("");
+                        }
+                    }
+
+                    // Recently Played from Search (title, artist, cover, duration)
+                    if root.search-played-items.length > 0: VerticalLayout {
+                        spacing: 10px;
+                        Text {
+                            text: "Terakhir diputar dari pencarian";
+                            font-size: 16px;
+                            font-weight: 700;
+                            color: ThemeTokens.text-primary;
+                        }
+                        Rectangle {
+                            border-radius: ThemeTokens.radius-lg;
+                            background: ThemeTokens.glass-bg;
+                            border-width: 1px;
+                            border-color: ThemeTokens.glass-border;
+                            VerticalLayout {
+                                padding: 8px;
+                                spacing: 2px;
+                                for played[pidx] in root.search-played-items: TopSongRow {
+                                    item: played;
+                                    clicked => { root.play-search-played-item(pidx); }
                                 }
                             }
                         }
@@ -1426,96 +1733,19 @@ export component ContentArea inherits Rectangle {
                             }
                         }
 
-                        // POPULATED STATE: Hero + 60/40 Rilis Terbaru & Lagu Teratas + Dynamic Shelves
+                        // POPULATED STATE: Greeting + Big Album Card Shelves (no Hero, no Lagu Teratas)
                         if root.home-featured.length > 0 || root.home-listen-again.length > 0 || root.home-shelves.length > 0: VerticalLayout {
-                            spacing: 24px;
+                            spacing: 28px;
 
-                            // 2. Hero Artis/Album Full-Width
-                            if root.home-featured.length > 0: ArtistHeroSection {
-                                hero-item: root.home-featured[0];
-                                hero-artwork: root.home-hero-artwork;
-                                has-hero-artwork: root.has-home-hero-artwork;
-                                play-hero => { root.play-home-track(root.home-featured[0].track-key); }
-                                save-hero => { root.toggle-favorite(); }
-                                shuffle-hero => {
-                                    root.toggle-shuffle();
-                                    root.play-home-track(root.home-featured[0].track-key);
-                                }
+                            if (root.home-filter == "all" || root.home-filter == "album") && root.home-listen-again.length > 0: SpotifyHorizontalShelf {
+                                title: "Rilis baru";
+                                items: root.home-listen-again;
+                                stagger-ms: root.page-stagger-ms;
+                                play-track(k) => { root.play-home-track(k); }
+                                see-all => { root.open-see-all("Rilis baru", root.home-listen-again); }
                             }
 
-                            // 3. Side-by-side 60/40: Rilis Terbaru (responsive cards) + Lagu Teratas (song rows)
-                            if (root.home-listen-again.length > 0 || root.home-for-you.length > 0): HorizontalLayout {
-                                spacing: 20px;
-
-                                // Left 60%: Rilis Terbaru
-                                if root.home-listen-again.length > 0: VerticalLayout {
-                                    horizontal-stretch: 3;
-                                    min-width: 0px;
-                                    spacing: 12px;
-                                    HorizontalLayout {
-                                        alignment: space-between;
-                                        Text {
-                                            text: "Rilis Terbaru";
-                                            font-size: 18px;
-                                            font-weight: 700;
-                                            color: ThemeTokens.text-primary;
-                                        }
-                                        rilis-all-ta := TouchArea {
-                                            mouse-cursor: pointer;
-                                            clicked => { root.open-see-all("Rilis Terbaru", root.home-listen-again); }
-                                            Text {
-                                                text: "Lihat semua";
-                                                font-size: 12px;
-                                                font-weight: 600;
-                                                color: rilis-all-ta.has-hover ? ThemeTokens.text-primary : ThemeTokens.text-secondary;
-                                            }
-                                        }
-                                    }
-                                    Flickable {
-                                        height: 240px;
-                                        content-width: rilis-row.preferred-width;
-                                        content-height: 240px;
-                                        rilis-row := HorizontalLayout {
-                                            spacing: 14px;
-                                            for card in root.home-listen-again: SpotifyShelfCard {
-                                                item: card;
-                                                clicked => { root.play-home-track(card.track-key); }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // Right 40%: Lagu Teratas
-                                if !root.compact-width && root.home-for-you.length > 0: VerticalLayout {
-                                    horizontal-stretch: 2;
-                                    min-width: 0px;
-                                    spacing: 12px;
-                                    Text {
-                                        text: "Lagu Teratas";
-                                        font-size: 18px;
-                                        font-weight: 700;
-                                        color: ThemeTokens.text-primary;
-                                    }
-                                    Rectangle {
-                                        border-radius: ThemeTokens.radius-lg;
-                                        background: ThemeTokens.glass-bg;
-                                        border-width: 1px;
-                                        border-color: ThemeTokens.glass-border;
-                                        VerticalLayout {
-                                            padding: 8px;
-                                            spacing: 2px;
-                                            for song[sidx] in root.home-for-you: VerticalLayout {
-                                                if sidx < 4: TopSongRow {
-                                                    item: song;
-                                                    clicked => { root.play-home-track(song.track-key); }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            // 4. Dynamic Deduplicated Horizontal Shelves from YouTube Music + Distinct Fallbacks
+                            // Dynamic Deduplicated Horizontal Shelves from YouTube Music + Distinct Fallbacks
                             for shelf[sidx] in root.home-shelves: VerticalLayout {
                                 if (root.home-filter == "all" || root.home-filter == shelf.category) && shelf.items.length > 0: SpotifyHorizontalShelf {
                                     title: shelf.title;
@@ -1960,6 +2190,32 @@ export component ContentArea inherits Rectangle {
                                 action-label: "Hapus cache lirik";
                                 clicked => { root.clear-lyrics-cache(); }
                             }
+
+                            Text {
+                                text: "DISCORD RICH PRESENCE";
+                                font-size: 10px;
+                                font-weight: 600;
+                                color: ThemeTokens.text-tertiary;
+                                letter-spacing: 0.7px;
+                            }
+                            SettingActionRow {
+                                title: "Discord Rich Presence";
+                                description: root.discord-status-text;
+                                action-label: root.discord-rpc-enabled ? "Aktif" : "Nonaktif";
+                                clicked => { root.toggle-discord-rpc(); }
+                            }
+                            SettingActionRow {
+                                title: "Tampilkan cover";
+                                description: "Kirim URL cover album HD ke aktivitas Discord";
+                                action-label: root.discord-show-cover ? "Ya" : "Tidak";
+                                clicked => { root.toggle-discord-show-cover(); }
+                            }
+                            SettingActionRow {
+                                title: "Sembunyikan saat dijeda";
+                                description: "Bersihkan status Discord ketika pemutaran dijeda";
+                                action-label: root.discord-hide-when-paused ? "Ya" : "Tidak";
+                                clicked => { root.toggle-discord-hide-when-paused(); }
+                            }
                         }
 
                     // TAB 2: Audio & Output DAC
@@ -2388,13 +2644,32 @@ export component ContentArea inherits Rectangle {
         }
     }
 
-    // Thin Glass Vertical Scrollbar (visible on scroll or hover)
+    // Thin Glass Vertical Scrollbar (draggable ONLY here; content area drag disabled)
     scroll-edge-ta := TouchArea {
+        property <length> track-h: max(40px, parent.height - 16px);
+        property <length> thumb-h: clamp(track-h * (page-flick.height / page-flick.content-height), 32px, track-h);
         x: parent.width - 14px;
         y: 8px;
         width: 12px;
-        height: max(24px, parent.height - 16px);
+        height: track-h;
         visible: page-flick.content-height > page-flick.height;
+        mouse-cursor: pointer;
+        clicked => {
+            let max_scroll = max(0px, page-flick.content-height - page-flick.height);
+            if (self.track-h > self.thumb-h && max_scroll > 0px) {
+                let r = clamp((self.mouse-y - self.thumb-h / 2) / (self.track-h - self.thumb-h), 0.0, 1.0);
+                page-flick.content-y = -max_scroll * r;
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                let max_scroll = max(0px, page-flick.content-height - page-flick.height);
+                if (self.track-h > self.thumb-h && max_scroll > 0px) {
+                    let r = clamp((self.mouse-y - self.thumb-h / 2) / (self.track-h - self.thumb-h), 0.0, 1.0);
+                    page-flick.content-y = -max_scroll * r;
+                }
+            }
+        }
     }
 
     if page-flick.content-height > page-flick.height: Rectangle {
@@ -2406,8 +2681,8 @@ export component ContentArea inherits Rectangle {
         width: 5px;
         height: thumb-h;
         border-radius: 3px;
-        background: ThemeTokens.glass-border-hover;
-        opacity: (root.page-scrolling || scroll-edge-ta.has-hover) ? 0.85 : 0.0;
+        background: (scroll-edge-ta.has-hover || scroll-edge-ta.pressed) ? ThemeTokens.text-primary : ThemeTokens.glass-border-hover;
+        opacity: (root.page-scrolling || scroll-edge-ta.has-hover || scroll-edge-ta.pressed) ? 0.90 : 0.0;
         animate opacity { duration: 180ms; easing: ThemeTokens.ease-out; }
     }
 }

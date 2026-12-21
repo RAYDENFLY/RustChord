@@ -20,7 +20,10 @@ use bitchord_audio_engine::dsp::{
 use bitchord_audio_output::{
     AudioOutputConfig, FallbackPolicy, OutputMode, OutputProfile, enumerate_all_devices,
 };
-use bitchord_integrations::{DiscordActivity, DiscordRpcClient, MediaControlsBridge};
+use bitchord_integrations::{
+    DEFAULT_DISCORD_APP_ID, DiscordActivity, DiscordPresenceConfig, DiscordPresenceManager,
+    MediaControlsBridge,
+};
 use bitchord_library::ArtworkCache;
 use bitchord_playback::{PlaybackController, PlaybackEngineCommand, PlaybackState};
 use bitchord_settings::{
@@ -154,6 +157,8 @@ struct AppController {
     autoplay_continuation: Option<String>,
     autoplay_cache: HashMap<String, (Instant, Vec<SourceTrack>, Option<String>)>,
     recent_played_ids: VecDeque<String>,
+    search_played_tracks: Vec<SourceTrack>,
+    discord_rpc: DiscordPresenceManager,
 }
 
 impl AppController {
@@ -201,6 +206,23 @@ impl AppController {
             ..Default::default()
         };
         playback_ctrl.send(PlaybackEngineCommand::SetDspConfig(dsp.clone()));
+        let search_played_tracks: Vec<SourceTrack> = db
+            .list_search_played(20)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|json| serde_json::from_str::<SourceTrack>(&json).ok())
+            .collect();
+        let discord_rpc = DiscordPresenceManager::spawn(DiscordPresenceConfig {
+            app_id: if settings.integrations.discord_app_id.trim().is_empty() {
+                DEFAULT_DISCORD_APP_ID.to_string()
+            } else {
+                settings.integrations.discord_app_id.clone()
+            },
+            enabled: settings.integrations.discord_rpc_enabled,
+            show_cover: settings.integrations.discord_show_cover,
+            hide_when_paused: settings.integrations.discord_hide_when_paused,
+            privacy_hide_details: settings.integrations.discord_privacy_hide_details,
+        });
         Self {
             settings,
             settings_path,
@@ -230,6 +252,8 @@ impl AppController {
             autoplay_continuation: None,
             autoplay_cache: HashMap::new(),
             recent_played_ids: VecDeque::with_capacity(30),
+            search_played_tracks,
+            discord_rpc,
         }
     }
 
@@ -487,6 +511,7 @@ fn sync_playback_to_ui(window: &MainWindow, controller: &AppController) {
     sync_active_lyric(window, mini_opt.as_ref(), snap.elapsed_seconds as f32);
 
     let pb_snap = controller.playback_ctrl.snapshot();
+    sync_discord_presence(controller, &pb_snap);
     let mode = if controller.settings.audio.bit_perfect_exclusive {
         OutputMode::Exclusive
     } else {
@@ -668,9 +693,8 @@ fn spawn_lyrics_lookup(
     cancel: CancellationToken,
 ) {
     if let Some(win) = weak_ui.upgrade() {
-        win.set_lyrics_status(SharedString::from("Mencari lirik..."));
-        win.set_lyrics_instrumental(false);
-        win.set_lyrics_source_name(SharedString::from(""));
+        // Hold previous lyrics briefly until new lyrics resolve so MiniPlayer does not flicker
+        win.set_lyrics_status(SharedString::from("Memuat lirik..."));
     }
     rt.spawn(async move {
         let outcome = service
@@ -686,6 +710,18 @@ fn spawn_lyrics_lookup(
             match outcome {
                 bitchord_lyrics::LyricsLookupOutcome::Found(res) => {
                     let synced = res.parsed.synced;
+                    let line_count = res.parsed.lines.len();
+                    let src_name = res.source_name.clone();
+                    tracing::info!(
+                        target: "bitchord::lyrics",
+                        title = %query.title,
+                        artist = %query.artist,
+                        source = %src_name,
+                        lines = line_count,
+                        synced = synced,
+                        instrumental = res.instrumental,
+                        "Lyrics loaded and applied to Slint UI"
+                    );
                     let items: Vec<LyricLineUiItem> = res
                         .parsed
                         .lines
@@ -715,6 +751,12 @@ fn spawn_lyrics_lookup(
                     }));
                 }
                 bitchord_lyrics::LyricsLookupOutcome::NotFound => {
+                    tracing::info!(
+                        target: "bitchord::lyrics",
+                        title = %query.title,
+                        artist = %query.artist,
+                        "Lyrics not found across providers"
+                    );
                     win.set_lyrics_lines(ModelRc::new(VecModel::from(
                         Vec::<LyricLineUiItem>::new(),
                     )));
@@ -800,17 +842,19 @@ fn sync_active_lyric(win: &MainWindow, mini: Option<&MiniPlayerWindow>, elapsed_
                 active_text = row.text.to_string();
             }
         }
-        for i in 0..vm.row_count() {
-            if let Some(mut row) = vm.row_data(i) {
-                let should_be_active = (i as i32) == active_idx;
-                if row.is_active != should_be_active {
-                    row.is_active = should_be_active;
-                    vm.set_row_data(i, row);
+        if win.get_active_lyric_index() != active_idx {
+            for i in 0..vm.row_count() {
+                if let Some(mut row) = vm.row_data(i) {
+                    let should_be_active = (i as i32) == active_idx;
+                    if row.is_active != should_be_active {
+                        row.is_active = should_be_active;
+                        vm.set_row_data(i, row);
+                    }
                 }
             }
+            win.set_active_lyric_index(active_idx);
         }
-    }
-    if win.get_active_lyric_index() != active_idx {
+    } else if win.get_active_lyric_index() != active_idx {
         win.set_active_lyric_index(active_idx);
     }
     if let Some(m) = mini
@@ -825,7 +869,7 @@ fn sync_active_lyric(win: &MainWindow, mini: Option<&MiniPlayerWindow>, elapsed_
         m.set_track_artwork(win.get_track_artwork());
         m.set_ambient_artwork(win.get_ambient_artwork());
         m.set_has_track_artwork(win.get_has_track_artwork());
-        if m.get_active_lyric_text().as_str() != active_text {
+        if !active_text.is_empty() && m.get_active_lyric_text().as_str() != active_text {
             m.set_active_lyric_text(SharedString::from(active_text));
         }
     }
@@ -1534,12 +1578,8 @@ fn apply_home_shelves_to_ui(
                 .map(|s| s.tracks.clone())
                 .unwrap_or_default();
         }
-        if rilis_pool.is_empty() {
-            rilis_pool = shelves
-                .get(1)
-                .or_else(|| shelves.first())
-                .map(|s| s.tracks.clone())
-                .unwrap_or_default();
+        if rilis_pool.is_empty() && shelves.len() >= 2 {
+            rilis_pool = shelves[1].tracks.clone();
         }
         if hits_pool.is_empty() {
             hits_pool = shelves.last().map(|s| s.tracks.clone()).unwrap_or_default();
@@ -1616,13 +1656,18 @@ fn apply_home_shelves_to_ui(
         let url = hero_url.clone();
         tokio::spawn(async move {
             if let Ok(decoded) = pip
-                .fetch_and_decode_sized(&url, 1200, CancellationToken::new())
+                .fetch_and_decode_hero(&url, CancellationToken::new())
                 .await
             {
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(win) = w.upgrade() {
-                        win.set_home_hero_artwork(decoded.to_grayscale_hero_image());
-                        win.set_has_home_hero_artwork(true);
+                        if let Some(img) = decoded.to_grayscale_hero_image() {
+                            win.set_home_hero_artwork(img);
+                            win.set_has_home_hero_artwork(true);
+                        } else {
+                            win.set_home_hero_artwork(slint::Image::default());
+                            win.set_has_home_hero_artwork(false);
+                        }
                     }
                 });
             }
@@ -1634,7 +1679,7 @@ fn apply_home_shelves_to_ui(
         let w = weak_ui.clone();
         tokio::spawn(async move {
             if let Ok(decoded) = pip
-                .fetch_and_decode_sized(&url, 544, CancellationToken::new())
+                .fetch_and_decode_sized(&url, 340, CancellationToken::new())
                 .await
             {
                 let _ = slint::invoke_from_event_loop(move || {
@@ -2330,13 +2375,18 @@ fn spawn_watch_similar_load(
             let url = hero_url.clone();
             tokio::spawn(async move {
                 if let Ok(decoded) = pip
-                    .fetch_and_decode_sized(&url, 1200, CancellationToken::new())
+                    .fetch_and_decode_hero(&url, CancellationToken::new())
                     .await
                 {
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(win) = w.upgrade() {
-                            win.set_home_hero_artwork(decoded.to_grayscale_hero_image());
-                            win.set_has_home_hero_artwork(true);
+                            if let Some(img) = decoded.to_grayscale_hero_image() {
+                                win.set_home_hero_artwork(img);
+                                win.set_has_home_hero_artwork(true);
+                            } else {
+                                win.set_home_hero_artwork(slint::Image::default());
+                                win.set_has_home_hero_artwork(false);
+                            }
                         }
                     });
                 }
@@ -2570,6 +2620,7 @@ fn sync_audio_devices_to_ui(window: &MainWindow, controller: &AppController) {
 
 fn sync_eq_to_ui(window: &MainWindow, controller: &AppController) {
     let pb_snap = controller.playback_ctrl.snapshot();
+    sync_discord_presence(controller, &pb_snap);
     let sample_rate = pb_snap
         .source_format
         .as_ref()
@@ -2692,6 +2743,62 @@ fn sync_sources_to_ui(window: &MainWindow, controller: &AppController) {
     ));
 }
 
+fn sync_discord_presence(
+    controller: &AppController,
+    pb_snap: &bitchord_playback::PlaybackStatusSnapshot,
+) {
+    let act = pb_snap.current_track.as_ref().map(|trk| {
+        let artwork_url = trk
+            .artwork_url
+            .as_deref()
+            .map(|u| bitchord_streaming::youtube::upgrade_thumbnail_url(u, 512))
+            .filter(|u| !u.is_empty());
+        let video_id = if trk.source_kind == bitchord_streaming::SourceKind::YouTubeMusic
+            && !trk.track_id.is_empty()
+        {
+            Some(trk.track_id.clone())
+        } else {
+            None
+        };
+        DiscordActivity {
+            title: trk.title.clone(),
+            artist: trk.artist.clone(),
+            album: trk.album.clone(),
+            artwork_url,
+            video_id,
+            is_playing: pb_snap.state == PlaybackState::Playing,
+            position_secs: pb_snap.position_secs.max(0.0).floor() as u64,
+            duration_secs: trk.duration_secs.map(u64::from),
+        }
+    });
+    controller.discord_rpc.update_activity(act);
+}
+
+fn sync_discord_settings_to_ui(window: &MainWindow, controller: &AppController) {
+    window.set_discord_rpc_enabled(controller.settings.integrations.discord_rpc_enabled);
+    window.set_discord_show_cover(controller.settings.integrations.discord_show_cover);
+    window.set_discord_hide_when_paused(controller.settings.integrations.discord_hide_when_paused);
+    window.set_discord_status_text(SharedString::from(
+        if controller.settings.integrations.discord_rpc_enabled {
+            "Aktif (IPC lokal otomatis, tanpa login)"
+        } else {
+            "Nonaktif"
+        },
+    ));
+}
+
+fn sync_search_history_to_ui(window: &MainWindow, controller: &AppController) {
+    let queries: Vec<SharedString> = controller
+        .db
+        .list_search_history(10)
+        .unwrap_or_default()
+        .into_iter()
+        .map(SharedString::from)
+        .collect();
+    window.set_recent_search_queries(ModelRc::new(VecModel::from(queries)));
+    window.set_search_played_items(source_tracks_to_ui(&controller.search_played_tracks));
+}
+
 fn apply_initial_state(window: &MainWindow, controller: &AppController) {
     window
         .global::<ThemeTokens>()
@@ -2718,6 +2825,8 @@ fn apply_initial_state(window: &MainWindow, controller: &AppController) {
     }
     sync_navigation_to_ui(window, &controller.history);
     sync_sources_to_ui(window, controller);
+    sync_search_history_to_ui(window, controller);
+    sync_discord_settings_to_ui(window, controller);
     sync_playback_to_ui(window, controller);
     sync_audio_devices_to_ui(window, controller);
     sync_eq_to_ui(window, controller);
@@ -2773,12 +2882,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let ctrl = Arc::clone(&controller);
         window.on_navigate(move |route_id| {
             if let Some(route) = NavRoute::parse(route_id.as_str()) {
-                let mut state = ctrl.lock().unwrap();
-                if state.history.push(route)
+                let mut trigger_last_search: Option<String> = None;
+                {
+                    let mut state = ctrl.lock().unwrap();
+                    if state.history.push(route)
+                        && let Some(win) = weak.upgrade()
+                    {
+                        sync_navigation_to_ui(&win, &state.history);
+                        trigger_page_transition();
+                        if route == NavRoute::Search
+                            && win.get_search_query().is_empty()
+                            && !state.settings.ui.last_search_query.trim().is_empty()
+                        {
+                            let last_q = state.settings.ui.last_search_query.clone();
+                            win.set_search_query(SharedString::from(&last_q));
+                            if state.sources.current_results.is_empty() {
+                                trigger_last_search = Some(last_q);
+                            } else {
+                                win.set_search_results(source_tracks_to_ui(
+                                    &state.sources.current_results,
+                                ));
+                            }
+                        }
+                    }
+                }
+                if let Some(q) = trigger_last_search
                     && let Some(win) = weak.upgrade()
                 {
-                    sync_navigation_to_ui(&win, &state.history);
-                    trigger_page_transition();
+                    win.invoke_search_changed(SharedString::from(q));
                 }
             }
         });
@@ -2840,6 +2971,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 let cancel = CancellationToken::new();
                 state.sources.search_cancel = Some(cancel.clone());
+                state.settings.ui.last_search_query = q.clone();
                 (
                     generation,
                     Arc::clone(&state.sources.resolver),
@@ -2880,6 +3012,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if state.sources.search_generation != generation {
                         return;
                     }
+                    if !outcome.tracks.is_empty() && !state.search_query.trim().is_empty() {
+                        let _ = state.db.record_search(&state.search_query);
+                        state.persist_settings();
+                    }
                     let AppController {
                         settings,
                         sources,
@@ -2915,9 +3051,151 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             art_cancel,
                         );
                         sync_sources_to_ui(&win, &state);
+                        sync_search_history_to_ui(&win, &state);
                     }
                 });
             });
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_delete_search_history_item(move |query| {
+            let state = ctrl.lock().unwrap();
+            let _ = state.db.delete_search_query(query.as_str());
+            if let Some(win) = weak.upgrade() {
+                sync_search_history_to_ui(&win, &state);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_clear_search_history(move || {
+            let state = ctrl.lock().unwrap();
+            let _ = state.db.clear_search_history();
+            if let Some(win) = weak.upgrade() {
+                sync_search_history_to_ui(&win, &state);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_play_search_played_item(move |idx| {
+            let setup = {
+                let mut state = ctrl.lock().unwrap();
+                let Some(track) = state.search_played_tracks.get(idx as usize).cloned() else {
+                    return;
+                };
+                if let Ok(mut q) = state.playback_ctrl.queue().lock() {
+                    q.set_items(vec![track.clone()], 0);
+                }
+                if let Some(prev) = state.resolve_cancel.take() {
+                    prev.cancel();
+                }
+                let cancel = CancellationToken::new();
+                state.resolve_cancel = Some(cancel.clone());
+                (
+                    track,
+                    Arc::clone(&state.sources.resolver),
+                    Arc::clone(&state.runtime),
+                    Arc::clone(&state.playback_ctrl),
+                    cancel,
+                )
+            };
+            if let Some(win) = weak.upgrade() {
+                sync_queue_to_ui(&win, &ctrl.lock().unwrap());
+            }
+            let (track, resolver, rt, pb_ctrl, cancel) = setup;
+            spawn_resolve_and_play(
+                track,
+                resolver,
+                rt,
+                pb_ctrl,
+                weak.clone(),
+                cancel,
+                Arc::clone(&ctrl),
+            );
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_discord_rpc(move || {
+            let mut state = ctrl.lock().unwrap();
+            state.settings.integrations.discord_rpc_enabled =
+                !state.settings.integrations.discord_rpc_enabled;
+            state.discord_rpc.update_config(DiscordPresenceConfig {
+                app_id: if state.settings.integrations.discord_app_id.trim().is_empty() {
+                    DEFAULT_DISCORD_APP_ID.to_string()
+                } else {
+                    state.settings.integrations.discord_app_id.clone()
+                },
+                enabled: state.settings.integrations.discord_rpc_enabled,
+                show_cover: state.settings.integrations.discord_show_cover,
+                hide_when_paused: state.settings.integrations.discord_hide_when_paused,
+                privacy_hide_details: state.settings.integrations.discord_privacy_hide_details,
+            });
+            state.persist_settings();
+            let pb_snap = state.playback_ctrl.snapshot();
+            sync_discord_presence(&state, &pb_snap);
+            if let Some(win) = weak.upgrade() {
+                sync_discord_settings_to_ui(&win, &state);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_discord_show_cover(move || {
+            let mut state = ctrl.lock().unwrap();
+            state.settings.integrations.discord_show_cover =
+                !state.settings.integrations.discord_show_cover;
+            state.discord_rpc.update_config(DiscordPresenceConfig {
+                app_id: if state.settings.integrations.discord_app_id.trim().is_empty() {
+                    DEFAULT_DISCORD_APP_ID.to_string()
+                } else {
+                    state.settings.integrations.discord_app_id.clone()
+                },
+                enabled: state.settings.integrations.discord_rpc_enabled,
+                show_cover: state.settings.integrations.discord_show_cover,
+                hide_when_paused: state.settings.integrations.discord_hide_when_paused,
+                privacy_hide_details: state.settings.integrations.discord_privacy_hide_details,
+            });
+            state.persist_settings();
+            let pb_snap = state.playback_ctrl.snapshot();
+            sync_discord_presence(&state, &pb_snap);
+            if let Some(win) = weak.upgrade() {
+                sync_discord_settings_to_ui(&win, &state);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_discord_hide_when_paused(move || {
+            let mut state = ctrl.lock().unwrap();
+            state.settings.integrations.discord_hide_when_paused =
+                !state.settings.integrations.discord_hide_when_paused;
+            state.discord_rpc.update_config(DiscordPresenceConfig {
+                app_id: if state.settings.integrations.discord_app_id.trim().is_empty() {
+                    DEFAULT_DISCORD_APP_ID.to_string()
+                } else {
+                    state.settings.integrations.discord_app_id.clone()
+                },
+                enabled: state.settings.integrations.discord_rpc_enabled,
+                show_cover: state.settings.integrations.discord_show_cover,
+                hide_when_paused: state.settings.integrations.discord_hide_when_paused,
+                privacy_hide_details: state.settings.integrations.discord_privacy_hide_details,
+            });
+            state.persist_settings();
+            let pb_snap = state.playback_ctrl.snapshot();
+            sync_discord_presence(&state, &pb_snap);
+            if let Some(win) = weak.upgrade() {
+                sync_discord_settings_to_ui(&win, &state);
+            }
         });
     }
 
@@ -2931,6 +3209,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let Some(track) = state.sources.current_results.get(idx as usize).cloned() else {
                     return;
                 };
+                if let Ok(json) = serde_json::to_string(&track) {
+                    let _ = state.db.record_search_played(&track.track_key, &json);
+                    state
+                        .search_played_tracks
+                        .retain(|t| t.track_key != track.track_key);
+                    state.search_played_tracks.insert(0, track.clone());
+                    state.search_played_tracks.truncate(20);
+                }
                 if let Some(prev) = state.resolve_cancel.take() {
                     prev.cancel();
                 }
@@ -2950,7 +3236,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
 
             if let Some(win) = weak.upgrade() {
-                sync_queue_to_ui(&win, &ctrl.lock().unwrap());
+                let state = ctrl.lock().unwrap();
+                sync_queue_to_ui(&win, &state);
+                sync_search_history_to_ui(&win, &state);
             }
 
             spawn_resolve_and_play(
@@ -3088,7 +3376,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 )
             };
             if let Some(win) = weak.upgrade() {
-                sync_queue_to_ui(&win, &ctrl.lock().unwrap());
+                let state = ctrl.lock().unwrap();
+                sync_queue_to_ui(&win, &state);
+                sync_search_history_to_ui(&win, &state);
             }
             spawn_resolve_and_play(
                 track,
@@ -3184,7 +3474,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 )
             };
             if let Some(win) = weak.upgrade() {
-                sync_queue_to_ui(&win, &ctrl.lock().unwrap());
+                let state = ctrl.lock().unwrap();
+                sync_queue_to_ui(&win, &state);
+                sync_search_history_to_ui(&win, &state);
             }
             spawn_resolve_and_play(
                 track,
@@ -3321,7 +3613,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 )
             };
             if let Some(win) = weak.upgrade() {
-                sync_queue_to_ui(&win, &ctrl.lock().unwrap());
+                let state = ctrl.lock().unwrap();
+                sync_queue_to_ui(&win, &state);
+                sync_search_history_to_ui(&win, &state);
             }
             spawn_resolve_and_play(
                 track,
@@ -4290,7 +4584,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 )
             };
             if let Some(win) = weak.upgrade() {
-                sync_queue_to_ui(&win, &ctrl.lock().unwrap());
+                let state = ctrl.lock().unwrap();
+                sync_queue_to_ui(&win, &state);
+                sync_search_history_to_ui(&win, &state);
             }
             spawn_resolve_and_play(
                 prev.0,
@@ -4355,7 +4651,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 )
             };
             if let Some(win) = weak.upgrade() {
-                sync_queue_to_ui(&win, &ctrl.lock().unwrap());
+                let state = ctrl.lock().unwrap();
+                sync_queue_to_ui(&win, &state);
+                sync_search_history_to_ui(&win, &state);
             }
             spawn_resolve_and_play(
                 next.0,
@@ -4571,7 +4869,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 )
             };
             if let Some(win) = weak.upgrade() {
-                sync_queue_to_ui(&win, &ctrl.lock().unwrap());
+                let state = ctrl.lock().unwrap();
+                sync_queue_to_ui(&win, &state);
+                sync_search_history_to_ui(&win, &state);
             }
             spawn_resolve_and_play(
                 track,
@@ -4708,7 +5008,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 )
             };
             if let Some(win) = weak.upgrade() {
-                sync_queue_to_ui(&win, &ctrl.lock().unwrap());
+                let state = ctrl.lock().unwrap();
+                sync_queue_to_ui(&win, &state);
+                sync_search_history_to_ui(&win, &state);
             }
             spawn_resolve_and_play(
                 track,
@@ -5202,23 +5504,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     queue_cursor,
                     updated_at_secs: 0,
                 });
-                if state.settings.integrations.discord_rpc_enabled
-                    && let Some(ref trk) = snap.current_track
-                {
-                    let rpc = DiscordRpcClient::new(
-                        &state.settings.integrations.discord_app_id,
-                        false,
-                        state.settings.integrations.discord_privacy_hide_details,
-                    );
-                    let _ = rpc.update_activity(&DiscordActivity {
-                        title: trk.title.clone(),
-                        artist: trk.artist.clone(),
-                        album: trk.album.clone(),
-                        is_playing: false,
-                        position_secs: 0,
-                        duration_secs: None,
-                    });
-                }
+                state.discord_rpc.shutdown();
                 if let Some(log_path) = diagnostics::default_log_path() {
                     diagnostics::append_rotated_log(&log_path, "Clean shutdown completed");
                 }

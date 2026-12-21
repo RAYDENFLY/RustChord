@@ -100,6 +100,12 @@ pub fn run_migrations(conn: &Connection) -> Result<(), StorageError> {
                 searched_at_secs INTEGER NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS search_played_tracks (
+                track_key TEXT PRIMARY KEY,
+                track_json TEXT NOT NULL,
+                played_at_secs INTEGER NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS playback_session (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
                 session_json TEXT NOT NULL,
@@ -110,6 +116,14 @@ pub fn run_migrations(conn: &Connection) -> Result<(), StorageError> {
             COMMIT;",
         )?;
     }
+
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS search_played_tracks (
+            track_key TEXT PRIMARY KEY,
+            track_json TEXT NOT NULL,
+            played_at_secs INTEGER NOT NULL
+        );",
+    )?;
 
     Ok(())
 }

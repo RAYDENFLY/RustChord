@@ -54,6 +54,24 @@ pub fn upgrade_thumbnail_url(url: &str, size_px: u32) -> String {
     trimmed.to_string()
 }
 
+/// Upgrades a YouTube Music image URL for wide 16:9 hero banners (`=w1600-h900-p-l90-rj`).
+pub fn upgrade_hero_banner_url(url: &str) -> String {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if trimmed.contains("lh3.googleusercontent.com") || trimmed.contains("yt3.ggpht.com") {
+        if let Some(idx) = trimmed.rfind("=w") {
+            return format!("{}=w1600-h900-p-l90-rj", &trimmed[..idx]);
+        }
+        if let Some(idx) = trimmed.rfind("=s") {
+            return format!("{}=w1600-h900-p-l90-rj", &trimmed[..idx]);
+        }
+        return trimmed.to_string();
+    }
+    upgrade_thumbnail_url(trimmed, 1200)
+}
+
 /// Ordered fallback URLs for `i.ytimg.com` (`maxresdefault` -> `sddefault` -> `hqdefault`).
 pub fn ytimg_fallback_urls(url: &str) -> Vec<String> {
     if !url.contains("i.ytimg.com") {

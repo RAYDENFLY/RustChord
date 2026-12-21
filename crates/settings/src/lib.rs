@@ -45,7 +45,7 @@ pub enum SidePanelKind {
 }
 
 /// Persisted ecosystem integration preferences (secrets are stored via DPAPI, never in `settings.toml`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IntegrationSettings {
     pub lastfm_enabled: bool,
@@ -55,8 +55,28 @@ pub struct IntegrationSettings {
     pub discord_rpc_enabled: bool,
     pub discord_app_id: String,
     pub discord_privacy_hide_details: bool,
+    pub discord_show_cover: bool,
+    pub discord_hide_when_paused: bool,
     pub listen_together_server_url: Option<String>,
     pub check_updates_on_startup: bool,
+}
+
+impl Default for IntegrationSettings {
+    fn default() -> Self {
+        Self {
+            lastfm_enabled: false,
+            lastfm_endpoint: String::new(),
+            listenbrainz_enabled: false,
+            listenbrainz_endpoint: String::new(),
+            discord_rpc_enabled: true,
+            discord_app_id: String::new(),
+            discord_privacy_hide_details: false,
+            discord_show_cover: true,
+            discord_hide_when_paused: false,
+            listen_together_server_url: None,
+            check_updates_on_startup: false,
+        }
+    }
 }
 
 /// Persisted mini-player window geometry and behavior.
@@ -216,6 +236,7 @@ impl AudioPreferences {
 pub struct UiPreferences {
     pub active_panel: SidePanelKind,
     pub compact_sidebar: bool,
+    pub last_search_query: String,
 }
 
 impl Default for UiPreferences {
@@ -223,6 +244,7 @@ impl Default for UiPreferences {
         Self {
             active_panel: SidePanelKind::None,
             compact_sidebar: false,
+            last_search_query: String::new(),
         }
     }
 }

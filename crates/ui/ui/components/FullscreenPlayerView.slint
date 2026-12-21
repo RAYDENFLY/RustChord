@@ -235,17 +235,17 @@ export component FullscreenPlayerView inherits Rectangle {
                 }
             }
 
-            // 2. Main Body: Two Columns when lyrics exist, Centered Single Column when no lyrics
+            // 2. Main Body: Two Balanced Columns (45% / 55%) when lyrics exist, Centered (H+V) when empty
             HorizontalLayout {
                 vertical-stretch: 1;
-                alignment: (root.has-lyrics && !root.narrow-layout) ? space-between : center;
-                spacing: 48px;
+                alignment: (root.has-lyrics && !root.narrow-layout) ? stretch : center;
+                spacing: 40px;
 
                 // LEFT COLUMN: Cover + Metadata/Actions + Seekbar + Quality Badge + Transport Controls
                 VerticalLayout {
-                    width: (root.has-lyrics && !root.narrow-layout)
-                        ? min(440px, (panel.width - 128px) / 2)
-                        : min(460px, panel.width - 48px);
+                    horizontal-stretch: (root.has-lyrics && !root.narrow-layout) ? 45 : 0;
+                    min-width: (root.has-lyrics && !root.narrow-layout) ? 320px : min(460px, panel.width - 48px);
+                    max-width: (root.has-lyrics && !root.narrow-layout) ? 540px : min(460px, panel.width - 48px);
                     alignment: center;
                     spacing: 16px;
 
@@ -557,11 +557,34 @@ export component FullscreenPlayerView inherits Rectangle {
                             }
                         }
                     }
+
+                    // Status message when lyrics are loading or unavailable (keeps centered layout clean with no empty column)
+                    if !root.has-lyrics: HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 28px;
+                            width: lyr-msg-txt.preferred-width + 24px;
+                            border-radius: ThemeTokens.radius-pill;
+                            background: ThemeTokens.glass-bg;
+                            border-width: 1px;
+                            border-color: ThemeTokens.glass-border;
+                            lyr-msg-txt := Text {
+                                width: 100%;
+                                height: 100%;
+                                text: root.lyrics-status == "Memuat lirik..." ? "Memuat lirik..." : "Lirik tidak tersedia";
+                                font-size: 12px;
+                                font-weight: 500;
+                                color: ThemeTokens.text-secondary;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
                 }
 
-                // RIGHT COLUMN: Synced / Plain / Instrumental Lyrics
+                // RIGHT COLUMN: Synced / Plain / Instrumental Lyrics (55%)
                 if root.has-lyrics && !root.narrow-layout: Rectangle {
-                    horizontal-stretch: 1;
+                    horizontal-stretch: 55;
                     background: transparent;
                     clip: true;
 
@@ -621,15 +644,15 @@ export component FullscreenPlayerView inherits Rectangle {
 
                         lyr-col := VerticalLayout {
                             alignment: start;
-                            spacing: 14px;
-                            padding-top: 48px;
-                            padding-bottom: 96px;
-                            padding-left: 8px;
-                            padding-right: 16px;
+                            spacing: 20px;
+                            padding-top: 64px;
+                            padding-bottom: 120px;
+                            padding-left: 12px;
+                            padding-right: 20px;
 
                             if !root.lyrics-synced: Text {
                                 text: "Lirik tidak tersinkron";
-                                font-size: 11px;
+                                font-size: 12px;
                                 font-weight: 600;
                                 color: ThemeTokens.text-tertiary;
                             }
@@ -639,11 +662,15 @@ export component FullscreenPlayerView inherits Rectangle {
                                     ? 1
                                     : (root.active-lyric-index >= 0
                                         ? abs(lidx - root.active-lyric-index)
-                                        : (lidx == 0 ? 0 : 2));
-                                min-height: 44px;
+                                        : 1);
+                                property <bool> is-interlude: line.text == "• • •";
+                                property <bool> show-row: !is-interlude || (root.lyrics-synced && dist == 0);
+                                height: show-row ? max(46px, lyr-line-txt.preferred-height + 14px) : 0px;
+                                clip: true;
                                 border-radius: ThemeTokens.radius-md;
-                                background: l-ta.has-hover ? ThemeTokens.glass-bg : transparent;
-                                animate background { duration: ThemeTokens.dur-fast; }
+                                background: show-row && l-ta.has-hover ? ThemeTokens.glass-bg : transparent;
+                                opacity: show-row ? 1.0 : 0.0;
+                                animate height, opacity, background { duration: 300ms; easing: ThemeTokens.ease-out; }
                                 l-ta := TouchArea {
                                     mouse-cursor: (root.lyrics-synced && line.has-timestamp) ? pointer : default;
                                     clicked => {
@@ -654,30 +681,27 @@ export component FullscreenPlayerView inherits Rectangle {
                                     }
                                 }
                                 HorizontalLayout {
-                                    padding-left: 14px;
-                                    padding-right: 14px;
+                                    padding-left: 12px;
+                                    padding-right: 12px;
                                     padding-top: 6px;
                                     padding-bottom: 6px;
-                                    Text {
+                                    lyr-line-txt := Text {
                                         width: 100%;
-                                        text: line.text;
+                                        text: is-interlude ? "•  •  •" : line.text;
                                         font-size: !root.lyrics-synced
-                                            ? max(15px, (root.lyrics-font-size - 3.0) * 1px)
+                                            ? clamp((root.lyrics-font-size + 6.0) * 1px, 24px, 34px)
                                             : (dist == 0
-                                                ? (root.lyrics-font-size + 4.0) * 1px
-                                                : (dist == 1
-                                                    ? max(14px, (root.lyrics-font-size - 1.0) * 1px)
-                                                    : (dist == 2
-                                                        ? max(13px, (root.lyrics-font-size - 3.0) * 1px)
-                                                        : max(12px, (root.lyrics-font-size - 5.0) * 1px))));
-                                        font-weight: (root.lyrics-synced && dist == 0) ? 700 : 500;
+                                                ? clamp((root.lyrics-font-size + 20.0) * 1px, 36px, 48px)
+                                                : clamp((root.lyrics-font-size + 6.0) * 1px, 24px, 32px));
+                                        font-weight: (root.lyrics-synced && dist == 0) ? 700 : 600;
                                         color: (root.lyrics-synced && dist == 0) ? #FFFFFF : ThemeTokens.text-secondary;
                                         opacity: !root.lyrics-synced
                                             ? 0.85
-                                            : (dist == 0 ? 1.0 : (dist == 1 ? 0.55 : (dist == 2 ? 0.35 : 0.20)));
+                                            : (dist == 0 ? 1.0 : (dist == 1 ? 0.55 : (dist == 2 ? 0.35 : 0.22)));
                                         wrap: word-wrap;
+                                        horizontal-alignment: left;
                                         animate font-size, opacity, color {
-                                            duration: ThemeTokens.dur-page;
+                                            duration: 300ms;
                                             easing: ThemeTokens.ease-out;
                                         }
                                     }
@@ -692,25 +716,7 @@ export component FullscreenPlayerView inherits Rectangle {
                         }
                     }
 
-                    // Top 20% gradient fade mask
-                    if !root.lyrics-instrumental: Rectangle {
-                        x: 0px;
-                        y: 0px;
-                        width: 100%;
-                        height: parent.height * 0.20;
-                        background: @linear-gradient(180deg, #100608EC 0%, #10060800 100%);
-                    }
-
-                    // Bottom 20% gradient fade mask
-                    if !root.lyrics-instrumental: Rectangle {
-                        x: 0px;
-                        y: parent.height * 0.80;
-                        width: 100%;
-                        height: parent.height * 0.20;
-                        background: @linear-gradient(0deg, #100608EC 0%, #10060800 100%);
-                    }
-
-                    // Top-right Font Size (A- / A+) & Follow Lyrics controls
+                    // Top-right Font Size (A- / A+) & Follow Lyrics controls (no dark rectangular boxes behind lyrics)
                     if !root.lyrics-instrumental: HorizontalLayout {
                         x: max(0px, parent.width - 196px);
                         y: 12px;

@@ -5,7 +5,9 @@ use std::time::Duration;
 use bitchord_library::ArtworkCache;
 use bitchord_lyrics::{normalize_artist, normalize_title, primary_artist};
 use bitchord_streaming::ProxyRouter;
-use bitchord_streaming::youtube::{upgrade_thumbnail_url, ytimg_fallback_urls};
+use bitchord_streaming::youtube::{
+    upgrade_hero_banner_url, upgrade_thumbnail_url, ytimg_fallback_urls,
+};
 use image::GenericImageView;
 use lofty::file::TaggedFileExt;
 use lofty::picture::PictureType;
@@ -62,18 +64,32 @@ impl DecodedArtwork {
     }
 
     /// Converts the decoded artwork into a high-contrast grayscale image for the Hero banner.
-    pub fn to_grayscale_hero_image(&self) -> slint::Image {
-        let Some(img) = image::RgbaImage::from_raw(self.width, self.height, self.rgba.clone())
-        else {
-            return self.to_slint_image();
+    pub fn to_grayscale_hero_image(&self) -> Option<slint::Image> {
+        // Never upscale tiny thumbnails (60-226px) into a blurry hero banner
+        if self.width < 500 || self.height < 300 {
+            return None;
+        }
+        let img = image::RgbaImage::from_raw(self.width, self.height, self.rgba.clone())?;
+        let target_w = self.width.min(1600);
+        let target_h =
+            ((u64::from(self.height) * u64::from(target_w)) / u64::from(self.width)).max(1) as u32;
+        let resized = if target_w != self.width || target_h != self.height {
+            image::imageops::resize(
+                &img,
+                target_w,
+                target_h,
+                image::imageops::FilterType::Lanczos3,
+            )
+        } else {
+            img
         };
-        let gray = image::imageops::grayscale(&img);
+        let gray = image::imageops::grayscale(&resized);
         let contrasted = image::imageops::contrast(&gray, 16.0);
         let rgba: image::RgbaImage = image::DynamicImage::ImageLuma8(contrasted).to_rgba8();
         let (w, h) = rgba.dimensions();
         let buf =
             slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(rgba.as_raw(), w, h);
-        slint::Image::from_rgba8(buf)
+        Some(slint::Image::from_rgba8(buf))
     }
 
     /// Extracts a subdued, warm-charcoal ambient tint from the artwork pixels.
@@ -191,7 +207,24 @@ impl ArtworkPipeline {
         self.fetch_and_decode_sized(url_or_key, 544, cancel).await
     }
 
-    /// Loads artwork upgraded to `size_px` (`1200` fullscreen, `544` cards, `226` rows),
+    pub async fn fetch_and_decode_hero(
+        &self,
+        url_or_key: &str,
+        cancel: CancellationToken,
+    ) -> Result<DecodedArtwork, String> {
+        let raw_key = url_or_key.trim();
+        if raw_key.is_empty() {
+            return Err("empty artwork key".into());
+        }
+        let hero_url = if raw_key.starts_with("https://") || raw_key.starts_with("http://") {
+            upgrade_hero_banner_url(raw_key)
+        } else {
+            raw_key.to_string()
+        };
+        self.fetch_and_decode_sized(&hero_url, 1600, cancel).await
+    }
+
+    /// Loads artwork upgraded to `size_px` (`1200` fullscreen, `340` cards, `226` rows),
     /// with disk caching and automatic `i.ytimg.com` resolution fallback.
     pub async fn fetch_and_decode_sized(
         &self,
@@ -777,15 +810,24 @@ mod tests {
 
     #[test]
     fn grayscale_hero_image_converts_color_to_neutral_gray() {
-        let img: ImageBuffer<Rgba<u8>, Vec<u8>> =
+        let small: ImageBuffer<Rgba<u8>, Vec<u8>> =
             ImageBuffer::from_pixel(16, 16, Rgba([220, 40, 80, 255]));
-        let decoded = DecodedArtwork {
+        let small_decoded = DecodedArtwork {
             width: 16,
             height: 16,
+            rgba: small.into_raw(),
+        };
+        assert!(small_decoded.to_grayscale_hero_image().is_none());
+
+        let img: ImageBuffer<Rgba<u8>, Vec<u8>> =
+            ImageBuffer::from_pixel(640, 360, Rgba([220, 40, 80, 255]));
+        let decoded = DecodedArtwork {
+            width: 640,
+            height: 360,
             rgba: img.into_raw(),
         };
-        let hero_img = decoded.to_grayscale_hero_image();
-        assert_eq!((hero_img.size().width, hero_img.size().height), (16, 16));
+        let hero_img = decoded.to_grayscale_hero_image().expect("HD hero image");
+        assert_eq!((hero_img.size().width, hero_img.size().height), (640, 360));
         let buf = hero_img.to_rgba8().expect("rgba8");
         let px = buf.as_slice();
         assert_eq!(px[0], px[1]);

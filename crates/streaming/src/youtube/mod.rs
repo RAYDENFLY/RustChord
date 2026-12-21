@@ -14,7 +14,9 @@ pub use models::{
     InnertubeHomeShelf, InnertubePlaylistPage, InnertubeSearchPage, InnertubeSearchSuggestions,
     InnertubeTrack, SearchFilter,
 };
-pub use parser::{InnertubeWatchPage, upgrade_thumbnail_url, ytimg_fallback_urls};
+pub use parser::{
+    InnertubeWatchPage, upgrade_hero_banner_url, upgrade_thumbnail_url, ytimg_fallback_urls,
+};
 pub use player::YouTubeStreamResolver;
 pub use session_store::{
     GOOGLE_YTM_LOGIN_URL, SessionValidationStatus, StoredYoutubeAccount, YTCFG_PROBE_JS,

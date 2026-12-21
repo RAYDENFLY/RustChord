@@ -72,7 +72,7 @@ export component IconSidebar inherits Rectangle {
 
     // Compute active slot index for smooth sliding left-edge indicator
     // Slots: 0=listen-now, 1=browse, 2=search, 3=radio, 4=collection, 5=recently-added, 6=downloads, 7=albums, 8=queue, 9=settings
-    property <int> active-slot: search-active ? 2
+    property <int> active-slot: (search-active || active-route == "search") ? 2
         : (active-panel == "queue" ? 8
         : (active-route == "listen-now" ? 0
         : (active-route == "browse" ? 1
@@ -177,7 +177,7 @@ export component IconSidebar inherits Rectangle {
                 icon-path: IconPaths.search;
                 tooltip-text: "Cari";
                 active: root.search-active;
-                clicked => { root.focus-search(); }
+                clicked => { root.navigate("search"); }
             }
         }
         HorizontalLayout {

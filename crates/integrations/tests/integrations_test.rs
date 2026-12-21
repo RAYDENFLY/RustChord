@@ -98,6 +98,8 @@ fn discord_ipc_graceful_when_disabled_or_closed_and_listen_together_validation()
             title: "T".into(),
             artist: "A".into(),
             album: "Al".into(),
+            artwork_url: None,
+            video_id: None,
             is_playing: true,
             position_secs: 0,
             duration_secs: Some(120),

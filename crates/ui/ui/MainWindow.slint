@@ -27,6 +27,12 @@ export component MainWindow inherits Window {
     in-out property <bool> search-loading: false;
     in-out property <string> search-error: "";
     in-out property <[SearchResultItem]> search-results;
+    in-out property <[string]> recent-search-queries;
+    in-out property <[SearchResultItem]> search-played-items;
+    in-out property <bool> discord-rpc-enabled: true;
+    in-out property <bool> discord-show-cover: true;
+    in-out property <bool> discord-hide-when-paused: false;
+    in-out property <string> discord-status-text: "Menunggu Discord desktop";
     in-out property <string> active-panel: "none";
     in-out property <bool> bit-perfect-exclusive: false;
     in-out property <string> settings-path: "%APPDATA%\\BitChord\\settings.toml";
@@ -125,6 +131,12 @@ export component MainWindow inherits Window {
     callback go-forward();
     callback search-changed(string);
     callback select-search-result(int);
+    callback delete-search-history-item(string);
+    callback clear-search-history();
+    callback play-search-played-item(int);
+    callback toggle-discord-rpc();
+    callback toggle-discord-show-cover();
+    callback toggle-discord-hide-when-paused();
     callback toggle-theme();
     callback toggle-panel(string);
     callback close-panel();
@@ -261,6 +273,32 @@ export component MainWindow inherits Window {
             if (event.text == "q" || event.text == "Q") {
                 root.toggle-panel("queue");
                 return accept;
+            }
+            if (!root.fullscreen-open) {
+                if (event.text == Key.PageDown) {
+                    content-area.scroll-by-key(-380px);
+                    return accept;
+                }
+                if (event.text == Key.PageUp) {
+                    content-area.scroll-by-key(380px);
+                    return accept;
+                }
+                if (event.text == Key.Home) {
+                    content-area.scroll-to-top();
+                    return accept;
+                }
+                if (event.text == Key.End) {
+                    content-area.scroll-to-bottom();
+                    return accept;
+                }
+                if (event.text == Key.DownArrow) {
+                    content-area.scroll-by-key(-96px);
+                    return accept;
+                }
+                if (event.text == Key.UpArrow) {
+                    content-area.scroll-by-key(96px);
+                    return accept;
+                }
             }
             reject
         }
@@ -605,11 +643,23 @@ export component MainWindow inherits Window {
                         width: 100%;
                         height: 100%;
 
-                        ContentArea {
+                        content-area := ContentArea {
                             horizontal-stretch: 1;
                             min-width: 0px;
                             height: 100%;
                             active-route: root.active-route;
+                            recent-search-queries: root.recent-search-queries;
+                            search-played-items: root.search-played-items;
+                            discord-rpc-enabled: root.discord-rpc-enabled;
+                            discord-show-cover: root.discord-show-cover;
+                            discord-hide-when-paused: root.discord-hide-when-paused;
+                            discord-status-text: root.discord-status-text;
+                            delete-search-history-item(q) => { root.delete-search-history-item(q); }
+                            clear-search-history => { root.clear-search-history(); }
+                            play-search-played-item(i) => { root.play-search-played-item(i); }
+                            toggle-discord-rpc => { root.toggle-discord-rpc(); }
+                            toggle-discord-show-cover => { root.toggle-discord-show-cover(); }
+                            toggle-discord-hide-when-paused => { root.toggle-discord-hide-when-paused(); }
                         home-subtab <=> root.home-subtab;
                         search-query <=> root.search-query;
                         search-loading: root.search-loading;

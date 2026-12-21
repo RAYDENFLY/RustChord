@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
 
@@ -10,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 pub type SourceId = String;
 
 /// Classification of a music source provider.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum SourceKind {
     Addon,
     Local,
@@ -191,7 +192,7 @@ impl ResolvedStream {
 }
 
 /// Normalized track metadata returned by `MusicSource::search` and `track_details`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SourceTrack {
     pub source_id: SourceId,
     pub source_kind: SourceKind,

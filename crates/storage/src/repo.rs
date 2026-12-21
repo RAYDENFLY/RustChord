@@ -604,6 +604,48 @@ impl LibraryDatabase {
         Ok(())
     }
 
+    pub fn delete_search_query(&self, query: &str) -> Result<(), StorageError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "DELETE FROM search_history WHERE query = ?1",
+            params![query],
+        )?;
+        Ok(())
+    }
+
+    pub fn record_search_played(
+        &self,
+        track_key: &str,
+        track_json: &str,
+    ) -> Result<(), StorageError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO search_played_tracks(track_key, track_json, played_at_secs) VALUES (?1, ?2, ?3)
+             ON CONFLICT(track_key) DO UPDATE SET track_json = excluded.track_json, played_at_secs = excluded.played_at_secs",
+            params![track_key, track_json, now_secs()],
+        )?;
+        conn.execute(
+            "DELETE FROM search_played_tracks WHERE track_key NOT IN (
+                SELECT track_key FROM search_played_tracks ORDER BY played_at_secs DESC LIMIT 20
+            )",
+            [],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_search_played(&self, limit: usize) -> Result<Vec<String>, StorageError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT track_json FROM search_played_tracks ORDER BY played_at_secs DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit as i64], |r| r.get(0))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
     pub fn save_playback_session(
         &self,
         session: &PlaybackSessionState,
