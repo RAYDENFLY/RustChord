@@ -970,8 +970,8 @@ export component SidePanel inherits Rectangle {
 
                     lyr-list := VerticalLayout {
                         spacing: 6px;
-                        padding-top: sp-lyr-flick.height * 0.25;
-                        padding-bottom: sp-lyr-flick.height * 0.25;
+                        padding-top: 16px;
+                        padding-bottom: 16px;
                         for lyr[sidx] in lyrics-lines: Rectangle {
                             property <bool> is-interlude: lyr.text == "• • •";
                             property <bool> is-curr-active: lyrics-synced && sidx == root.active-lyric-index;
