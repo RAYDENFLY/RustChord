@@ -11,6 +11,7 @@ export { ThemeTokens, SearchResultItem, AddonUiItem, HomeShelfUiItem, TrackDetai
 
 export component MainWindow inherits Window {
     title: "RustCord";
+    no-frame: true;
     min-width: 880px;
     min-height: 580px;
     preferred-width: 1280px;
@@ -18,6 +19,8 @@ export component MainWindow inherits Window {
     background: ThemeTokens.bg-window;
     forward-focus: key-handler;
 
+    in-out property <bool> window-focused: true;
+    in-out property <bool> window-maximized: false;
     in-out property <image> mesh-backdrop;
     in-out property <string> active-route: "listen-now";
     in-out property <string> page-title: "Beranda";
@@ -200,6 +203,11 @@ export component MainWindow inherits Window {
     callback set-lyrics-font-size(float);
     callback clear-lyrics-cache();
     callback quit-app();
+    callback window-close-clicked();
+    callback window-minimize-clicked();
+    callback window-toggle-maximize();
+    callback window-start-drag();
+    callback window-start-resize(string);
     callback toggle-eq-enabled();
     callback toggle-eq-mode();
     callback cycle-eq-preset();
@@ -313,10 +321,12 @@ export component MainWindow inherits Window {
             background: ThemeTokens.bg-gradient;
         }
 
-        // Main Liquid Glass Workspace: Left IconSidebar + Right Content & Player
+        // Main Liquid Glass Workspace: below 36px custom macOS-style title bar
         Rectangle {
+            x: 0px;
+            y: 36px;
             width: 100%;
-            height: 100%;
+            height: max(0px, parent.height - 36px);
             background: transparent;
             opacity: 1.0 - (clamp(root.fullscreen-morph, 0.0, 1.0) * 0.28);
 
@@ -971,14 +981,15 @@ export component MainWindow inherits Window {
             }
         }
 
-        // Fullscreen Player Overlay with 400ms ease-out slide + 0.96->1.0 scale morph
+        // Fullscreen Player Overlay below 36px custom title bar (title bar remains visible above)
         if root.fullscreen-open || root.fullscreen-morph > 0.005: FullscreenPlayerView {
             property <float> m: clamp(root.fullscreen-morph, 0.0, 1.0);
             property <float> s: ThemeTokens.reduced-motion ? 1.0 : (0.96 + 0.04 * m);
+            property <length> content-h: max(0px, parent.height - 36px);
             x: (parent.width - self.width) / 2;
-            y: ThemeTokens.reduced-motion ? 0px : ((1.0 - m) * parent.height);
+            y: 36px + (ThemeTokens.reduced-motion ? 0px : ((1.0 - m) * content-h));
             width: parent.width * s;
-            height: parent.height * s;
+            height: content-h * s;
             opacity: m;
             mesh-backdrop: root.mesh-backdrop;
             track-title: root.track-title;
@@ -1055,6 +1066,185 @@ export component MainWindow inherits Window {
                 height: 100%;
                 source: root.track-artwork;
                 image-fit: cover;
+            }
+        }
+
+        // Custom macOS-style 36px Title Bar (transparent over top gradient, traffic lights on left, "RustCord" centered)
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 36px;
+            background: transparent;
+
+            // Drag & Double-click area across entire title bar (outside buttons)
+            title-drag-ta := TouchArea {
+                width: 100%;
+                height: 100%;
+                double-clicked => { root.window-toggle-maximize(); }
+                moved => {
+                    if (self.pressed && (abs(self.mouse-x - self.pressed-x) > 2px || abs(self.mouse-y - self.pressed-y) > 2px)) {
+                        root.window-start-drag();
+                    }
+                }
+            }
+
+            // Centered "RustCord" title (centered across full window width)
+            Text {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                text: "RustCord";
+                font-size: 13px;
+                font-weight: 600;
+                color: rgba(255, 255, 255, 0.80);
+            }
+
+            // Left macOS Traffic-Light Window Controls (Close, Minimize, Maximize/Restore)
+            Rectangle {
+                property <bool> group-hovered: close-tl-ta.has-hover || min-tl-ta.has-hover || max-tl-ta.has-hover;
+                x: 14px;
+                y: 12px;
+                width: 52px;
+                height: 12px;
+                background: transparent;
+
+                // Close (#FF5F57)
+                Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: 12px;
+                    height: 12px;
+                    border-radius: 6px;
+                    background: root.window-focused ? #FF5F57 : rgba(255, 255, 255, 0.22);
+                    close-tl-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.window-close-clicked(); }
+                    }
+                    if group-hovered: VectorIcon {
+                        x: 2.5px;
+                        y: 2.5px;
+                        icon-size: 7px;
+                        path-data: IconPaths.close;
+                        icon-color: #1E0608;
+                    }
+                }
+
+                // Minimize (#FEBC2E)
+                Rectangle {
+                    x: 20px;
+                    y: 0px;
+                    width: 12px;
+                    height: 12px;
+                    border-radius: 6px;
+                    background: root.window-focused ? #FEBC2E : rgba(255, 255, 255, 0.22);
+                    min-tl-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.window-minimize-clicked(); }
+                    }
+                    if group-hovered: Rectangle {
+                        x: 2.5px;
+                        y: 5.5px;
+                        width: 7px;
+                        height: 1.5px;
+                        border-radius: 0.75px;
+                        background: #1E0608;
+                    }
+                }
+
+                // Maximize / Restore (#28C840)
+                Rectangle {
+                    x: 40px;
+                    y: 0px;
+                    width: 12px;
+                    height: 12px;
+                    border-radius: 6px;
+                    background: root.window-focused ? #28C840 : rgba(255, 255, 255, 0.22);
+                    max-tl-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.window-toggle-maximize(); }
+                    }
+                    if group-hovered: VectorIcon {
+                        x: 2.5px;
+                        y: 2.5px;
+                        icon-size: 7px;
+                        path-data: root.window-maximized ? IconPaths.fullscreen-enter : IconPaths.plus;
+                        icon-color: #1E0608;
+                    }
+                }
+            }
+        }
+
+        // 6px Edge & Corner Resize Handles when not maximized
+        if !root.window-maximized: TouchArea {
+            x: 6px; y: 0px; width: max(0px, parent.width - 12px); height: 6px;
+            mouse-cursor: ns-resize;
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                    root.window-start-resize("top");
+                }
+            }
+        }
+        if !root.window-maximized: TouchArea {
+            x: 6px; y: max(0px, parent.height - 6px); width: max(0px, parent.width - 12px); height: 6px;
+            mouse-cursor: ns-resize;
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                    root.window-start-resize("bottom");
+                }
+            }
+        }
+        if !root.window-maximized: TouchArea {
+            x: 0px; y: 6px; width: 6px; height: max(0px, parent.height - 12px);
+            mouse-cursor: ew-resize;
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                    root.window-start-resize("left");
+                }
+            }
+        }
+        if !root.window-maximized: TouchArea {
+            x: max(0px, parent.width - 6px); y: 6px; width: 6px; height: max(0px, parent.height - 12px);
+            mouse-cursor: ew-resize;
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                    root.window-start-resize("right");
+                }
+            }
+        }
+        if !root.window-maximized: TouchArea {
+            x: 0px; y: 0px; width: 8px; height: 8px;
+            mouse-cursor: nwse-resize;
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                    root.window-start-resize("top-left");
+                }
+            }
+        }
+        if !root.window-maximized: TouchArea {
+            x: max(0px, parent.width - 8px); y: 0px; width: 8px; height: 8px;
+            mouse-cursor: nesw-resize;
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                    root.window-start-resize("top-right");
+                }
+            }
+        }
+        if !root.window-maximized: TouchArea {
+            x: 0px; y: max(0px, parent.height - 8px); width: 8px; height: 8px;
+            mouse-cursor: nesw-resize;
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                    root.window-start-resize("bottom-left");
+                }
+            }
+        }
+        if !root.window-maximized: TouchArea {
+            x: max(0px, parent.width - 8px); y: max(0px, parent.height - 8px); width: 8px; height: 8px;
+            mouse-cursor: nwse-resize;
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                    root.window-start-resize("bottom-right");
+                }
             }
         }
     }

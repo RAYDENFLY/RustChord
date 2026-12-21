@@ -2,6 +2,8 @@
 
 mod artwork_loader;
 mod diagnostics;
+#[cfg(windows)]
+mod frameless_win;
 mod source_manager;
 mod updater;
 mod youtube_webview;
@@ -5125,6 +5127,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let Ok(mut state) = ctrl.try_lock() else {
                         return;
                     };
+                    #[cfg(windows)]
+                    {
+                        let focused = frameless_win::is_window_focused();
+                        if win.get_window_focused() != focused {
+                            win.set_window_focused(focused);
+                        }
+                    }
+                    let maximized = win.window().is_maximized();
+                    if win.get_window_maximized() != maximized {
+                        win.set_window_maximized(maximized);
+                    }
                     sync_playback_to_ui(&win, &state);
                     let pb_state = state.playback_ctrl.snapshot().state;
                     if pb_state == PlaybackState::Ended && !state.auto_advancing {
@@ -5963,6 +5976,54 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             slint::CloseRequestResponse::HideWindow
         });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_window_close_clicked(move || {
+            if let Some(win) = weak.upgrade() {
+                let mut state = ctrl.lock().unwrap();
+                let size = win.window().size();
+                state.settings.window.maximized = win.window().is_maximized();
+                if !state.settings.window.maximized {
+                    state.settings.window.width = size.width as f32;
+                    state.settings.window.height = size.height as f32;
+                }
+                state.discord_rpc.shutdown();
+                state.persist_settings();
+                let _ = win.hide();
+            }
+            let _ = slint::quit_event_loop();
+        });
+    }
+    window.on_window_minimize_clicked(|| {
+        #[cfg(windows)]
+        frameless_win::minimize_window();
+    });
+    {
+        let weak = window.as_weak();
+        window.on_window_toggle_maximize(move || {
+            if let Some(win) = weak.upgrade() {
+                let next = !win.window().is_maximized();
+                win.window().set_maximized(next);
+                win.set_window_maximized(next);
+            }
+        });
+    }
+    window.on_window_start_drag(|| {
+        #[cfg(windows)]
+        frameless_win::start_window_drag();
+    });
+    window.on_window_start_resize(|dir| {
+        #[cfg(windows)]
+        frameless_win::start_window_resize(dir.as_str());
+    });
+
+    window.show()?;
+    #[cfg(windows)]
+    if let Some(hwnd) = frameless_win::find_and_store_main_hwnd() {
+        frameless_win::configure_frameless_window(hwnd);
     }
 
     info!("RustCord Desktop launched");
