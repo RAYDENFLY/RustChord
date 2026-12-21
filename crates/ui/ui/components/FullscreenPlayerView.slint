@@ -608,103 +608,13 @@ export component FullscreenPlayerView inherits Rectangle {
                         }
                     }
 
-                    if !root.lyrics-instrumental: VerticalLayout {
+                    if !root.lyrics-instrumental: Rectangle {
                         width: 100%;
                         height: 100%;
-                        spacing: 10px;
+                        background: transparent;
+                        clip: true;
 
-                        // Dedicated thin glass control bar ABOVE scroll area (no text overlap)
-                        Rectangle {
-                            height: 36px;
-                            border-radius: 10px;
-                            background: rgba(255, 255, 255, 0.04);
-                            border-width: 1px;
-                            border-color: ThemeTokens.glass-border;
-
-                            HorizontalLayout {
-                                padding-left: 12px;
-                                padding-right: 8px;
-                                alignment: end;
-                                spacing: 6px;
-
-                                if root.lyrics-synced && root.user-scrolling: VerticalLayout {
-                                    alignment: center;
-                                    Rectangle {
-                                        width: 82px;
-                                        height: 24px;
-                                        border-radius: ThemeTokens.radius-pill;
-                                        background: ThemeTokens.accent;
-                                        border-width: 1px;
-                                        border-color: ThemeTokens.accent;
-                                        flw-ta := TouchArea {
-                                            mouse-cursor: pointer;
-                                            clicked => {
-                                                root.user-scrolling = false;
-                                            }
-                                        }
-                                        Text {
-                                            width: 100%; height: 100%;
-                                            text: "Ikuti lirik";
-                                            font-size: 10px;
-                                            font-weight: 700;
-                                            color: #FFFFFF;
-                                            horizontal-alignment: center;
-                                            vertical-alignment: center;
-                                        }
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    Rectangle {
-                                        width: 28px; height: 24px;
-                                        border-radius: ThemeTokens.radius-pill;
-                                        background: fdec-ta.has-hover ? ThemeTokens.glass-bg-elevated : ThemeTokens.glass-bg;
-                                        border-width: 1px; border-color: ThemeTokens.glass-border;
-                                        fdec-ta := TouchArea {
-                                            mouse-cursor: pointer;
-                                            clicked => { root.set-lyrics-font-size(-2.0); }
-                                        }
-                                        Text {
-                                            width: 100%; height: 100%;
-                                            text: "A-";
-                                            font-size: 10px; font-weight: 600;
-                                            color: ThemeTokens.text-primary;
-                                            horizontal-alignment: center; vertical-alignment: center;
-                                        }
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    Rectangle {
-                                        width: 28px; height: 24px;
-                                        border-radius: ThemeTokens.radius-pill;
-                                        background: finc-ta.has-hover ? ThemeTokens.glass-bg-elevated : ThemeTokens.glass-bg;
-                                        border-width: 1px; border-color: ThemeTokens.glass-border;
-                                        finc-ta := TouchArea {
-                                            mouse-cursor: pointer;
-                                            clicked => { root.set-lyrics-font-size(2.0); }
-                                        }
-                                        Text {
-                                            width: 100%; height: 100%;
-                                            text: "A+";
-                                            font-size: 10px; font-weight: 600;
-                                            color: ThemeTokens.text-primary;
-                                            horizontal-alignment: center; vertical-alignment: center;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Lyrics scroll area starting cleanly below control bar with 15% top/bottom fade
-                        Rectangle {
-                            vertical-stretch: 1;
-                            background: transparent;
-                            clip: true;
-
-                            lyr-flick := Flickable {
+                        lyr-flick := Flickable {
                                 property <length> active-row-y: 0px;
                                 property <length> active-row-h: 46px;
                                 property <int> active-row-gen: 0;
@@ -743,8 +653,8 @@ export component FullscreenPlayerView inherits Rectangle {
                                 lyr-col := VerticalLayout {
                                     alignment: start;
                                     spacing: 20px;
-                                    padding-top: lyr-flick.height / 2;
-                                    padding-bottom: lyr-flick.height / 2;
+                                    padding-top: lyr-flick.height * 0.15;
+                                    padding-bottom: lyr-flick.height * 0.15;
                                     padding-left: 12px;
                                     padding-right: 20px;
 
@@ -834,20 +744,70 @@ export component FullscreenPlayerView inherits Rectangle {
                                 }
                             }
 
-                            // 15% Top & Bottom Fade Gradients
-                            Rectangle {
-                                x: 0px;
-                                y: 0px;
-                                width: 100%;
-                                height: parent.height * 0.15;
-                                background: @linear-gradient(180deg, rgba(16, 4, 7, 0.82) 0%, transparent 100%);
+                        // Floating round A- / A+ / Ikuti lirik buttons at top-right without wide bar
+                        HorizontalLayout {
+                            x: parent.width - self.preferred-width - 12px;
+                            y: 8px;
+                            width: self.preferred-width;
+                            height: 28px;
+                            spacing: 6px;
+
+                            if root.lyrics-synced && root.user-scrolling: Rectangle {
+                                width: 78px;
+                                height: 28px;
+                                border-radius: 14px;
+                                background: ThemeTokens.accent;
+                                flw-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.user-scrolling = false;
+                                    }
+                                }
+                                Text {
+                                    width: 100%; height: 100%;
+                                    text: "Ikuti lirik";
+                                    font-size: 10px;
+                                    font-weight: 700;
+                                    color: #FFFFFF;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
                             }
+
                             Rectangle {
-                                x: 0px;
-                                y: parent.height - self.height;
-                                width: 100%;
-                                height: parent.height * 0.15;
-                                background: @linear-gradient(180deg, transparent 0%, rgba(28, 6, 10, 0.82) 100%);
+                                width: 28px; height: 28px;
+                                border-radius: 14px;
+                                background: fdec-ta.has-hover ? ThemeTokens.glass-bg-elevated : ThemeTokens.glass-bg;
+                                border-width: 1px; border-color: ThemeTokens.glass-border;
+                                fdec-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.set-lyrics-font-size(-2.0); }
+                                }
+                                Text {
+                                    width: 100%; height: 100%;
+                                    text: "A-";
+                                    font-size: 10px; font-weight: 600;
+                                    color: ThemeTokens.text-primary;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                }
+                            }
+
+                            Rectangle {
+                                width: 28px; height: 28px;
+                                border-radius: 14px;
+                                background: finc-ta.has-hover ? ThemeTokens.glass-bg-elevated : ThemeTokens.glass-bg;
+                                border-width: 1px; border-color: ThemeTokens.glass-border;
+                                finc-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.set-lyrics-font-size(2.0); }
+                                }
+                                Text {
+                                    width: 100%; height: 100%;
+                                    text: "A+";
+                                    font-size: 10px; font-weight: 600;
+                                    color: ThemeTokens.text-primary;
+                                    horizontal-alignment: center; vertical-alignment: center;
+                                }
                             }
                         }
                     }

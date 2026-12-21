@@ -157,6 +157,7 @@ export component SidePanel inherits Rectangle {
     in-out property <string> manual-lyric-title: "";
     in-out property <string> manual-lyric-artist: "";
     property <bool> lyrics-user-scrolling: false;
+    property <bool> manual-lyrics-open: false;
 
     Timer {
         interval: 3s;
@@ -941,8 +942,8 @@ export component SidePanel inherits Rectangle {
 
                     lyr-list := VerticalLayout {
                         spacing: 6px;
-                        padding-top: sp-lyr-flick.height / 2;
-                        padding-bottom: sp-lyr-flick.height / 2;
+                        padding-top: sp-lyr-flick.height * 0.15;
+                        padding-bottom: sp-lyr-flick.height * 0.15;
                         for lyr[sidx] in lyrics-lines: Rectangle {
                             property <bool> is-interlude: lyr.text == "• • •";
                             property <bool> is-curr-active: lyrics-synced && sidx == root.active-lyric-index;
@@ -998,37 +999,43 @@ export component SidePanel inherits Rectangle {
                         }
                     }
                 }
-
-                // 15% Top & Bottom Fade Gradients
-                Rectangle {
-                    x: 0px;
-                    y: 0px;
-                    width: 100%;
-                    height: parent.height * 0.15;
-                    background: @linear-gradient(180deg, rgba(20, 6, 10, 0.80) 0%, transparent 100%);
-                }
-                Rectangle {
-                    x: 0px;
-                    y: parent.height - self.height;
-                    width: 100%;
-                    height: parent.height * 0.15;
-                    background: @linear-gradient(180deg, transparent 0%, rgba(28, 6, 10, 0.80) 100%);
-                }
             }
 
-            // Bottom: Source attribution + "Cari ulang lirik" + manual title/artist fields (only when a track is playing)
-            if has-playing-track && !is-loading-lyrics: Rectangle {
-                height: 1px;
-                background: ThemeTokens.glass-border;
-            }
+            // Bottom: Compact Source + "Cari ulang" toggle (expands manual fields only when clicked or no lyrics found)
             if has-playing-track && !is-loading-lyrics: VerticalLayout {
                 spacing: 6px;
-                if lyrics-source-name != "": Text {
-                    text: "Sumber: " + lyrics-source-name;
-                    font-size: 10px;
-                    color: ThemeTokens.text-tertiary;
-                }
                 HorizontalLayout {
+                    alignment: space-between;
+                    height: 22px;
+                    Text {
+                        text: lyrics-source-name != "" ? ("Sumber: " + lyrics-source-name) : "";
+                        font-size: 10px;
+                        color: ThemeTokens.text-tertiary;
+                        vertical-alignment: center;
+                    }
+                    if lyrics-lines.length > 0: Rectangle {
+                        width: 72px;
+                        height: 22px;
+                        border-radius: 11px;
+                        background: man-tog-ta.has-hover ? ThemeTokens.glass-bg-elevated : ThemeTokens.glass-bg;
+                        border-width: 1px;
+                        border-color: ThemeTokens.glass-border;
+                        man-tog-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.manual-lyrics-open = !root.manual-lyrics-open; }
+                        }
+                        Text {
+                            width: 100%; height: 100%;
+                            text: root.manual-lyrics-open ? "Tutup" : "Cari ulang";
+                            font-size: 10px;
+                            font-weight: 600;
+                            color: ThemeTokens.text-secondary;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                if root.manual-lyrics-open || lyrics-lines.length == 0: HorizontalLayout {
                     spacing: 6px;
                     Rectangle {
                         horizontal-stretch: 1;
@@ -1081,7 +1088,7 @@ export component SidePanel inherits Rectangle {
                         }
                     }
                 }
-                Rectangle {
+                if root.manual-lyrics-open || lyrics-lines.length == 0: Rectangle {
                     height: 30px;
                     border-radius: ThemeTokens.radius-sm;
                     background: retry-lyr-ta.has-hover ? ThemeTokens.glass-bg-hover : ThemeTokens.glass-bg-elevated;
