@@ -854,6 +854,7 @@ export component MainWindow inherits Window {
                         visible: self.opacity > 0.01;
                         animate x, opacity { duration: ThemeTokens.dur-base; easing: ThemeTokens.ease-out; }
                         active-panel: root.active-panel;
+                        track-title: root.track-title;
                         bit-perfect-exclusive: root.bit-perfect-exclusive;
                         is-playing: root.is-playing;
                         volume: root.volume;

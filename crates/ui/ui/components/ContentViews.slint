@@ -214,7 +214,7 @@ component RecentsGridCell inherits Rectangle {
     callback play-clicked();
     callback queue-clicked();
 
-    height: 60px;
+    height: 56px;
     border-radius: 8px;
     background: cell-ta.has-hover ? rgba(255, 255, 255, 0.06) : transparent;
     animate background { duration: ThemeTokens.dur-ui; easing: ThemeTokens.ease-out; }
@@ -225,7 +225,10 @@ component RecentsGridCell inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding: 6px;
+        padding-left: 4px;
+        padding-right: 4px;
+        padding-top: 4px;
+        padding-bottom: 4px;
         spacing: 12px;
 
         // 48px square cover (rounded 6px) + hover play overlay
@@ -270,6 +273,7 @@ component RecentsGridCell inherits Rectangle {
 
         VerticalLayout {
             horizontal-stretch: 1;
+            min-width: 0px;
             alignment: center;
             spacing: 2px;
 
@@ -424,7 +428,7 @@ component SpotifyHorizontalShelf inherits VerticalLayout {
     property <int> visible-cards: max(1, floor((root.width + root.card-gap) / root.step-stride));
     property <bool> shelf-scrolling: false;
 
-    spacing: 12px;
+    spacing: 6px;
 
     shelf-idle-timer := Timer {
         interval: 900ms;
@@ -458,7 +462,7 @@ component SpotifyHorizontalShelf inherits VerticalLayout {
     }
 
     shelf-area := Rectangle {
-        height: root.card-w + 62px;
+        height: root.card-w + 46px;
         background: transparent;
 
         hover-ta := TouchArea {
@@ -574,22 +578,22 @@ component SpotifyHorizontalShelf inherits VerticalLayout {
         }
     }
 
-    // Thin draggable horizontal glass slider synced with shelf scroll
+    // Thin draggable horizontal glass slider synced with shelf scroll (<=10px below card text)
     if flick.content-width > flick.width: Rectangle {
         property <length> max-scroll: max(1px, flick.content-width - flick.width);
-        property <length> thumb-w: clamp(self.width * (flick.width / flick.content-width), 44px, self.width);
+        property <length> thumb-w: clamp(self.width * (flick.width / flick.content-width), 48px, self.width);
         property <float> ratio: clamp(-flick.content-x / max-scroll, 0.0, 1.0);
-        height: 12px;
+        height: 10px;
         background: transparent;
         opacity: (hover-ta.has-hover || slider-ta.has-hover || slider-ta.pressed || root.shelf-scrolling) ? 1.0 : 0.35;
         animate opacity { duration: 180ms; easing: ThemeTokens.ease-out; }
 
         Rectangle {
-            y: 4px;
+            y: 3px;
             width: 100%;
             height: 4px;
             border-radius: 2px;
-            background: ThemeTokens.track-bg;
+            background: rgba(255, 255, 255, 0.08);
 
             Rectangle {
                 x: (parent.width - thumb-w) * ratio;
@@ -597,7 +601,10 @@ component SpotifyHorizontalShelf inherits VerticalLayout {
                 width: thumb-w;
                 height: 4px;
                 border-radius: 2px;
-                background: (slider-ta.has-hover || slider-ta.pressed) ? ThemeTokens.text-primary : ThemeTokens.glass-border-hover;
+                background: (slider-ta.has-hover || slider-ta.pressed)
+                    ? rgba(255, 255, 255, 0.70)
+                    : rgba(255, 255, 255, 0.40);
+                animate background { duration: 150ms; }
             }
         }
 
@@ -1807,20 +1814,25 @@ export component ContentArea inherits Rectangle {
                                 }
 
                                 VerticalLayout {
-                                    spacing: 6px;
+                                    property <length> col-gap: 24px;
+                                    property <length> cell-w: (self.width - (recents-cols - 1) * col-gap) / recents-cols;
+                                    spacing: 10px;
                                     for r in [0, 1, 2, 3]: VerticalLayout {
-                                        if r * recents-cols < recents-total: HorizontalLayout {
-                                            spacing: 12px;
-                                            for c in [0, 1, 2, 3]: HorizontalLayout {
+                                        if r * recents-cols < recents-total: Rectangle {
+                                            height: 56px;
+                                            background: transparent;
+                                            for c in [0, 1, 2, 3]: Rectangle {
+                                                x: c * (cell-w + col-gap);
+                                                y: 0px;
+                                                width: cell-w;
+                                                height: 56px;
+                                                visible: c < recents-cols && (r * recents-cols + c) < recents-total;
                                                 if c < recents-cols && (r * recents-cols + c) < recents-total: RecentsGridCell {
-                                                    horizontal-stretch: 1;
+                                                    width: 100%;
+                                                    height: 56px;
                                                     item: root.home-recents[r * recents-cols + c];
                                                     play-clicked => { root.play-home-track(root.home-recents[r * recents-cols + c].track-key); }
                                                     queue-clicked => { root.play-home-track(root.home-recents[r * recents-cols + c].track-key); }
-                                                }
-                                                if c < recents-cols && (r * recents-cols + c) >= recents-total: Rectangle {
-                                                    horizontal-stretch: 1;
-                                                    height: 0px;
                                                 }
                                             }
                                         }

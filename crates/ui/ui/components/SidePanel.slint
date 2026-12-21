@@ -133,6 +133,7 @@ export component PlayingEqBars inherits Rectangle {
 
 export component SidePanel inherits Rectangle {
     in property <string> active-panel: "none";
+    in property <string> track-title: "Tidak Memutar";
     in property <bool> bit-perfect-exclusive: false;
     in property <bool> is-playing: false;
     in property <float> volume: 0.75;
@@ -752,10 +753,48 @@ export component SidePanel inherits Rectangle {
         }
 
         if active-panel == "lyrics": VerticalLayout {
+            property <bool> has-playing-track: root.track-title != "" && root.track-title != "Tidak Memutar";
+            property <bool> is-loading-lyrics: has-playing-track && root.lyrics-status == "Memuat lirik...";
             vertical-stretch: 1;
             spacing: 10px;
 
-            if lyrics-instrumental: VerticalLayout {
+            // 1. Tidak ada lagu diputar -> empty state tanpa kolom pencarian manual
+            if !has-playing-track: VerticalLayout {
+                vertical-stretch: 1;
+                alignment: center;
+                spacing: 8px;
+                VectorIcon {
+                    x: (parent.width - self.width) / 2;
+                    path-data: IconPaths.lyrics;
+                    icon-size: 30px;
+                    icon-color: ThemeTokens.text-tertiary;
+                }
+                Text {
+                    text: "Putar lagu untuk melihat lirik";
+                    font-size: 14px;
+                    font-weight: 600;
+                    color: ThemeTokens.text-primary;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+
+            // 2. Sedang memuat -> skeleton shimmer, bukan teks
+            if is-loading-lyrics: VerticalLayout {
+                vertical-stretch: 1;
+                alignment: center;
+                spacing: 12px;
+                padding-left: 8px;
+                padding-right: 8px;
+                for w in [0.78, 0.92, 0.65, 0.86, 0.72, 0.58]: Rectangle {
+                    width: parent.width * w;
+                    height: 16px;
+                    border-radius: 6px;
+                    background: rgba(255, 255, 255, 0.08);
+                }
+            }
+
+            if has-playing-track && !is-loading-lyrics && lyrics-instrumental: VerticalLayout {
                 vertical-stretch: 1;
                 alignment: center;
                 spacing: 8px;
@@ -774,7 +813,8 @@ export component SidePanel inherits Rectangle {
                 }
             }
 
-            if !lyrics-instrumental && lyrics-lines.length == 0: VerticalLayout {
+            // 3. Lagu diputar tetapi lirik tidak ada
+            if has-playing-track && !is-loading-lyrics && !lyrics-instrumental && lyrics-lines.length == 0: VerticalLayout {
                 vertical-stretch: 1;
                 alignment: center;
                 spacing: 8px;
@@ -785,22 +825,15 @@ export component SidePanel inherits Rectangle {
                     icon-color: ThemeTokens.text-tertiary;
                 }
                 Text {
-                    text: "Lirik Tidak Tersedia";
+                    text: "Lirik tidak tersedia";
                     font-size: 14px;
                     font-weight: 600;
                     color: ThemeTokens.text-primary;
                     horizontal-alignment: center;
                 }
-                Text {
-                    text: lyrics-status;
-                    font-size: 12px;
-                    color: ThemeTokens.text-secondary;
-                    horizontal-alignment: center;
-                    wrap: word-wrap;
-                }
             }
 
-            if !lyrics-instrumental && lyrics-lines.length > 0: HorizontalLayout {
+            if has-playing-track && !is-loading-lyrics && !lyrics-instrumental && lyrics-lines.length > 0: HorizontalLayout {
                 height: 24px;
                 spacing: 6px;
                 Text {
@@ -867,7 +900,7 @@ export component SidePanel inherits Rectangle {
                 }
             }
 
-            if !lyrics-instrumental && lyrics-lines.length > 0: Rectangle {
+            if has-playing-track && !is-loading-lyrics && !lyrics-instrumental && lyrics-lines.length > 0: Rectangle {
                 vertical-stretch: 1;
                 background: transparent;
                 clip: true;
@@ -983,12 +1016,12 @@ export component SidePanel inherits Rectangle {
                 }
             }
 
-            // Bottom: Source attribution + "Cari ulang lirik" + manual title/artist fields
-            Rectangle {
+            // Bottom: Source attribution + "Cari ulang lirik" + manual title/artist fields (only when a track is playing)
+            if has-playing-track && !is-loading-lyrics: Rectangle {
                 height: 1px;
                 background: ThemeTokens.glass-border;
             }
-            VerticalLayout {
+            if has-playing-track && !is-loading-lyrics: VerticalLayout {
                 spacing: 6px;
                 if lyrics-source-name != "": Text {
                     text: "Sumber: " + lyrics-source-name;
