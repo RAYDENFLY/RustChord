@@ -2,7 +2,7 @@ import { ThemeTokens } from "../tokens.slint";
 import { VectorIcon, IconPaths } from "../icons.slint";
 import { ScrollView } from "std-widgets.slint";
 import { EqualizerView, EqUiModel, EqBandUiItem } from "EqualizerView.slint";
-import { PlayingEqBars } from "SidePanel.slint";
+import { PlayingEqBars, SegmentedTabBar } from "SidePanel.slint";
 
 export { EqUiModel, EqBandUiItem }
 
@@ -2176,52 +2176,19 @@ export component ContentArea inherits Rectangle {
                             }
                         }
 
-                        // Pill Glass Segmented Settings Tabs
-                        Rectangle {
-                            height: 40px;
-                            border-radius: ThemeTokens.radius-pill;
-                            background: ThemeTokens.glass-bg;
-                            border-width: 1px;
-                            border-color: ThemeTokens.glass-border;
-
-                            Rectangle {
-                                x: root.settings-tab == "audio" ? parent.width * 0.25 + 2px
-                                    : (root.settings-tab == "eq" ? parent.width * 0.50 + 2px
-                                    : (root.settings-tab == "sources" ? parent.width * 0.75 + 2px : 4px));
-                                y: 4px;
-                                width: parent.width * 0.25 - 6px;
-                                height: 32px;
-                                border-radius: ThemeTokens.radius-pill;
-                                background: ThemeTokens.glass-bg-elevated;
-                                border-width: 1px;
-                                border-color: ThemeTokens.glass-border-hover;
-                                animate x { duration: ThemeTokens.dur-page; easing: ThemeTokens.ease-out; }
-                            }
-
-                            HorizontalLayout {
-                                padding: 4px;
-                                for tab in [
-                                    { id: "account", label: "Umum" },
-                                    { id: "audio", label: "Audio" },
-                                    { id: "eq", label: "Ekualiser" },
-                                    { id: "sources", label: "Addon" },
-                                ]: Rectangle {
-                                    horizontal-stretch: 1;
-                                    st-ta := TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => { root.settings-tab = tab.id; }
-                                    }
-                                    Text {
-                                        text: tab.label;
-                                        font-size: 12px;
-                                        font-weight: root.settings-tab == tab.id ? 600 : 500;
-                                        color: root.settings-tab == tab.id ? ThemeTokens.text-primary : ThemeTokens.text-secondary;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                        animate color { duration: ThemeTokens.dur-tab-text; }
-                                    }
-                                }
-                            }
+                        // Pill Glass Segmented Settings Tabs (shared SegmentedTabBar)
+                        SegmentedTabBar {
+                            active-id: root.settings-tab;
+                            active-index: root.settings-tab == "audio" ? 1
+                                : (root.settings-tab == "eq" ? 2
+                                : (root.settings-tab == "sources" ? 3 : 0));
+                            tabs: [
+                                { id: "account", label: "Umum" },
+                                { id: "audio", label: "Audio" },
+                                { id: "eq", label: "Ekualiser" },
+                                { id: "sources", label: "Addon" },
+                            ];
+                            tab-selected(id) => { root.settings-tab = id; }
                         }
 
                         // TAB 1: Umum

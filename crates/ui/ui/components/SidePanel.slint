@@ -2,6 +2,69 @@ import { ThemeTokens } from "../tokens.slint";
 import { VectorIcon, IconPaths } from "../icons.slint";
 import { ScrollView } from "std-widgets.slint";
 
+export struct SegmentedTabItem {
+    id: string,
+    label: string,
+}
+
+export component SegmentedTabBar inherits Rectangle {
+    in property <[SegmentedTabItem]> tabs;
+    in property <string> active-id;
+    in property <int> active-index: 0;
+    callback tab-selected(string);
+
+    property <int> count: max(1, root.tabs.length);
+    property <length> slot-w: max(0px, (self.width - 8px) / count);
+
+    height: 40px;
+    border-radius: 20px;
+    background: rgba(255, 255, 255, 0.05);
+    border-width: 1px;
+    border-color: rgba(255, 255, 255, 0.10);
+
+    // Active pill indicator (uniform width, 4px padding on all sides, 250ms ease-out slide)
+    Rectangle {
+        x: 4px + root.active-index * slot-w;
+        y: 4px;
+        width: slot-w;
+        height: 32px;
+        border-radius: 16px;
+        background: rgba(255, 255, 255, 0.12);
+        border-width: 1px;
+        border-color: rgba(255, 255, 255, 0.18);
+        animate x { duration: 250ms; easing: ThemeTokens.ease-out; }
+    }
+
+    // Equal-width clickable tab slots (never sized by text preferred-width)
+    for tab[tidx] in root.tabs: Rectangle {
+        x: 4px + tidx * slot-w;
+        y: 4px;
+        width: slot-w;
+        height: 32px;
+        border-radius: 16px;
+        background: transparent;
+
+        slot-ta := TouchArea {
+            width: 100%;
+            height: 100%;
+            mouse-cursor: pointer;
+            clicked => { root.tab-selected(tab.id); }
+        }
+
+        Text {
+            width: 100%;
+            height: 100%;
+            text: tab.label;
+            font-size: 12px;
+            font-weight: root.active-id == tab.id ? 600 : 500;
+            color: root.active-id == tab.id ? #FFFFFF : rgba(255, 255, 255, 0.65);
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            animate color { duration: ThemeTokens.dur-tab-text; }
+        }
+    }
+}
+
 export struct LyricLineUiItem {
     text: string,
     start-secs: float,
@@ -297,54 +360,19 @@ export component SidePanel inherits Rectangle {
             }
         }
 
-        // Glass pill switcher (4 equal columns, exact proportional pill width & position)
-        Rectangle {
-            property <int> tab-idx: active-panel == "lyrics" ? 1
+        // Glass pill switcher (4 equal-width slots using shared SegmentedTabBar)
+        SegmentedTabBar {
+            active-id: active-panel;
+            active-index: active-panel == "lyrics" ? 1
                 : (active-panel == "track-info" ? 2
                 : (active-panel == "audio-output" ? 3 : 0));
-            property <length> tab-w: max(0px, (self.width - 8px) / 4);
-            height: 36px;
-            border-radius: ThemeTokens.radius-pill;
-            background: ThemeTokens.glass-bg;
-            border-width: 1px;
-            border-color: ThemeTokens.glass-border;
-
-            Rectangle {
-                x: 4px + parent.tab-idx * parent.tab-w;
-                y: 4px;
-                width: parent.tab-w;
-                height: parent.height - 8px;
-                border-radius: self.height / 2;
-                background: ThemeTokens.glass-bg-elevated;
-                border-width: 1px;
-                border-color: ThemeTokens.glass-border-hover;
-                animate x { duration: 250ms; easing: ThemeTokens.ease-out; }
-            }
-
-            HorizontalLayout {
-                padding: 4px;
-                for tab in [
-                    { id: "queue", label: "Antrean" },
-                    { id: "lyrics", label: "Lirik" },
-                    { id: "track-info", label: "Info" },
-                    { id: "audio-output", label: "Audio" },
-                ]: Rectangle {
-                    horizontal-stretch: 1;
-                    pt := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.select-panel(tab.id); }
-                    }
-                    Text {
-                        text: tab.label;
-                        font-size: 11px;
-                        font-weight: active-panel == tab.id ? 600 : 500;
-                        color: active-panel == tab.id ? ThemeTokens.text-primary : ThemeTokens.text-secondary;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                        animate color { duration: ThemeTokens.dur-tab-text; }
-                    }
-                }
-            }
+            tabs: [
+                { id: "queue", label: "Antrean" },
+                { id: "lyrics", label: "Lirik" },
+                { id: "track-info", label: "Info" },
+                { id: "audio-output", label: "Audio" },
+            ];
+            tab-selected(id) => { root.select-panel(id); }
         }
 
         Rectangle {
