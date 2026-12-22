@@ -5746,6 +5746,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 win.set_volume(clamped);
                 win.set_muted(state.settings.audio.muted);
             }
+            let muted_now = state.settings.audio.muted;
+            UI_MOTION.with(|m| {
+                if let Some(mini) = m.borrow().mini_ui.as_ref().and_then(|w| w.upgrade()) {
+                    mini.set_volume(clamped);
+                    mini.set_muted(muted_now);
+                }
+            });
         });
     }
 
@@ -5757,6 +5764,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(win) = weak.upgrade() {
                 win.set_muted(muted);
             }
+            UI_MOTION.with(|m| {
+                if let Some(mini) = m.borrow().mini_ui.as_ref().and_then(|w| w.upgrade()) {
+                    mini.set_muted(muted);
+                }
+            });
         });
     }
 
@@ -7335,6 +7347,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 mini.set_progress(snap.progress);
                 mini.set_elapsed_text(SharedString::from(format_mm_ss(snap.elapsed_seconds)));
                 mini.set_duration_text(SharedString::from(format_mm_ss(snap.duration_seconds)));
+                mini.set_volume(st.settings.audio.volume);
+                mini.set_muted(st.settings.audio.muted);
+                mini.set_bit_perfect_exclusive(st.settings.audio.bit_perfect_exclusive);
                 drop(st);
                 mini.window().set_size(mw_size);
                 if let Some(main_w) = weak_main.upgrade() {
@@ -7362,6 +7377,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 mini.on_next_track(move || {
                     if let Some(win) = wm3.upgrade() {
                         win.invoke_next_track();
+                    }
+                });
+                let wm_vol = weak_main.clone();
+                mini.on_volume_changed(move |v| {
+                    if let Some(win) = wm_vol.upgrade() {
+                        win.invoke_volume_changed(v);
+                    }
+                });
+                let wm_mute = weak_main.clone();
+                mini.on_toggle_mute(move || {
+                    if let Some(win) = wm_mute.upgrade() {
+                        win.invoke_toggle_mute();
                     }
                 });
                 let c_seek = Arc::clone(&ctrl);

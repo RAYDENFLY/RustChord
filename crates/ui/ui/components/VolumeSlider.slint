@@ -1,0 +1,219 @@
+import { ThemeTokens } from "../tokens.slint";
+import { VectorIcon, IconPaths } from "../icons.slint";
+
+export component VolumeSlider inherits Rectangle {
+    in property <float> volume: 0.75;
+    in property <bool> muted: false;
+    in property <bool> locked: false;
+    in property <length> slider-width: 96px;
+    in property <bool> show-icon: true;
+    in property <float> default-volume: 0.75;
+
+    callback volume-changed(float);
+    callback toggle-mute();
+
+    property <float> eff-v: root.locked ? 1.0 : (root.muted ? 0.0 : clamp(root.volume, 0.0, 1.0));
+    property <bool> is-hovered: vol-ta.has-hover || vol-ta.pressed;
+    property <length> thumb-d: vol-ta.pressed ? 14px : 12px;
+    property <length> track-w: track-box.width;
+    property <length> thumb-x: root.eff-v * max(0px, track-w - thumb-d);
+    property <length> fill-w: (root.eff-v <= 0.001 && !root.is-hovered) ? 0px : (thumb-x + thumb-d / 2);
+
+    height: 28px;
+    width: (root.show-icon ? 32px : 0px) + root.slider-width;
+    background: transparent;
+    opacity: root.locked ? 0.45 : 1.0;
+
+    HorizontalLayout {
+        spacing: root.show-icon ? 4px : 0px;
+
+        if root.show-icon: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 28px;
+                height: 28px;
+                border-radius: 14px;
+                background: (!root.locked && mute-ta.has-hover) ? ThemeTokens.glass-bg-elevated : transparent;
+                animate background { duration: 150ms; }
+                mute-ta := TouchArea {
+                    enabled: !root.locked;
+                    mouse-cursor: root.locked ? default : pointer;
+                    clicked => { root.toggle-mute(); }
+                }
+                VectorIcon {
+                    x: 6px;
+                    y: 6px;
+                    icon-size: 16px;
+                    path-data: (root.muted || root.eff-v <= 0.001)
+                        ? IconPaths.volume-mute
+                        : (root.eff-v < 0.34
+                            ? IconPaths.volume-low
+                            : (root.eff-v < 0.67 ? IconPaths.volume-medium : IconPaths.volume-high));
+                    icon-color: root.muted ? ThemeTokens.accent : ThemeTokens.text-primary;
+                }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            track-box := Rectangle {
+                width: root.slider-width;
+                height: 20px;
+                background: transparent;
+
+                vol-ta := TouchArea {
+                    enabled: !root.locked;
+                    mouse-cursor: root.locked ? default : pointer;
+                    clicked => {
+                        if (self.width > thumb-d) {
+                            root.volume-changed(clamp((self.mouse-x - thumb-d / 2) / (self.width - thumb-d), 0.0, 1.0));
+                        } else if (self.width > 0px) {
+                            root.volume-changed(clamp(self.mouse-x / self.width, 0.0, 1.0));
+                        }
+                    }
+                    double-clicked => {
+                        root.volume-changed(root.default-volume);
+                    }
+                    moved => {
+                        if (self.pressed) {
+                            if (self.width > thumb-d) {
+                                root.volume-changed(clamp((self.mouse-x - thumb-d / 2) / (self.width - thumb-d), 0.0, 1.0));
+                            } else if (self.width > 0px) {
+                                root.volume-changed(clamp(self.mouse-x / self.width, 0.0, 1.0));
+                            }
+                        }
+                    }
+                    scroll-event(ev) => {
+                        if (ev.delta-y > 0px) {
+                            root.volume-changed(clamp(root.volume + 0.02, 0.0, 1.0));
+                            return accept;
+                        } else if (ev.delta-y < 0px) {
+                            root.volume-changed(clamp(root.volume - 0.02, 0.0, 1.0));
+                            return accept;
+                        }
+                        reject
+                    }
+                }
+
+                // 4px track centered vertically in 20px hit area
+                Rectangle {
+                    x: 0px;
+                    y: (parent.height - self.height) / 2;
+                    width: parent.width;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: rgba(255, 255, 255, 0.20);
+
+                    // Fill ends at exact center of thumb
+                    Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        width: clamp(root.fill-w, 0px, parent.width);
+                        height: 100%;
+                        border-radius: 2px;
+                        background: root.is-hovered ? ThemeTokens.accent : rgba(255, 255, 255, 0.90);
+                        animate background { duration: 150ms; }
+                    }
+                }
+
+                // 12px thumb (max 14px when pressed), centered vertically, hidden when idle
+                Rectangle {
+                    x: root.thumb-x;
+                    y: (parent.height - self.height) / 2;
+                    width: root.thumb-d;
+                    height: root.thumb-d;
+                    border-radius: self.width / 2;
+                    background: #FFFFFF;
+                    opacity: (!root.locked && root.is-hovered) ? 1.0 : 0.0;
+                    animate opacity, width, height { duration: 150ms; easing: ThemeTokens.ease-out; }
+                }
+
+                // Percentage tooltip while dragging
+                if !root.locked && vol-ta.pressed: Rectangle {
+                    x: clamp(root.thumb-x + root.thumb-d / 2 - self.width / 2, 0px, max(0px, parent.width - self.width));
+                    y: -24px;
+                    width: 36px;
+                    height: 20px;
+                    border-radius: 10px;
+                    background: ThemeTokens.bg-panel;
+                    border-width: 1px;
+                    border-color: ThemeTokens.glass-border-hover;
+                    Text {
+                        width: 100%;
+                        height: 100%;
+                        text: Math.round(root.eff-v * 100.0) + "%";
+                        font-size: 10px;
+                        font-weight: 600;
+                        color: #FFFFFF;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ProgressSeekBar inherits Rectangle {
+    in property <float> progress: 0.0;
+    callback seek-requested(float);
+
+    property <float> p: clamp(root.progress, 0.0, 1.0);
+    property <bool> is-hovered: seek-ta.has-hover || seek-ta.pressed;
+    property <length> thumb-d: seek-ta.pressed ? 14px : 12px;
+    property <length> thumb-x: root.p * max(0px, self.width - thumb-d);
+    property <length> fill-w: (root.p <= 0.001 && !root.is-hovered) ? 0px : (thumb-x + thumb-d / 2);
+
+    height: 20px;
+    background: transparent;
+
+    seek-ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            if (self.width > thumb-d) {
+                root.seek-requested(clamp((self.mouse-x - thumb-d / 2) / (self.width - thumb-d), 0.0, 1.0));
+            } else if (self.width > 0px) {
+                root.seek-requested(clamp(self.mouse-x / self.width, 0.0, 1.0));
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                if (self.width > thumb-d) {
+                    root.seek-requested(clamp((self.mouse-x - thumb-d / 2) / (self.width - thumb-d), 0.0, 1.0));
+                } else if (self.width > 0px) {
+                    root.seek-requested(clamp(self.mouse-x / self.width, 0.0, 1.0));
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        x: 0px;
+        y: (parent.height - self.height) / 2;
+        width: parent.width;
+        height: 4px;
+        border-radius: 2px;
+        background: rgba(255, 255, 255, 0.20);
+
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: clamp(root.fill-w, 0px, parent.width);
+            height: 100%;
+            border-radius: 2px;
+            background: root.is-hovered ? ThemeTokens.accent : rgba(255, 255, 255, 0.90);
+            animate background { duration: 150ms; }
+        }
+    }
+
+    Rectangle {
+        x: root.thumb-x;
+        y: (parent.height - self.height) / 2;
+        width: root.thumb-d;
+        height: root.thumb-d;
+        border-radius: self.width / 2;
+        background: #FFFFFF;
+        opacity: root.is-hovered ? 1.0 : 0.0;
+        animate opacity, width, height { duration: 150ms; easing: ThemeTokens.ease-out; }
+    }
+}

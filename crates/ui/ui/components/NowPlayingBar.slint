@@ -1,5 +1,6 @@
 import { ThemeTokens } from "../tokens.slint";
 import { VectorIcon, IconPaths } from "../icons.slint";
+import { VolumeSlider, ProgressSeekBar } from "VolumeSlider.slint";
 
 component DockIconButton inherits Rectangle {
     in property <string> icon-path;
@@ -314,57 +315,9 @@ export component NowPlayingBar inherits Rectangle {
                 VerticalLayout {
                     alignment: center;
                     horizontal-stretch: 1;
-                    Rectangle {
-                        height: 16px;
-                        background: transparent;
-
-                        seek-touch := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => {
-                                if (parent.width > 0px) {
-                                    root.seek-requested(clamp(self.mouse-x / parent.width, 0.0, 1.0));
-                                }
-                            }
-                            moved => {
-                                if (self.pressed && parent.width > 0px) {
-                                    root.seek-requested(clamp(self.mouse-x / parent.width, 0.0, 1.0));
-                                }
-                            }
-                        }
-
-                        Rectangle {
-                            y: (seek-touch.has-hover || seek-touch.pressed) ? 5px : 6px;
-                            height: (seek-touch.has-hover || seek-touch.pressed) ? 6px : 4px;
-                            width: 100%;
-                            border-radius: self.height / 2;
-                            background: ThemeTokens.track-bg;
-                            animate y, height { duration: ThemeTokens.dur-fast; easing: ThemeTokens.ease-out; }
-
-                            // Explicit x: 0px so fill ALWAYS starts from the left edge (never centered!)
-                            Rectangle {
-                                x: 0px;
-                                y: 0px;
-                                height: 100%;
-                                width: parent.width * clamp(root.progress, 0.0, 1.0);
-                                border-radius: parent.border-radius;
-                                background: (seek-touch.has-hover || seek-touch.pressed) ? ThemeTokens.accent : ThemeTokens.text-primary;
-                                animate background { duration: ThemeTokens.dur-fast; }
-                            }
-                        }
-
-                        Rectangle {
-                            property <float> p: clamp(root.progress, 0.0, 1.0);
-                            x: clamp(parent.width * p - self.width / 2, 0px, max(0px, parent.width - self.width));
-                            y: (parent.height - self.height) / 2;
-                            width: (seek-touch.has-hover || seek-touch.pressed) ? 12px : 6px;
-                            height: self.width;
-                            border-radius: self.width / 2;
-                            opacity: (seek-touch.has-hover || seek-touch.pressed) ? 1.0 : 0.0;
-                            background: #FFFFFF;
-                            border-width: 1.5px;
-                            border-color: ThemeTokens.accent;
-                            animate width, height, opacity { duration: ThemeTokens.dur-fast; easing: ThemeTokens.ease-out; }
-                        }
+                    ProgressSeekBar {
+                        progress: root.progress;
+                        seek-requested(r) => { root.seek-requested(r); }
                     }
                 }
 
@@ -478,60 +431,12 @@ export component NowPlayingBar inherits Rectangle {
 
             VerticalLayout {
                 alignment: center;
-                DockIconButton {
-                    icon-path: root.muted || root.volume <= 0.001 ? IconPaths.volume-mute : IconPaths.volume-high;
-                    icon-size: 16px;
-                    clicked => { root.toggle-mute(); }
-                }
-            }
-
-            VerticalLayout {
-                alignment: center;
-                Rectangle {
-                    width: root.compact-width ? 54px : 76px;
-                    height: 16px;
-                    background: transparent;
-
-                    vol-touch := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => {
-                            if (parent.width > 0px) {
-                                root.volume-changed(clamp(self.mouse-x / parent.width, 0.0, 1.0));
-                            }
-                        }
-                        moved => {
-                            if (self.pressed && parent.width > 0px) {
-                                root.volume-changed(clamp(self.mouse-x / parent.width, 0.0, 1.0));
-                            }
-                        }
-                    }
-
-                    Rectangle {
-                        y: (vol-touch.has-hover || vol-touch.pressed) ? 5.5px : 6.5px;
-                        height: (vol-touch.has-hover || vol-touch.pressed) ? 5px : 3px;
-                        width: 100%;
-                        border-radius: self.height / 2;
-                        background: ThemeTokens.track-bg;
-                        animate y, height { duration: 150ms; }
-
-                        Rectangle {
-                            height: 100%;
-                            width: parent.width * (root.muted ? 0.0 : clamp(root.volume, 0.0, 1.0));
-                            border-radius: parent.border-radius;
-                            background: (vol-touch.has-hover || vol-touch.pressed) ? ThemeTokens.text-primary : ThemeTokens.text-secondary;
-                        }
-                    }
-
-                    Rectangle {
-                        x: clamp((parent.width - self.width) * (root.muted ? 0.0 : clamp(root.volume, 0.0, 1.0)), 0px, max(0px, parent.width - self.width));
-                        y: 3px;
-                        width: 10px;
-                        height: 10px;
-                        border-radius: 5px;
-                        opacity: (vol-touch.has-hover || vol-touch.pressed) ? 1.0 : 0.0;
-                        background: #FFFFFF;
-                        animate opacity { duration: 150ms; }
-                    }
+                VolumeSlider {
+                    volume: root.volume;
+                    muted: root.muted;
+                    slider-width: root.compact-width ? 56px : 84px;
+                    volume-changed(v) => { root.volume-changed(v); }
+                    toggle-mute => { root.toggle-mute(); }
                 }
             }
         }
