@@ -252,15 +252,17 @@ export component QueueListView inherits Flickable {
 
         // 1. Sedang diputar
         if root.queue-items.length > 0: VerticalLayout {
-            spacing: 6px;
+            spacing: 0px;
             Text {
                 text: "Sedang diputar";
                 font-size: 13px;
                 font-weight: 600;
                 color: rgba(255, 255, 255, 0.70);
             }
-            for qitem[qidx] in root.queue-items: if qitem.is-current: Rectangle {
-                height: 56px;
+            Rectangle { height: 6px; background: transparent; }
+            for qitem[qidx] in root.queue-items: Rectangle {
+                height: qitem.is-current ? 56px : 0px;
+                visible: qitem.is-current;
                 clip: true;
                 border-radius: 8px;
                 background: rgba(255, 255, 255, 0.08);
@@ -342,13 +344,14 @@ export component QueueListView inherits Flickable {
 
         // 2. Berikutnya
         VerticalLayout {
-            spacing: 6px;
+            spacing: 0px;
             Text {
                 text: "Berikutnya";
                 font-size: 13px;
                 font-weight: 600;
                 color: rgba(255, 255, 255, 0.70);
             }
+            Rectangle { height: 6px; background: transparent; }
             if root.queue-items.length <= 1: Rectangle {
                 height: 48px;
                 border-radius: 8px;
@@ -375,9 +378,10 @@ export component QueueListView inherits Flickable {
                     }
                 }
             }
-            for qitem[qidx] in root.queue-items: if !qitem.is-current: Rectangle {
+            for qitem[qidx] in root.queue-items: Rectangle {
                 property <bool> row-hovered: qt.has-hover || cov-ta.has-hover || up-ta.has-hover || dn-ta.has-hover || rm-ta.has-hover;
-                height: 56px;
+                height: !qitem.is-current ? 58px : 0px;
+                visible: !qitem.is-current;
                 clip: true;
                 border-radius: 8px;
                 background: root.selected-queue-index == qidx

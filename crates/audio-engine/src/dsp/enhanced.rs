@@ -480,7 +480,7 @@ impl EnhancedProcessor {
                 }
             }
         } else if active && cfg.style == EnhancedStyle::Warm {
-            (3200.0, -1.0 * k as f32, 0.0)
+            (3200.0, -(k as f32), 0.0)
         } else {
             (3200.0, 0.0, 0.0)
         };
