@@ -1,5 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(all(target_os = "windows", feature = "use-mimalloc"))]
+#[global_allocator]
+static GLOBAL_ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 mod artwork_loader;
 mod diagnostics;
 #[cfg(windows)]
@@ -279,6 +283,38 @@ impl AppController {
             history_recorded_key: None,
             search_played_tracks,
             discord_rpc,
+        }
+    }
+
+    fn collect_memory_diagnostics(
+        &self,
+        lyrics_lines_len: usize,
+        lyrics_bytes_est: usize,
+    ) -> crate::diagnostics::MemoryDiagnosticsSnapshot {
+        let proc_mem = crate::diagnostics::read_process_memory();
+        let snap = self.playback_ctrl.snapshot();
+        let (img_enc_cnt, img_enc_bytes, img_dec_cnt, img_dec_bytes) =
+            self.artwork_pipeline.cache_stats();
+        let queue_len = self
+            .playback_ctrl
+            .queue()
+            .lock()
+            .map(|q| q.items().len())
+            .unwrap_or(0);
+        crate::diagnostics::MemoryDiagnosticsSnapshot {
+            working_set_bytes: proc_mem.working_set_bytes,
+            private_bytes: proc_mem.private_bytes,
+            stream_buffer_bytes: bitchord_audio_engine::current_stream_buffer_bytes(),
+            ring_buffer_bytes: snap.ring_buffer_bytes,
+            pcm_held_bytes: snap.pcm_scratch_bytes,
+            image_encoded_count: img_enc_cnt,
+            image_encoded_bytes: img_enc_bytes,
+            image_decoded_count: img_dec_cnt,
+            image_decoded_bytes: img_dec_bytes,
+            lyrics_cache_count: if lyrics_lines_len > 0 { 1 } else { 0 },
+            lyrics_cache_bytes: lyrics_bytes_est,
+            queue_len,
+            autoplay_len: self.autoplay_queue.len(),
         }
     }
 
@@ -725,6 +761,19 @@ fn spawn_queue_artwork_loads(
     }
 }
 
+const MAX_AUTOPLAY_QUEUE_LEN: usize = 50;
+const MAX_AUTOPLAY_CACHE_ENTRIES: usize = 5;
+const HISTORY_PAGE_SIZE: usize = 50;
+
+fn replace_vec_model<T: Clone + 'static>(model: &ModelRc<T>, items: Vec<T>) -> Option<ModelRc<T>> {
+    if let Some(vm) = model.as_any().downcast_ref::<VecModel<T>>() {
+        vm.set_vec(items);
+        None
+    } else {
+        Some(ModelRc::new(VecModel::from(items)))
+    }
+}
+
 fn sync_queue_to_ui(window: &MainWindow, controller: &AppController) {
     let mut raw_tracks = Vec::new();
     let items: Vec<QueueUiItem> = if let Ok(q) = controller.playback_ctrl.queue().lock() {
@@ -748,7 +797,9 @@ fn sync_queue_to_ui(window: &MainWindow, controller: &AppController) {
     } else {
         Vec::new()
     };
-    window.set_queue_items(ModelRc::new(VecModel::from(items)));
+    if let Some(new_model) = replace_vec_model(&window.get_queue_items(), items) {
+        window.set_queue_items(new_model);
+    }
     spawn_queue_artwork_loads(
         &raw_tracks,
         controller.artwork_pipeline.clone(),
@@ -766,6 +817,7 @@ fn sync_autoplay_to_ui(window: &MainWindow, controller: &AppController) {
     let ap_items: Vec<AutoplayUiItem> = controller
         .autoplay_queue
         .iter()
+        .take(MAX_AUTOPLAY_QUEUE_LEN)
         .map(|t| AutoplayUiItem {
             title: SharedString::from(&t.title),
             artist: SharedString::from(&t.artist),
@@ -776,7 +828,9 @@ fn sync_autoplay_to_ui(window: &MainWindow, controller: &AppController) {
             has_artwork: false,
         })
         .collect();
-    window.set_autoplay_items(ModelRc::new(VecModel::from(ap_items)));
+    if let Some(new_model) = replace_vec_model(&window.get_autoplay_items(), ap_items) {
+        window.set_autoplay_items(new_model);
+    }
 }
 
 /// Pure next-track selector: manual queue first, then `autoplay_queue` when `repeat_mode == 0` and `autoplay_enabled`.
@@ -2624,6 +2678,9 @@ fn spawn_autoplay_load(
             st.autoplay_continuation = next_cont.clone();
             if is_append {
                 for t in &filtered {
+                    if st.autoplay_queue.len() >= MAX_AUTOPLAY_QUEUE_LEN {
+                        break;
+                    }
                     if !st.autoplay_queue.iter().any(|x| x.track_id == t.track_id)
                         && !st.is_recently_played(t)
                     {
@@ -2631,9 +2688,23 @@ fn spawn_autoplay_load(
                     }
                 }
             } else {
-                st.autoplay_queue = filtered.clone();
+                let mut capped = filtered.clone();
+                capped.truncate(MAX_AUTOPLAY_QUEUE_LEN);
+                st.autoplay_queue = capped.clone();
+                while st.autoplay_cache.len() >= MAX_AUTOPLAY_CACHE_ENTRIES {
+                    if let Some(oldest) = st
+                        .autoplay_cache
+                        .iter()
+                        .min_by_key(|(_, (ts, _, _))| *ts)
+                        .map(|(k, _)| k.clone())
+                    {
+                        st.autoplay_cache.remove(&oldest);
+                    } else {
+                        break;
+                    }
+                }
                 st.autoplay_cache
-                    .insert(vid_for_cache, (Instant::now(), filtered, next_cont));
+                    .insert(vid_for_cache, (Instant::now(), capped, next_cont));
             }
             if let Some(win) = w_ok.upgrade() {
                 sync_autoplay_to_ui(&win, &st);
@@ -3379,7 +3450,7 @@ fn spawn_history_artwork_loads(
     rt: &Runtime,
     weak_ui: slint::Weak<MainWindow>,
 ) {
-    for (idx, track) in tracks.iter().take(60).enumerate() {
+    for (idx, track) in tracks.iter().take(HISTORY_PAGE_SIZE).enumerate() {
         let Some(url) = best_track_cover_url(track) else {
             continue;
         };
@@ -3499,7 +3570,10 @@ fn spawn_user_playlists_cover_loads(
 }
 
 fn sync_history_to_ui(window: &MainWindow, controller: &AppController) {
-    let rows = controller.db.list_play_history(200).unwrap_or_default();
+    let rows = controller
+        .db
+        .list_play_history(HISTORY_PAGE_SIZE)
+        .unwrap_or_default();
     let mut ui_items = Vec::with_capacity(rows.len());
     let mut history_tracks = Vec::with_capacity(rows.len());
     let mut recents = Vec::new();
@@ -3522,7 +3596,9 @@ fn sync_history_to_ui(window: &MainWindow, controller: &AppController) {
             });
         }
     }
-    window.set_history_items(ModelRc::new(VecModel::from(ui_items)));
+    if let Some(new_model) = replace_vec_model(&window.get_history_items(), ui_items) {
+        window.set_history_items(new_model);
+    }
     spawn_history_artwork_loads(
         &history_tracks,
         controller.artwork_pipeline.clone(),
@@ -3863,6 +3939,8 @@ fn apply_initial_state(window: &MainWindow, controller: &AppController) {
     }
     sync_navigation_to_ui(window, &controller.history);
     sync_sources_to_ui(window, controller);
+    let mem_diag = controller.collect_memory_diagnostics(0, 0);
+    window.set_memory_diagnostics_text(SharedString::from(mem_diag.format_ui_summary()));
     sync_search_history_to_ui(window, controller);
     sync_discord_settings_to_ui(window, controller);
     sync_playback_to_ui(window, controller);
@@ -7480,6 +7558,60 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             if let Some(win) = weak.upgrade() {
                 trigger_toast(&win, &format!("Folder log: {}", log_dir.display()));
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_refresh_memory_diagnostics(move || {
+            if let Some(win) = weak.upgrade() {
+                let lyrics_model = win.get_lyrics_lines();
+                let lyrics_len = lyrics_model.row_count();
+                let lyrics_bytes = (0..lyrics_len)
+                    .filter_map(|i| lyrics_model.row_data(i))
+                    .map(|r| r.text.len() + 16)
+                    .sum();
+                let diag = ctrl
+                    .lock()
+                    .unwrap()
+                    .collect_memory_diagnostics(lyrics_len, lyrics_bytes);
+                tracing::info!(
+                    target: "rustcord::mem",
+                    ws_mb = diag.working_set_bytes as f64 / (1024.0 * 1024.0),
+                    priv_mb = diag.private_bytes as f64 / (1024.0 * 1024.0),
+                    stream_bytes = diag.stream_buffer_bytes,
+                    ring_bytes = diag.ring_buffer_bytes,
+                    pcm_bytes = diag.pcm_held_bytes,
+                    img_enc = diag.image_encoded_bytes,
+                    img_dec = diag.image_decoded_bytes,
+                    "Memory diagnostics snapshot"
+                );
+                win.set_memory_diagnostics_text(SharedString::from(diag.format_ui_summary()));
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_trim_memory_now(move || {
+            let trimmed = crate::diagnostics::trim_process_working_set(true);
+            if let Some(win) = weak.upgrade() {
+                let lyrics_model = win.get_lyrics_lines();
+                let lyrics_len = lyrics_model.row_count();
+                let lyrics_bytes = (0..lyrics_len)
+                    .filter_map(|i| lyrics_model.row_data(i))
+                    .map(|r| r.text.len() + 16)
+                    .sum();
+                let state = ctrl.lock().unwrap();
+                state.artwork_pipeline.clear_mem_caches();
+                let diag = state.collect_memory_diagnostics(lyrics_len, lyrics_bytes);
+                win.set_memory_diagnostics_text(SharedString::from(diag.format_ui_summary()));
+                if trimmed {
+                    trigger_toast(&win, "Memori dan cache gambar dalam RAM dibersihkan");
+                }
             }
         });
     }

@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bitchord_streaming::youtube::player::PlayerError;
 use bitchord_streaming::youtube::player::transport::{
@@ -14,10 +15,19 @@ use tokio_util::sync::CancellationToken;
 
 use crate::error::DecodeError;
 
-const MAX_CACHED_CHUNKS: usize = 4; // 4 x 1 MiB = 4 MiB bounded read-ahead cache
+/// Bounded rolling window: 10 x 1 MiB = 10 MiB max per active HTTP stream
+/// (~8 MiB ahead + ~2 MiB behind for short seeks).
+const MAX_CACHED_CHUNKS: usize = 10;
+
+static STREAM_BUFFER_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+/// Returns the total bytes currently held in active HTTP stream rolling buffers.
+pub fn current_stream_buffer_bytes() -> usize {
+    STREAM_BUFFER_BYTES.load(Ordering::Relaxed)
+}
 
 /// Progressive HTTP `MediaSource` backed by `ProgressiveRangeTransport::fetch_chunk`.
-/// Never downloads the entire remote track into memory; caches at most 4 MiB of chunks.
+/// Never downloads the entire remote track into memory; maintains a bounded rolling window.
 pub struct ProgressiveHttpMediaSource {
     url: String,
     headers: BTreeMap<String, String>,
@@ -30,6 +40,16 @@ pub struct ProgressiveHttpMediaSource {
     seekable: bool,
     chunks: HashMap<u64, (u64, Vec<u8>)>,
     access_seq: u64,
+}
+
+impl Drop for ProgressiveHttpMediaSource {
+    fn drop(&mut self) {
+        let freed: usize = self.chunks.values().map(|(_, v)| v.len()).sum();
+        if freed > 0 {
+            STREAM_BUFFER_BYTES.fetch_sub(freed, Ordering::Relaxed);
+        }
+        self.chunks.clear();
+    }
 }
 
 impl ProgressiveHttpMediaSource {
@@ -55,7 +75,7 @@ impl ProgressiveHttpMediaSource {
         }
     }
 
-    fn fetch_chunk_at(&mut self, chunk_index: u64) -> io::Result<Vec<u8>> {
+    fn ensure_chunk_at(&mut self, chunk_index: u64) -> io::Result<()> {
         if self.cancel.is_cancelled() {
             return Err(io::Error::new(
                 io::ErrorKind::Interrupted,
@@ -63,10 +83,10 @@ impl ProgressiveHttpMediaSource {
             ));
         }
 
-        if let Some((seq, data)) = self.chunks.get_mut(&chunk_index) {
+        if let Some((seq, _)) = self.chunks.get_mut(&chunk_index) {
             self.access_seq += 1;
             *seq = self.access_seq;
-            return Ok(data.clone());
+            return Ok(());
         }
 
         let start = chunk_index.saturating_mul(DEFAULT_RANGE_CHUNK_BYTES);
@@ -97,19 +117,30 @@ impl ProgressiveHttpMediaSource {
                 if !rng_seekable && start == 0 {
                     self.seekable = false;
                 }
-                if self.chunks.len() >= MAX_CACHED_CHUNKS
-                    && let Some(oldest) = self
+                let current_chunk = self.pos / DEFAULT_RANGE_CHUNK_BYTES;
+                while self.chunks.len() >= MAX_CACHED_CHUNKS {
+                    // Prefer evicting chunks more than 2 chunks behind current playback position,
+                    // otherwise evict least-recently-used.
+                    let victim = self
                         .chunks
                         .iter()
-                        .min_by_key(|(_, (seq, _))| *seq)
-                        .map(|(k, _)| *k)
-                {
-                    self.chunks.remove(&oldest);
+                        .filter(|(idx, _)| **idx + 2 < current_chunk)
+                        .min_by_key(|(idx, (seq, _))| (**idx, *seq))
+                        .or_else(|| self.chunks.iter().min_by_key(|(_, (seq, _))| *seq))
+                        .map(|(k, _)| *k);
+                    if let Some(k) = victim {
+                        if let Some((_, evicted)) = self.chunks.remove(&k) {
+                            STREAM_BUFFER_BYTES.fetch_sub(evicted.len(), Ordering::Relaxed);
+                        }
+                    } else {
+                        break;
+                    }
                 }
                 self.access_seq += 1;
-                self.chunks
-                    .insert(chunk_index, (self.access_seq, bytes.clone()));
-                Ok(bytes)
+                let len = bytes.len();
+                self.chunks.insert(chunk_index, (self.access_seq, bytes));
+                STREAM_BUFFER_BYTES.fetch_add(len, Ordering::Relaxed);
+                Ok(())
             }
             Err(PlayerError::Cancelled) => {
                 Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"))
@@ -118,7 +149,12 @@ impl ProgressiveHttpMediaSource {
                 io::ErrorKind::PermissionDenied,
                 format!("HTTP {status}"),
             )),
-            Err(PlayerError::InvalidRange) => Ok(Vec::new()),
+            Err(PlayerError::InvalidRange) => {
+                self.access_seq += 1;
+                self.chunks
+                    .insert(chunk_index, (self.access_seq, Vec::new()));
+                Ok(())
+            }
             Err(err) => Err(io::Error::other(err.to_string())),
         }
     }
@@ -137,7 +173,10 @@ impl Read for ProgressiveHttpMediaSource {
 
         let chunk_idx = self.pos / DEFAULT_RANGE_CHUNK_BYTES;
         let offset_in_chunk = (self.pos % DEFAULT_RANGE_CHUNK_BYTES) as usize;
-        let chunk = self.fetch_chunk_at(chunk_idx)?;
+        self.ensure_chunk_at(chunk_idx)?;
+        let Some((_, chunk)) = self.chunks.get(&chunk_idx) else {
+            return Ok(0);
+        };
         if offset_in_chunk >= chunk.len() {
             return Ok(0);
         }

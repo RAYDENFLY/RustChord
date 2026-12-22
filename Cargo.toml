@@ -15,7 +15,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.6"
+version = "0.1.7"
 edition = "2024"
 license = "GPL-3.0-only"
 
@@ -72,8 +72,12 @@ windows = { version = "0.62", features = [
     "Win32_System_LibraryLoader",
     "Win32_Graphics_Gdi",
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Memory",
 ] }
 webview2-com = "0.39.1"
+mimalloc = "0.1"
+dhat = "0.3"
 
 [profile.release]
 opt-level = 3

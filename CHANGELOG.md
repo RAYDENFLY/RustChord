@@ -2,6 +2,23 @@
 
 All notable changes to **RustCord** will be documented in this file.
 
+## [0.1.7] - 2026-12-23
+
+### Added
+- **Diagnostik Memori Real-Time (`Pengaturan > Umum > Diagnostik Memori`):** Menampilkan `Working Set`, `Private Bytes`, ukuran buffer stream HTTP, ring buffer audio, PCM scratch pool, cache gambar (encoded + decoded), cache lirik, dan jumlah antrean, lengkap dengan tombol **Segarkan** dan **Trim Memori**.
+- **Contoh Profiler Heap `dhat-rs`:** Menambahkan `mem_baseline_dhat` dan `mem_optimized_dhat` (`--features dhat-heap`) serta fitur opsional `use-mimalloc` untuk evaluasi alokator.
+
+### Changed
+- **Optimasi Memori Audio & Streaming:**
+  - Menghilangkan kloning `Vec<u8>` 1 MiB pada setiap panggilan `Read::read` di `ProgressiveHttpMediaSource`, menggantinya dengan pembacaan langsung dari jendela bergulir terbatas (maks 10 chunk = 10 MiB, eviksi chunk di belakang posisi putar lebih dulu) dan penghitung `STREAM_BUFFER_BYTES` yang dibersihkan saat `Drop`.
+  - Menambahkan `DspProcessor::process_pcm_buffer_in_place` di `crates/audio-engine` sehingga pemrosesan DSP menggunakan ulang buffer `f32` tanpa alokasi/kloning per paket.
+  - Mengubah ukuran ring buffer PCM di `PlaybackController` menjadi dinamis **350 ms** sesuai sample rate dan channel hasil negosiasi (bukan selalu 192.000 sampel) serta membersihkan `dsp_scratch` pada pergantian lagu / `Stop` / `NextTrack`.
+- **Optimasi Cache Gambar, Riwayat, & Model Slint:**
+  - Menambahkan batas ukuran byte **16 MiB** (`MAX_MEM_ARTWORK_BYTES`) dan eviksi LRU sejati pada `ArtworkCache` (sebelumnya hanya batas 64 entri tanpa batas byte).
+  - Menambahkan `decode_artwork_rgba_max` agar cover didekode dan di-resize langsung sesuai ukuran tampilan (`128px` riwayat/antrean, `160px` shelf/kolase, `226px` pencarian, `340px` kartu), bukan selalu `1200x1200`, serta cache LRU decoded terbatas **48 MiB / 96 entri**.
+  - Membatasi `autoplay_queue` maksimal **50 item**, `autoplay_cache` maksimal **5 entri**, dan paginasi `list_play_history` menjadi **50 item** (`HISTORY_PAGE_SIZE = 50`).
+  - Menggunakan `replace_vec_model` (`VecModel::set_vec`) untuk memperbarui model Slint secara in-place dan menambahkan `trim_process_working_set` via `SetProcessWorkingSetSizeEx`.
+
 ## [0.1.6] - 2026-12-22
 
 ### Added

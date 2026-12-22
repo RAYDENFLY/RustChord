@@ -4,7 +4,8 @@ use std::sync::{Arc, Mutex};
 
 use sha2::{Digest, Sha256};
 
-const MAX_MEM_ARTWORK_ENTRIES: usize = 64;
+const MAX_MEM_ARTWORK_ENTRIES: usize = 32;
+const MAX_MEM_ARTWORK_BYTES: usize = 16 * 1024 * 1024;
 const MAX_DISK_ARTWORK_FILES: usize = 512;
 
 /// Bounded in-memory + disk artwork cache for embedded and remote album art.
@@ -18,6 +19,7 @@ pub struct ArtworkCache {
 struct MemCache {
     map: HashMap<String, Vec<u8>>,
     order: VecDeque<String>,
+    total_bytes: usize,
 }
 
 impl ArtworkCache {
@@ -28,8 +30,26 @@ impl ArtworkCache {
             mem: Arc::new(Mutex::new(MemCache {
                 map: HashMap::new(),
                 order: VecDeque::new(),
+                total_bytes: 0,
             })),
             http: reqwest::Client::new(),
+        }
+    }
+
+    /// Returns `(entry_count, total_bytes)` currently held in the in-memory encoded artwork cache.
+    pub fn mem_stats(&self) -> (usize, usize) {
+        self.mem
+            .lock()
+            .map(|g| (g.map.len(), g.total_bytes))
+            .unwrap_or((0, 0))
+    }
+
+    /// Clears the in-memory encoded artwork cache (disk cache is preserved).
+    pub fn clear_mem(&self) {
+        if let Ok(mut g) = self.mem.lock() {
+            g.map.clear();
+            g.order.clear();
+            g.total_bytes = 0;
         }
     }
 
@@ -55,10 +75,14 @@ impl ArtworkCache {
     }
 
     pub fn get_cached(&self, key: &str) -> Option<Vec<u8>> {
-        if let Ok(g) = self.mem.lock()
-            && let Some(v) = g.map.get(key)
+        if let Ok(mut g) = self.mem.lock()
+            && let Some(v) = g.map.get(key).cloned()
         {
-            return Some(v.clone());
+            if let Some(pos) = g.order.iter().position(|k| k == key) {
+                g.order.remove(pos);
+                g.order.push_back(key.to_string());
+            }
+            return Some(v);
         }
         let path = self.key_path(key);
         if let Ok(bytes) = std::fs::read(&path) {
@@ -85,15 +109,28 @@ impl ArtworkCache {
     }
 
     fn put_mem(&self, key: &str, bytes: Vec<u8>) {
+        if bytes.len() > MAX_MEM_ARTWORK_BYTES {
+            return;
+        }
         if let Ok(mut g) = self.mem.lock() {
-            if !g.map.contains_key(key) {
-                while g.order.len() >= MAX_MEM_ARTWORK_ENTRIES {
-                    if let Some(oldest) = g.order.pop_front() {
-                        g.map.remove(&oldest);
-                    }
+            if let Some(old) = g.map.remove(key) {
+                g.total_bytes = g.total_bytes.saturating_sub(old.len());
+                if let Some(pos) = g.order.iter().position(|k| k == key) {
+                    g.order.remove(pos);
                 }
-                g.order.push_back(key.to_string());
             }
+            while g.order.len() >= MAX_MEM_ARTWORK_ENTRIES
+                || g.total_bytes.saturating_add(bytes.len()) > MAX_MEM_ARTWORK_BYTES
+            {
+                let Some(oldest) = g.order.pop_front() else {
+                    break;
+                };
+                if let Some(removed) = g.map.remove(&oldest) {
+                    g.total_bytes = g.total_bytes.saturating_sub(removed.len());
+                }
+            }
+            g.total_bytes = g.total_bytes.saturating_add(bytes.len());
+            g.order.push_back(key.to_string());
             g.map.insert(key.to_string(), bytes);
         }
     }

@@ -12,4 +12,6 @@ pub use registry::{
     AudioStreamDecoder, ContainerKind, DecoderBackendId, DecoderCapabilities, DecoderProbeResult,
     DecoderRegistry, SecondaryDecoderBackend, UnavailableSecondaryBackend,
 };
-pub use source_adapter::{ProgressiveHttpMediaSource, open_media_source};
+pub use source_adapter::{
+    ProgressiveHttpMediaSource, current_stream_buffer_bytes, open_media_source,
+};

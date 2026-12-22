@@ -160,6 +160,7 @@ export component MainWindow inherits Window {
     in-out property <bool> reduced-motion-enabled: false;
     in-out property <bool> auto-power-saver-on-battery: true;
     in-out property <string> renderer-backend: "auto";
+    in-out property <string> memory-diagnostics-text: "Memuat metrik memori...";
     in-out property <bool> shuffle-enabled: false;
     in-out property <int> repeat-mode: 0;
     in-out property <float> progress: 0.0;
@@ -187,6 +188,8 @@ export component MainWindow inherits Window {
     callback toggle-bit-perfect();
     callback copy-settings-path();
     callback open-log-folder();
+    callback refresh-memory-diagnostics();
+    callback trim-memory-now();
 
     // Source & Addon callbacks
     callback toggle-yt-enabled();
@@ -939,6 +942,9 @@ export component MainWindow inherits Window {
                         toggle-reduced-motion => { root.toggle-reduced-motion(); }
                         toggle-auto-power-saver-battery => { root.toggle-auto-power-saver-battery(); }
                         cycle-renderer-backend => { root.cycle-renderer-backend(); }
+                        memory-diagnostics-text: root.memory-diagnostics-text;
+                        refresh-memory-diagnostics => { root.refresh-memory-diagnostics(); }
+                        trim-memory-now => { root.trim-memory-now(); }
                         }
 
                         // Desktop SidePanel column (>= 1100px): shrinks ContentArea smoothly, never covers it

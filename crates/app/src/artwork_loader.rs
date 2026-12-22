@@ -1,5 +1,6 @@
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bitchord_library::ArtworkCache;
@@ -19,6 +20,8 @@ use tokio_util::sync::CancellationToken;
 
 const MAX_ARTWORK_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ARTWORK_DIM: u32 = 1200;
+const MAX_DECODED_CACHE_BYTES: usize = 48 * 1024 * 1024;
+const MAX_DECODED_CACHE_ENTRIES: usize = 96;
 const ARTWORK_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone)]
@@ -156,18 +159,19 @@ impl DecodedArtwork {
     }
 }
 
-/// Decodes JPEG, PNG, or WebP bytes into bounded RGBA8 pixels (at most `600x600`).
-pub fn decode_artwork_rgba(bytes: &[u8]) -> Result<DecodedArtwork, String> {
+/// Decodes JPEG, PNG, or WebP bytes into bounded RGBA8 pixels (at most `max_dim x max_dim`).
+pub fn decode_artwork_rgba_max(bytes: &[u8], max_dim: u32) -> Result<DecodedArtwork, String> {
     if bytes.is_empty() {
         return Err("empty artwork payload".into());
     }
     if bytes.len() > MAX_ARTWORK_BYTES {
         return Err("artwork exceeds 8 MiB limit".into());
     }
+    let cap = max_dim.clamp(64, MAX_ARTWORK_DIM);
     let img = image::load_from_memory(bytes).map_err(|e| format!("image decode failed: {e}"))?;
     let (w, h) = img.dimensions();
-    let bounded = if w > MAX_ARTWORK_DIM || h > MAX_ARTWORK_DIM {
-        img.thumbnail(MAX_ARTWORK_DIM, MAX_ARTWORK_DIM)
+    let bounded = if w > cap || h > cap {
+        img.thumbnail(cap, cap)
     } else {
         img
     };
@@ -180,10 +184,66 @@ pub fn decode_artwork_rgba(bytes: &[u8]) -> Result<DecodedArtwork, String> {
     })
 }
 
+/// Decodes JPEG, PNG, or WebP bytes into bounded RGBA8 pixels (at most `1200x1200`).
+pub fn decode_artwork_rgba(bytes: &[u8]) -> Result<DecodedArtwork, String> {
+    decode_artwork_rgba_max(bytes, MAX_ARTWORK_DIM)
+}
+
+#[derive(Default)]
+struct DecodedImageLru {
+    map: HashMap<(String, u32), DecodedArtwork>,
+    order: VecDeque<(String, u32)>,
+    total_bytes: usize,
+}
+
+impl DecodedImageLru {
+    fn get(&mut self, key: &(String, u32)) -> Option<DecodedArtwork> {
+        let val = self.map.get(key).cloned()?;
+        if let Some(pos) = self.order.iter().position(|k| k == key) {
+            self.order.remove(pos);
+            self.order.push_back(key.clone());
+        }
+        Some(val)
+    }
+
+    fn insert(&mut self, key: (String, u32), val: DecodedArtwork) {
+        let bytes = val.rgba.len();
+        if bytes > MAX_DECODED_CACHE_BYTES {
+            return;
+        }
+        if let Some(old) = self.map.remove(&key) {
+            self.total_bytes = self.total_bytes.saturating_sub(old.rgba.len());
+            if let Some(pos) = self.order.iter().position(|k| k == &key) {
+                self.order.remove(pos);
+            }
+        }
+        while self.order.len() >= MAX_DECODED_CACHE_ENTRIES
+            || self.total_bytes.saturating_add(bytes) > MAX_DECODED_CACHE_BYTES
+        {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            if let Some(removed) = self.map.remove(&oldest) {
+                self.total_bytes = self.total_bytes.saturating_sub(removed.rgba.len());
+            }
+        }
+        self.total_bytes = self.total_bytes.saturating_add(bytes);
+        self.order.push_back(key.clone());
+        self.map.insert(key, val);
+    }
+
+    fn clear(&mut self) {
+        self.map.clear();
+        self.order.clear();
+        self.total_bytes = 0;
+    }
+}
+
 /// Proxy-aware, bounded-concurrency artwork fetcher + disk/RAM cache pipeline.
 #[derive(Clone)]
 pub struct ArtworkPipeline {
     cache: ArtworkCache,
+    decoded_lru: Arc<Mutex<DecodedImageLru>>,
     proxy_router: Arc<ProxyRouter>,
     semaphore: Arc<Semaphore>,
 }
@@ -192,8 +252,28 @@ impl ArtworkPipeline {
     pub fn new(cache: ArtworkCache, proxy_router: Arc<ProxyRouter>) -> Self {
         Self {
             cache,
+            decoded_lru: Arc::new(Mutex::new(DecodedImageLru::default())),
             proxy_router,
             semaphore: Arc::new(Semaphore::new(4)),
+        }
+    }
+
+    /// Returns `(encoded_count, encoded_bytes, decoded_count, decoded_bytes)`.
+    pub fn cache_stats(&self) -> (usize, usize, usize, usize) {
+        let (enc_cnt, enc_bytes) = self.cache.mem_stats();
+        let (dec_cnt, dec_bytes) = self
+            .decoded_lru
+            .lock()
+            .map(|g| (g.map.len(), g.total_bytes))
+            .unwrap_or((0, 0));
+        (enc_cnt, enc_bytes, dec_cnt, dec_bytes)
+    }
+
+    /// Clears in-memory encoded and decoded artwork caches (preserves disk cache).
+    pub fn clear_mem_caches(&self) {
+        self.cache.clear_mem();
+        if let Ok(mut g) = self.decoded_lru.lock() {
+            g.clear();
         }
     }
 
@@ -240,20 +320,36 @@ impl ArtworkPipeline {
             return Err("cancelled".into());
         }
 
+        let target_dim = size_px.clamp(64, MAX_ARTWORK_DIM);
         let upgraded = if raw_key.starts_with("https://") || raw_key.starts_with("http://") {
             upgrade_thumbnail_url(raw_key, size_px)
         } else {
             raw_key.to_string()
         };
 
+        let lru_key = (upgraded.clone(), target_dim);
+        if let Ok(mut g) = self.decoded_lru.lock()
+            && let Some(hit) = g.get(&lru_key)
+        {
+            return Ok(hit);
+        }
+
         if let Some(cached_bytes) = self.cache.get_cached(&upgraded) {
-            return decode_artwork_rgba(&cached_bytes);
+            let decoded = decode_artwork_rgba_max(&cached_bytes, target_dim)?;
+            if let Ok(mut g) = self.decoded_lru.lock() {
+                g.insert(lru_key, decoded.clone());
+            }
+            return Ok(decoded);
         }
         if upgraded != raw_key
             && let Some(cached_bytes) = self.cache.get_cached(raw_key)
             && !(raw_key.contains("lh3.googleusercontent.com") || raw_key.contains("yt3.ggpht.com"))
         {
-            return decode_artwork_rgba(&cached_bytes);
+            let decoded = decode_artwork_rgba_max(&cached_bytes, target_dim)?;
+            if let Ok(mut g) = self.decoded_lru.lock() {
+                g.insert(lru_key, decoded.clone());
+            }
+            return Ok(decoded);
         }
 
         if !(upgraded.starts_with("https://") || upgraded.starts_with("http://")) {
@@ -266,7 +362,11 @@ impl ArtworkPipeline {
         };
 
         if let Some(cached_bytes) = self.cache.get_cached(&upgraded) {
-            return decode_artwork_rgba(&cached_bytes);
+            let decoded = decode_artwork_rgba_max(&cached_bytes, target_dim)?;
+            if let Ok(mut g) = self.decoded_lru.lock() {
+                g.insert(lru_key, decoded.clone());
+            }
+            return Ok(decoded);
         }
 
         let candidates = ytimg_fallback_urls(&upgraded);
@@ -277,7 +377,11 @@ impl ArtworkPipeline {
                 return Err("cancelled".into());
             }
             if let Some(cached_bytes) = self.cache.get_cached(&candidate) {
-                return decode_artwork_rgba(&cached_bytes);
+                let decoded = decode_artwork_rgba_max(&cached_bytes, target_dim)?;
+                if let Ok(mut g) = self.decoded_lru.lock() {
+                    g.insert(lru_key, decoded.clone());
+                }
+                return Ok(decoded);
             }
             let client = self
                 .proxy_router
@@ -323,8 +427,11 @@ impl ArtworkPipeline {
                 return Err("artwork exceeds 8 MiB".into());
             }
 
-            let decoded = decode_artwork_rgba(&bytes)?;
+            let decoded = decode_artwork_rgba_max(&bytes, target_dim)?;
             let _ = self.cache.store_bytes(&upgraded, &bytes);
+            if let Ok(mut g) = self.decoded_lru.lock() {
+                g.insert(lru_key, decoded.clone());
+            }
             return Ok(decoded);
         }
 

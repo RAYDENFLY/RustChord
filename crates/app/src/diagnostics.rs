@@ -176,3 +176,119 @@ pub fn export_diagnostics_summary(
     );
     fs::write(dest_path, body)
 }
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ProcessMemoryInfo {
+    pub working_set_bytes: usize,
+    pub private_bytes: usize,
+}
+
+#[cfg(target_os = "windows")]
+pub fn read_process_memory() -> ProcessMemoryInfo {
+    use std::mem::{size_of, zeroed};
+    use windows::Win32::System::ProcessStatus::{
+        GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
+    };
+    use windows::Win32::System::Threading::GetCurrentProcess;
+
+    unsafe {
+        let mut pmc: PROCESS_MEMORY_COUNTERS_EX = zeroed();
+        pmc.cb = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+        let ok = GetProcessMemoryInfo(
+            GetCurrentProcess(),
+            (&mut pmc as *mut PROCESS_MEMORY_COUNTERS_EX).cast::<PROCESS_MEMORY_COUNTERS>(),
+            pmc.cb,
+        );
+        if ok.is_ok() {
+            return ProcessMemoryInfo {
+                working_set_bytes: pmc.WorkingSetSize,
+                private_bytes: pmc.PrivateUsage,
+            };
+        }
+    }
+    ProcessMemoryInfo::default()
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn read_process_memory() -> ProcessMemoryInfo {
+    ProcessMemoryInfo::default()
+}
+
+/// Safely trims unused pages from the process working set at most once every 15 seconds.
+#[cfg(target_os = "windows")]
+pub fn trim_process_working_set(force: bool) -> bool {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+    use windows::Win32::System::Memory::{
+        SETPROCESSWORKINGSETSIZEEX_FLAGS, SetProcessWorkingSetSizeEx,
+    };
+    use windows::Win32::System::Threading::GetCurrentProcess;
+
+    static LAST_TRIM_SECS: AtomicU64 = AtomicU64::new(0);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let prev = LAST_TRIM_SECS.load(Ordering::Relaxed);
+    if !force && now.saturating_sub(prev) < 15 {
+        return false;
+    }
+    LAST_TRIM_SECS.store(now, Ordering::Relaxed);
+    unsafe {
+        SetProcessWorkingSetSizeEx(
+            GetCurrentProcess(),
+            usize::MAX,
+            usize::MAX,
+            SETPROCESSWORKINGSETSIZEEX_FLAGS(0),
+        )
+        .is_ok()
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn trim_process_working_set(_force: bool) -> bool {
+    false
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct MemoryDiagnosticsSnapshot {
+    pub working_set_bytes: usize,
+    pub private_bytes: usize,
+    pub stream_buffer_bytes: usize,
+    pub ring_buffer_bytes: usize,
+    pub pcm_held_bytes: usize,
+    pub image_encoded_count: usize,
+    pub image_encoded_bytes: usize,
+    pub image_decoded_count: usize,
+    pub image_decoded_bytes: usize,
+    pub lyrics_cache_count: usize,
+    pub lyrics_cache_bytes: usize,
+    pub queue_len: usize,
+    pub autoplay_len: usize,
+}
+
+impl MemoryDiagnosticsSnapshot {
+    pub fn format_ui_summary(&self) -> String {
+        let mb = |b: usize| b as f64 / (1024.0 * 1024.0);
+        let kb = |b: usize| b as f64 / 1024.0;
+        format!(
+            "Working Set: {:.1} MB | Private: {:.1} MB\n\
+             Stream HTTP: {:.2} MB | Ring Audio: {:.0} KB | PCM Pool: {:.0} KB\n\
+             Cache Gambar: {} encoded ({:.1} MB) + {} decoded ({:.1} MB)\n\
+             Cache Lirik: {} lagu ({:.1} KB) | Antrean: {} manual + {} autoplay",
+            mb(self.working_set_bytes),
+            mb(self.private_bytes),
+            mb(self.stream_buffer_bytes),
+            kb(self.ring_buffer_bytes),
+            kb(self.pcm_held_bytes),
+            self.image_encoded_count,
+            mb(self.image_encoded_bytes),
+            self.image_decoded_count,
+            mb(self.image_decoded_bytes),
+            self.lyrics_cache_count,
+            kb(self.lyrics_cache_bytes),
+            self.queue_len,
+            self.autoplay_len,
+        )
+    }
+}

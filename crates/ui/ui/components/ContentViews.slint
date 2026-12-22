@@ -1144,6 +1144,9 @@ export component ContentArea inherits Rectangle {
     in-out property <string> settings-tab: "account";
     in property <string> audio-device-label: "Default Sistem";
     in property <string> audio-format-label: "Siap";
+    in property <string> memory-diagnostics-text: "";
+    callback refresh-memory-diagnostics();
+    callback trim-memory-now();
     in property <image> home-hero-artwork;
     in property <bool> has-home-hero-artwork: false;
     in property <[SearchResultItem]> home-featured;
@@ -2902,6 +2905,74 @@ export component ContentArea inherits Rectangle {
                                 description: "Simpan log rotasi (maks 5 MB) di %LOCALAPPDATA%\\RustCord\\logs";
                                 action-label: "Buka folder log";
                                 clicked => { root.open-log-folder(); }
+                            }
+
+                            Text {
+                                text: "DIAGNOSTIK MEMORI";
+                                font-size: 10px;
+                                font-weight: 600;
+                                color: ThemeTokens.text-tertiary;
+                                letter-spacing: 0.7px;
+                            }
+                            Rectangle {
+                                min-height: 92px;
+                                border-radius: ThemeTokens.radius-md;
+                                background: ThemeTokens.glass-bg;
+                                border-width: 1px;
+                                border-color: ThemeTokens.glass-border;
+                                VerticalLayout {
+                                    padding: 14px;
+                                    spacing: 10px;
+                                    Text {
+                                        text: root.memory-diagnostics-text;
+                                        font-size: 12px;
+                                        color: ThemeTokens.text-secondary;
+                                        wrap: word-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Rectangle {
+                                            width: 104px;
+                                            height: 30px;
+                                            border-radius: 15px;
+                                            background: mem-ref-ta.has-hover ? ThemeTokens.glass-bg-hover : ThemeTokens.glass-bg-elevated;
+                                            border-width: 1px;
+                                            border-color: ThemeTokens.glass-border;
+                                            mem-ref-ta := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.refresh-memory-diagnostics(); }
+                                            }
+                                            Text {
+                                                width: 100%; height: 100%;
+                                                text: "Segarkan";
+                                                font-size: 12px;
+                                                font-weight: 500;
+                                                color: ThemeTokens.text-primary;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                        Rectangle {
+                                            width: 118px;
+                                            height: 30px;
+                                            border-radius: 15px;
+                                            background: mem-trim-ta.has-hover ? ThemeTokens.accent-hover : ThemeTokens.accent;
+                                            mem-trim-ta := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.trim-memory-now(); }
+                                            }
+                                            Text {
+                                                width: 100%; height: 100%;
+                                                text: "Trim Memori";
+                                                font-size: 12px;
+                                                font-weight: 600;
+                                                color: #FFFFFF;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
 

@@ -51,6 +51,8 @@ pub struct PlaybackStatusSnapshot {
     pub diagnostics: Option<BitPerfectDiagnostics>,
     pub dsp_telemetry: DspTelemetry,
     pub decoded_frames_total: u64,
+    pub ring_buffer_bytes: usize,
+    pub pcm_scratch_bytes: usize,
 }
 
 impl Default for PlaybackStatusSnapshot {
@@ -66,6 +68,8 @@ impl Default for PlaybackStatusSnapshot {
             diagnostics: None,
             dsp_telemetry: DspTelemetry::default(),
             decoded_frames_total: 0,
+            ring_buffer_bytes: 0,
+            pcm_scratch_bytes: 0,
         }
     }
 }

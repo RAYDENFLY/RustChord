@@ -23,9 +23,19 @@ use tokio_util::sync::CancellationToken;
 use crate::queue::PlaybackQueue;
 use crate::state::{PlaybackEngineCommand, PlaybackState, PlaybackStatusSnapshot};
 
-/// Fixed SPSC PCM ring buffer capacity: ~0.5s of 192 kHz stereo (~192,000 samples).
+/// Maximum SPSC PCM ring buffer capacity: ~0.5s of 192 kHz stereo (192,000 samples).
+/// Actual capacity is sized dynamically to 350 ms at the negotiated rate & channel count.
 pub const PCM_RING_CAPACITY_SAMPLES: usize = 192_000;
-const RING_BACKPRESSURE_THRESHOLD: usize = 16_384;
+const MIN_RING_CAPACITY_SAMPLES: usize = 16_384;
+const RING_BACKPRESSURE_THRESHOLD: usize = 8_192;
+
+fn compute_ring_capacity_samples(sample_rate_hz: u32, channels: u16) -> usize {
+    let target = (sample_rate_hz as usize)
+        .saturating_mul(usize::from(channels.max(1)))
+        .saturating_mul(350)
+        / 1000;
+    target.clamp(MIN_RING_CAPACITY_SAMPLES, PCM_RING_CAPACITY_SAMPLES)
+}
 
 /// Default host output router selecting CPAL Shared or WASAPI Exclusive by requested mode.
 pub struct HostOutputRouter;
@@ -147,6 +157,8 @@ struct ActiveOutput {
     negotiated: NegotiatedOutputFormat,
     resampler: Option<PcmResampler>,
     seek_base_secs: f64,
+    ring_capacity_samples: usize,
+    ring_bytes: usize,
 }
 
 fn decoder_worker_loop(
@@ -164,6 +176,7 @@ fn decoder_worker_loop(
     let mut output_config = AudioOutputConfig::default();
     let mut dsp_config = DspConfig::default();
     let mut dsp = DspProcessor::new(48_000);
+    let mut dsp_scratch: Vec<f32> = Vec::new();
     let mut volume: f32 = 0.75;
     let mut muted = false;
     let mut pending_cmd: Option<PlaybackEngineCommand> = None;
@@ -223,6 +236,9 @@ fn decoder_worker_loop(
                     out.stream.stop();
                 }
                 decoder = None;
+                dsp.reset();
+                dsp_scratch.clear();
+                dsp_scratch.shrink_to_fit();
 
                 let cancel = CancellationToken::new();
                 if let Ok(mut g) = active_cancel.lock() {
@@ -281,6 +297,7 @@ fn decoder_worker_loop(
                                     &output_config,
                                     &out.negotiated,
                                 );
+                                let ring_bytes = out.ring_bytes;
                                 decoder = Some(dec);
                                 active_output = Some(out);
                                 update_snapshot(&snapshot, |s| {
@@ -290,6 +307,9 @@ fn decoder_worker_loop(
                                     s.output_attached = true;
                                     s.output_status = Some(status);
                                     s.diagnostics = Some(diag);
+                                    s.ring_buffer_bytes = ring_bytes;
+                                    s.pcm_scratch_bytes =
+                                        dsp_scratch.capacity() * std::mem::size_of::<f32>();
                                 });
                             }
                             Err(err) => {
@@ -411,7 +431,7 @@ fn decoder_worker_loop(
 
                     if eof_reached {
                         // Wait briefly for remaining ring samples to drain or for a new command.
-                        if out.prod.vacant_len() + 256 >= PCM_RING_CAPACITY_SAMPLES {
+                        if out.prod.vacant_len() + 256 >= out.ring_capacity_samples {
                             out.stream.pause();
                             stream_status = out.stream.status();
                             update_snapshot(&snapshot, |s| {
@@ -438,12 +458,34 @@ fn decoder_worker_loop(
                     }
 
                     match dec.decode_next_packet() {
-                        Ok(Some(raw_buf)) => {
-                            let buf = dsp.process_pcm_buffer(&raw_buf);
+                        Ok(Some(mut raw_buf)) => {
+                            dsp.process_pcm_buffer_in_place(&mut raw_buf, &mut dsp_scratch);
                             let telemetry = dsp.telemetry();
-                            let buffers = if let Some(r) = out.resampler.as_mut() {
-                                match r.process(&buf) {
-                                    Ok(v) => v,
+                            if let Some(r) = out.resampler.as_mut() {
+                                match r.process(&raw_buf) {
+                                    Ok(buffers) => {
+                                        for b in &buffers {
+                                            let needed = b.frames.saturating_mul(usize::from(
+                                                out.negotiated.channels,
+                                            ));
+                                            while out.prod.vacant_len() < needed
+                                                && !out.shared.is_disconnected()
+                                            {
+                                                thread::sleep(Duration::from_millis(2));
+                                            }
+                                            push_pcm_buffer(
+                                                &mut out.prod,
+                                                b,
+                                                out.negotiated.channels,
+                                                out.negotiated.sample_format,
+                                            );
+                                            update_snapshot(&snapshot, |s| {
+                                                s.decoded_frames_total = s
+                                                    .decoded_frames_total
+                                                    .saturating_add(b.frames as u64);
+                                            });
+                                        }
+                                    }
                                     Err(err) => {
                                         out.stream.pause();
                                         update_snapshot(&snapshot, |s| {
@@ -453,10 +495,7 @@ fn decoder_worker_loop(
                                     }
                                 }
                             } else {
-                                vec![buf]
-                            };
-                            for b in &buffers {
-                                let needed = b
+                                let needed = raw_buf
                                     .frames
                                     .saturating_mul(usize::from(out.negotiated.channels));
                                 while out.prod.vacant_len() < needed
@@ -466,15 +505,17 @@ fn decoder_worker_loop(
                                 }
                                 push_pcm_buffer(
                                     &mut out.prod,
-                                    b,
+                                    &raw_buf,
                                     out.negotiated.channels,
                                     out.negotiated.sample_format,
                                 );
                                 update_snapshot(&snapshot, |s| {
-                                    s.decoded_frames_total =
-                                        s.decoded_frames_total.saturating_add(b.frames as u64);
+                                    s.decoded_frames_total = s
+                                        .decoded_frames_total
+                                        .saturating_add(raw_buf.frames as u64);
                                 });
                             }
+                            let scratch_bytes = dsp_scratch.capacity() * std::mem::size_of::<f32>();
                             let pos = out.seek_base_secs
                                 + (out.shared.played_frames() as f64
                                     / f64::from(out.negotiated.sample_rate_hz.max(1)));
@@ -483,6 +524,7 @@ fn decoder_worker_loop(
                                 s.position_secs = pos;
                                 s.output_status = Some(stream_status);
                                 s.dsp_telemetry = telemetry;
+                                s.pcm_scratch_bytes = scratch_bytes;
                             });
                         }
                         Ok(None) => {
@@ -536,6 +578,9 @@ fn decoder_worker_loop(
                     out.stream.stop();
                 }
                 decoder = None;
+                dsp.reset();
+                dsp_scratch.clear();
+                dsp_scratch.shrink_to_fit();
                 update_snapshot(&snapshot, |s| {
                     s.state = PlaybackState::Idle;
                     s.position_secs = 0.0;
@@ -543,6 +588,8 @@ fn decoder_worker_loop(
                     s.output_status = None;
                     s.diagnostics = None;
                     s.decoded_frames_total = 0;
+                    s.ring_buffer_bytes = 0;
+                    s.pcm_scratch_bytes = 0;
                 });
             }
             PlaybackEngineCommand::Seek(target) => {
@@ -576,9 +623,14 @@ fn decoder_worker_loop(
                     out.stream.stop();
                 }
                 decoder = None;
+                dsp.reset();
+                dsp_scratch.clear();
+                dsp_scratch.shrink_to_fit();
                 update_snapshot(&snapshot, |s| {
                     s.state = PlaybackState::Ended;
                     s.output_attached = false;
+                    s.ring_buffer_bytes = 0;
+                    s.pcm_scratch_bytes = 0;
                 });
             }
         }
@@ -633,7 +685,10 @@ fn open_negotiated_output(
     } else {
         None
     };
-    let (prod, cons) = create_pcm_ring(negotiated.sample_format, PCM_RING_CAPACITY_SAMPLES);
+    let ring_capacity_samples =
+        compute_ring_capacity_samples(negotiated.sample_rate_hz, negotiated.channels);
+    let ring_bytes = ring_capacity_samples.saturating_mul(std::mem::size_of::<f32>());
+    let (prod, cons) = create_pcm_ring(negotiated.sample_format, ring_capacity_samples);
     let shared = Arc::new(OutputSharedState::new(
         volume,
         muted,
@@ -648,6 +703,8 @@ fn open_negotiated_output(
         negotiated,
         resampler,
         seek_base_secs: 0.0,
+        ring_capacity_samples,
+        ring_bytes,
     })
 }
 

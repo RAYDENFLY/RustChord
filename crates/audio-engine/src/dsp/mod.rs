@@ -154,6 +154,40 @@ impl DspProcessor {
                 || self.config.limiter.enabled)
     }
 
+    /// Process a `PcmBuffer` in-place when DSP is active, reusing `f32_scratch` to avoid
+    /// per-packet heap allocations. Does nothing when DSP is bypassed.
+    pub fn process_pcm_buffer_in_place(&mut self, buf: &mut PcmBuffer, f32_scratch: &mut Vec<f32>) {
+        if !self.is_any_dsp_active() {
+            self.telemetry.bypassed = self.config.bit_perfect_bypass;
+            return;
+        }
+        if buf.spec.sample_rate_hz != self.sample_rate_hz {
+            let cfg = self.config.clone();
+            self.update_config(cfg, buf.spec.sample_rate_hz);
+        }
+
+        let channels = usize::from(buf.spec.channels.max(1));
+        let sr = buf.spec.sample_rate_hz;
+        match &mut buf.samples {
+            PcmSamples::F32(samples) => {
+                self.process_interleaved_f32(samples, channels, sr);
+            }
+            PcmSamples::I32(ints) => {
+                f32_scratch.clear();
+                f32_scratch.reserve(ints.len());
+                for &s in ints.iter() {
+                    f32_scratch.push((f64::from(s) / 2_147_483_648.0) as f32);
+                }
+                self.process_interleaved_f32(f32_scratch, channels, sr);
+                let mut swapped = std::mem::take(f32_scratch);
+                // Reclaim capacity next packet by storing the f32 Vec in buf.samples
+                buf.samples = PcmSamples::F32(std::mem::take(&mut swapped));
+                buf.spec.sample_format = SampleFormat::F32;
+                buf.spec.valid_bit_depth = None;
+            }
+        }
+    }
+
     /// Process a `PcmBuffer` when DSP is active; returns an untouched clone when bypassed.
     pub fn process_pcm_buffer(&mut self, buf: &PcmBuffer) -> PcmBuffer {
         if !self.is_any_dsp_active() {
