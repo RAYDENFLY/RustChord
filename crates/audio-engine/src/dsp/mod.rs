@@ -39,6 +39,7 @@ pub struct DspTelemetry {
     pub gain_reduction_db: f32,
     pub bypassed: bool,
     pub enhanced_mono_drop_db: f32,
+    pub enhanced_lu_diff: f32,
 }
 
 /// Modular floating-point DSP chain:
@@ -121,8 +122,7 @@ impl DspProcessor {
         }
 
         let eq_preamp_db = self.config.eq.effective_preamp_db(sr);
-        let enhanced_headroom = -self.config.enhanced.estimated_peak_boost_db();
-        let preamp_db = (eq_preamp_db + enhanced_headroom).clamp(-24.0, 12.0);
+        let preamp_db = eq_preamp_db.clamp(-24.0, 12.0);
         self.active_preamp_db = preamp_db;
         self.preamp_lin = 10.0_f64.powf(f64::from(preamp_db) / 20.0);
         self.eq_bank.update_config(&self.config.eq, sr);
@@ -226,6 +226,11 @@ impl DspProcessor {
             self.enhanced.process_interleaved_f32(samples, ch);
         }
         self.telemetry.enhanced_mono_drop_db = self.enhanced.mono_drop_db;
+        self.telemetry.enhanced_lu_diff = if enh_on {
+            self.enhanced.measured_lu_diff
+        } else {
+            0.0
+        };
 
         // Stage 3: Loudness Compensation + Lookahead Peak Limiter
         let mut max_peak = 0.0_f64;

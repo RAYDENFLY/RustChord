@@ -32,6 +32,7 @@ pub enum EqPreset {
     TrebleGentle,
     Night,
     Podcast,
+    TameVShape,
     Custom,
 }
 
@@ -53,6 +54,7 @@ impl EqPreset {
             Self::TrebleGentle,
             Self::Night,
             Self::Podcast,
+            Self::TameVShape,
             Self::Custom,
         ]
     }
@@ -74,6 +76,7 @@ impl EqPreset {
             Self::TrebleGentle => "Treble Halus",
             Self::Night => "Malam / Volume Rendah",
             Self::Podcast => "Podcast / Suara",
+            Self::TameVShape => "V-Shape Jinakkan",
             Self::Custom => "Kustom",
         }
     }
@@ -97,6 +100,7 @@ impl EqPreset {
             "podcast / suara" | "podcast" | "treble reduction" | "treble_reduction" => {
                 Some(Self::Podcast)
             }
+            "v-shape jinakkan" | "tame_vshape" => Some(Self::TameVShape),
             "kustom" | "custom" => Some(Self::Custom),
             _ => None,
         }
@@ -182,6 +186,7 @@ impl EqConfig {
             EqPreset::TrebleGentle => [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0],
             EqPreset::Night => [5.0, 4.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.5, 3.0, 4.0],
             EqPreset::Podcast => [-4.0, -3.0, -1.0, 1.0, 2.5, 3.0, 3.0, 1.0, -1.0, -2.0],
+            EqPreset::TameVShape => [-3.0, -3.0, -2.0, -0.5, 0.0, 0.0, 1.0, 1.5, 1.0, 1.0],
         };
 
         let bands = std::array::from_fn(|i| {

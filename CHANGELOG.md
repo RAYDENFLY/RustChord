@@ -2,6 +2,16 @@
 
 All notable changes to **RustCord** will be documented in this file.
 
+## [0.1.5] - 2026-12-22
+
+### Added
+- **Gaya `"IEM Bass Kuat"` & Preset EQ `"V-Shape Jinakkan"`:** Gaya khusus IEM bass-heavy (low-shelf `-2.0` s/d `-3.0 dB` di bawah 150 Hz, presence vokal `+1.5 dB` di 2.8 kHz, air `+1.0 dB` di 11 kHz, Widener ringan, Crossfeed Ringan, dengan makeup gain otomatis) serta preset EQ 10-band **"V-Shape Jinakkan"**.
+- **Indikator Level LUFS Real-Time (`Level vs asli: +X.X LU`):** Menampilkan selisih loudness terukur terhadap sinyal asli langsung pada popover Efek Audio & Preset EQ.
+
+### Fixed
+- **Gap Kosong di Panel Antrean (`QueueListView`):** Mengganti kondisi `visible` pada item `0px` menjadi render kondisional `if qitem.is-current` / `if !qitem.is-current` sehingga item tersembunyi tidak lagi menyisakan jarak `6px * N` di antara `"Sedang diputar"` dan `"Berikutnya"`; jarak antar bagian diseragamkan `16px`.
+- **Enhanced Audio Tidak Lagi Menurunkan Volume:** Menghapus pemotongan preamp teoretis sebelum rantai efek, mengganti Bass Enhancer agar hanya menambahkan harmonik di atas crossover 130 Hz (tanpa energi sub-bass berlebih), menambahkan **K-weighted LUFS short-term (~3s) makeup gain** dengan batas true-peak `-1.0 dBFS`, serta meningkatkan `PeakLimiter` dengan **lookahead 5 ms**, attack `1.5 ms`, dan release `80–150 ms` program-dependent pada ceiling `-1.0 dBFS`.
+
 ## [0.1.4] - 2026-12-22
 
 ### Fixed

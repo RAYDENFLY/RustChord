@@ -170,6 +170,7 @@ pub struct PersistedEnhancedProfile {
     pub intensity: f32,
     pub style: String,
     pub bass_enhancer: bool,
+    pub bass_reduce: bool,
     pub clarity_exciter: bool,
     pub stereo_widener: bool,
     pub crossfeed: String,
@@ -180,9 +181,10 @@ impl Default for PersistedEnhancedProfile {
     fn default() -> Self {
         Self {
             enabled: false,
-            intensity: 0.5,
+            intensity: 0.35,
             style: "Natural".to_string(),
             bass_enhancer: false,
+            bass_reduce: false,
             clarity_exciter: true,
             stereo_widener: false,
             crossfeed: "Mati".to_string(),

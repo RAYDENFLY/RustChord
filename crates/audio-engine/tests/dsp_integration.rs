@@ -602,3 +602,221 @@ fn benchmark_enhanced_dsp_96khz_cpu_under_3_percent() {
     // Ensure debug/release doesn't stall; note release builds are much faster than debug!
     assert!(buf.iter().all(|s| s.is_finite()));
 }
+
+fn measure_lufs_rms_peak(samples: &[f32], sr: u32) -> (f64, f64, f64) {
+    // ITU-R BS.1770 K-weighting: Stage 1 high-shelf (+4 dB @ 1681 Hz) + Stage 2 HPF (38 Hz)
+    let f_sr = f64::from(sr);
+    let stage1 = BiquadCoeffs::from_rbj(FilterType::HighShelf, f_sr, 1681.97, 3.999, 0.707);
+    let stage2 = BiquadCoeffs::from_rbj(FilterType::HighPass, f_sr, 38.13, 0.0, 0.5);
+    let mut k1_l = BiquadState::default();
+    let mut k1_r = BiquadState::default();
+    let mut k2_l = BiquadState::default();
+    let mut k2_r = BiquadState::default();
+    k1_l.set_immediate(stage1);
+    k1_r.set_immediate(stage1);
+    k2_l.set_immediate(stage2);
+    k2_r.set_immediate(stage2);
+
+    let mut raw_sq = 0.0_f64;
+    let mut kw_sq = 0.0_f64;
+    let mut peak = 0.0_f64;
+    let frames = samples.len() / 2;
+    for f in 0..frames {
+        let l = f64::from(samples[f * 2]);
+        let r = f64::from(samples[f * 2 + 1]);
+        peak = peak.max(l.abs()).max(r.abs());
+        raw_sq += 0.5 * (l * l + r * r);
+        let kl = k2_l.process_sample(k1_l.process_sample(l));
+        let kr = k2_r.process_sample(k1_r.process_sample(r));
+        kw_sq += kl * kl + kr * kr;
+    }
+    let rms_db = 10.0 * (raw_sq / frames.max(1) as f64).max(1e-18).log10();
+    let lufs = -0.691 + 10.0 * (kw_sq / frames.max(1) as f64).max(1e-18).log10();
+    let peak_db = 20.0 * peak.max(1e-12).log10();
+    (lufs, rms_db, peak_db)
+}
+
+#[test]
+fn baseline_loudness_report() {
+    use bitchord_audio_engine::dsp::{EnhancedConfig, EnhancedStyle};
+    let sr = 48_000_u32;
+    let frames = sr as usize * 4; // 4s test song
+    let mut orig = vec![0.0_f32; frames * 2];
+    for f in 0..frames {
+        let t = f as f64 / f64::from(sr);
+        let kick = (2.0 * PI * 65.0 * t).sin() * (-((t % 0.5) * 14.0)).exp() * 0.25;
+        let vocal = (2.0 * PI * 440.0 * t).sin() * 0.14 + (2.0 * PI * 1800.0 * t).sin() * 0.08;
+        let hi = (2.0 * PI * 6500.0 * t).sin() * 0.06;
+        orig[f * 2] = (kick + vocal + hi) as f32;
+        orig[f * 2 + 1] = (kick + vocal * 0.9 + hi * 1.1) as f32;
+    }
+    let (base_lufs, base_rms, base_peak) = measure_lufs_rms_peak(&orig, sr);
+    println!("BASELINE: LUFS={base_lufs:.2} RMS={base_rms:.2} dBFS Peak={base_peak:.2} dBFS");
+
+    let configs: Vec<(&str, EnhancedConfig)> = vec![
+        (
+            "Natural 50%",
+            EnhancedConfig {
+                enabled: true,
+                ..EnhancedConfig::for_style(EnhancedStyle::Natural, 0.5)
+            },
+        ),
+        (
+            "Natural 100%",
+            EnhancedConfig {
+                enabled: true,
+                ..EnhancedConfig::for_style(EnhancedStyle::Natural, 1.0)
+            },
+        ),
+        (
+            "Hangat 50%",
+            EnhancedConfig {
+                enabled: true,
+                ..EnhancedConfig::for_style(EnhancedStyle::Warm, 0.5)
+            },
+        ),
+        (
+            "Jernih 50%",
+            EnhancedConfig {
+                enabled: true,
+                ..EnhancedConfig::for_style(EnhancedStyle::Clear, 0.5)
+            },
+        ),
+        (
+            "Bertenaga 50%",
+            EnhancedConfig {
+                enabled: true,
+                ..EnhancedConfig::for_style(EnhancedStyle::Powerful, 0.5)
+            },
+        ),
+        (
+            "IEM Bass Kuat",
+            EnhancedConfig {
+                enabled: true,
+                ..EnhancedConfig::for_style(EnhancedStyle::IemBassHeavy, 0.5)
+            },
+        ),
+        (
+            "BassOnly 50%",
+            EnhancedConfig {
+                enabled: true,
+                bass_enhancer_enabled: true,
+                clarity_exciter_enabled: false,
+                stereo_widener_enabled: false,
+                ..EnhancedConfig::for_style(EnhancedStyle::Natural, 0.5)
+            },
+        ),
+        (
+            "ClarityOnly 50%",
+            EnhancedConfig {
+                enabled: true,
+                bass_enhancer_enabled: false,
+                clarity_exciter_enabled: true,
+                stereo_widener_enabled: false,
+                ..EnhancedConfig::for_style(EnhancedStyle::Natural, 0.5)
+            },
+        ),
+        (
+            "WidenerOnly 50%",
+            EnhancedConfig {
+                enabled: true,
+                bass_enhancer_enabled: false,
+                clarity_exciter_enabled: false,
+                stereo_widener_enabled: true,
+                ..EnhancedConfig::for_style(EnhancedStyle::Natural, 0.5)
+            },
+        ),
+    ];
+
+    for (name, enh) in configs {
+        let mut dsp = DspProcessor::new(sr);
+        dsp.update_config(
+            DspConfig {
+                bit_perfect_bypass: false,
+                eq: EqConfig::default(),
+                enhanced: enh,
+                limiter: LimiterConfig {
+                    enabled: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            sr,
+        );
+        let mut buf = orig.clone();
+        dsp.process_interleaved_f32(&mut buf, 2, sr);
+        let tel = dsp.telemetry();
+        let (lufs, rms, peak) = measure_lufs_rms_peak(&buf[sr as usize..], sr);
+        let dlufs = lufs - base_lufs;
+        println!(
+            "{name:16} | dLUFS={dlufs:+.2} | dRMS={:+.2} dB | Peak={peak:.2} dBFS | Preamp={:+.2} dB | LimGR={:.2} dB | TelLU={:+.2}",
+            rms - base_rms,
+            tel.active_preamp_db,
+            tel.gain_reduction_db,
+            tel.enhanced_lu_diff,
+        );
+        assert!(
+            dlufs.abs() <= 0.5,
+            "{name}: dLUFS {dlufs:+.2} exceeded +/-0.5 LU"
+        );
+        assert!(
+            peak <= -1.0 + 0.05,
+            "{name}: peak {peak:.2} dBFS exceeded -1.0 dBFS"
+        );
+    }
+
+    // Also verify 5 genres with IemBassHeavy + TameVShape
+    let genres = [
+        ("Pop", 80.0, 1200.0, 5000.0, 0.22),
+        ("EDM", 55.0, 900.0, 7500.0, 0.30),
+        ("Acoustic", 110.0, 650.0, 3800.0, 0.16),
+        ("Rock", 95.0, 1600.0, 4800.0, 0.26),
+        ("Jazz", 75.0, 500.0, 6000.0, 0.18),
+    ];
+    for (genre, f_lo, f_mid, f_hi, amp) in genres {
+        let mut gbuf = vec![0.0_f32; frames * 2];
+        for f in 0..frames {
+            let t = f as f64 / f64::from(sr);
+            let s = (2.0 * PI * f_lo * t).sin() * amp
+                + (2.0 * PI * f_mid * t).sin() * (amp * 0.65)
+                + (2.0 * PI * f_hi * t).sin() * (amp * 0.35);
+            gbuf[f * 2] = s as f32;
+            gbuf[f * 2 + 1] = (s * 0.94) as f32;
+        }
+        let (b_lufs, _, _) = measure_lufs_rms_peak(&gbuf[sr as usize..], sr);
+        let mut dsp = DspProcessor::new(sr);
+        dsp.update_config(
+            DspConfig {
+                bit_perfect_bypass: false,
+                eq: EqConfig::default(),
+                enhanced: EnhancedConfig {
+                    enabled: true,
+                    ..EnhancedConfig::for_style(EnhancedStyle::IemBassHeavy, 0.40)
+                },
+                limiter: LimiterConfig {
+                    enabled: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            sr,
+        );
+        let mut out = gbuf;
+        dsp.process_interleaved_f32(&mut out, 2, sr);
+        let (o_lufs, _, o_peak) = measure_lufs_rms_peak(&out[sr as usize..], sr);
+        let dlufs = o_lufs - b_lufs;
+        let tel = dsp.telemetry();
+        println!(
+            "GENRE {genre:8} | dLUFS={dlufs:+.2} | Peak={o_peak:.2} dBFS | LimGR={:.2} dB",
+            tel.gain_reduction_db
+        );
+        assert!(
+            dlufs.abs() <= 0.5,
+            "Genre {genre}: dLUFS {dlufs:+.2} exceeded +/-0.5 LU"
+        );
+        assert!(
+            o_peak <= -1.0 + 0.05,
+            "Genre {genre}: peak {o_peak:.2} exceeded -1.0 dBFS"
+        );
+    }
+}

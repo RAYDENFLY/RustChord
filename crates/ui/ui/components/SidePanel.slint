@@ -122,6 +122,7 @@ export struct EnhancedUiModel {
     dynamic-loudness: bool,
     ab-bypass: bool,
     status-summary: string,
+    lu-diff-text: string,
     mono-drop-db: float,
     auto-eq-genre: bool,
 }
@@ -244,9 +245,10 @@ export component QueueListView inherits Flickable {
     animate content-y { duration: 300ms; easing: ThemeTokens.ease-out; }
 
     q-list := VerticalLayout {
+        width: root.width;
         padding-top: 4px;
         padding-bottom: 12px;
-        spacing: 12px;
+        spacing: 16px;
 
         // 1. Sedang diputar
         if root.queue-items.length > 0: VerticalLayout {
@@ -257,9 +259,8 @@ export component QueueListView inherits Flickable {
                 font-weight: 600;
                 color: rgba(255, 255, 255, 0.70);
             }
-            for qitem[qidx] in root.queue-items: Rectangle {
-                height: qitem.is-current ? 56px : 0px;
-                visible: qitem.is-current;
+            for qitem[qidx] in root.queue-items: if qitem.is-current: Rectangle {
+                height: 56px;
                 clip: true;
                 border-radius: 8px;
                 background: rgba(255, 255, 255, 0.08);
@@ -374,10 +375,9 @@ export component QueueListView inherits Flickable {
                     }
                 }
             }
-            for qitem[qidx] in root.queue-items: Rectangle {
+            for qitem[qidx] in root.queue-items: if !qitem.is-current: Rectangle {
                 property <bool> row-hovered: qt.has-hover || cov-ta.has-hover || up-ta.has-hover || dn-ta.has-hover || rm-ta.has-hover;
-                height: !qitem.is-current ? 56px : 0px;
-                visible: !qitem.is-current;
+                height: 56px;
                 clip: true;
                 border-radius: 8px;
                 background: root.selected-queue-index == qidx

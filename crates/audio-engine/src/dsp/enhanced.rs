@@ -15,6 +15,7 @@ pub enum EnhancedStyle {
     Warm,
     Clear,
     Powerful,
+    IemBassHeavy,
 }
 
 impl EnhancedStyle {
@@ -24,6 +25,7 @@ impl EnhancedStyle {
             Self::Warm => "Hangat",
             Self::Clear => "Jernih",
             Self::Powerful => "Bertenaga",
+            Self::IemBassHeavy => "IEM Bass Kuat",
         }
     }
 
@@ -33,12 +35,19 @@ impl EnhancedStyle {
             "warm" | "hangat" => Some(Self::Warm),
             "clear" | "jernih" => Some(Self::Clear),
             "powerful" | "bertenaga" => Some(Self::Powerful),
+            "iem bass kuat" | "iem_bass_heavy" | "iem" => Some(Self::IemBassHeavy),
             _ => None,
         }
     }
 
     pub fn all() -> &'static [Self] {
-        &[Self::Natural, Self::Warm, Self::Clear, Self::Powerful]
+        &[
+            Self::Natural,
+            Self::Warm,
+            Self::Clear,
+            Self::Powerful,
+            Self::IemBassHeavy,
+        ]
     }
 }
 
@@ -84,10 +93,12 @@ impl CrossfeedLevel {
 #[derive(Debug, Clone, PartialEq)]
 pub struct EnhancedConfig {
     pub enabled: bool,
-    /// Master intensity in `0.0..=1.0` (default `0.50`).
+    /// Master intensity in `0.0..=1.0` (default `0.35`).
     pub intensity: f32,
     pub style: EnhancedStyle,
     pub bass_enhancer_enabled: bool,
+    /// Negative low-shelf (<150 Hz) for bass-heavy IEMs.
+    pub bass_reduce_enabled: bool,
     pub clarity_exciter_enabled: bool,
     pub stereo_widener_enabled: bool,
     pub crossfeed_level: CrossfeedLevel,
@@ -100,7 +111,7 @@ pub struct EnhancedConfig {
 
 impl Default for EnhancedConfig {
     fn default() -> Self {
-        Self::for_style(EnhancedStyle::Natural, 0.5)
+        Self::for_style(EnhancedStyle::Natural, 0.35)
     }
 }
 
@@ -113,6 +124,7 @@ impl EnhancedConfig {
                 intensity: int,
                 style,
                 bass_enhancer_enabled: false,
+                bass_reduce_enabled: false,
                 clarity_exciter_enabled: true,
                 stereo_widener_enabled: false,
                 crossfeed_level: CrossfeedLevel::Off,
@@ -125,6 +137,7 @@ impl EnhancedConfig {
                 intensity: int,
                 style,
                 bass_enhancer_enabled: true,
+                bass_reduce_enabled: false,
                 clarity_exciter_enabled: false,
                 stereo_widener_enabled: false,
                 crossfeed_level: CrossfeedLevel::Off,
@@ -137,6 +150,7 @@ impl EnhancedConfig {
                 intensity: int,
                 style,
                 bass_enhancer_enabled: false,
+                bass_reduce_enabled: false,
                 clarity_exciter_enabled: true,
                 stereo_widener_enabled: true,
                 crossfeed_level: CrossfeedLevel::Off,
@@ -149,6 +163,7 @@ impl EnhancedConfig {
                 intensity: int,
                 style,
                 bass_enhancer_enabled: true,
+                bass_reduce_enabled: false,
                 clarity_exciter_enabled: true,
                 stereo_widener_enabled: true,
                 crossfeed_level: CrossfeedLevel::Off,
@@ -156,31 +171,25 @@ impl EnhancedConfig {
                 ab_compare_bypass: false,
                 playback_volume: 0.75,
             },
+            EnhancedStyle::IemBassHeavy => Self {
+                enabled: false,
+                intensity: int,
+                style,
+                bass_enhancer_enabled: false,
+                bass_reduce_enabled: true,
+                clarity_exciter_enabled: true,
+                stereo_widener_enabled: true,
+                crossfeed_level: CrossfeedLevel::Light,
+                dynamic_loudness_enabled: false,
+                ab_compare_bypass: false,
+                playback_volume: 0.75,
+            },
         }
     }
 
-    /// Estimated worst-case peak boost in dB contributed by Enhanced effects for auto-headroom.
+    /// Estimated worst-case peak boost in dB (informational; clipping is prevented by lookahead limiter).
     pub fn estimated_peak_boost_db(&self) -> f32 {
-        if !self.enabled || self.ab_compare_bypass {
-            return 0.0;
-        }
-        let k = self.intensity.clamp(0.0, 1.0);
-        let mut boost = 0.0_f32;
-        if self.bass_enhancer_enabled {
-            boost += 2.2 * k;
-        }
-        if self.clarity_exciter_enabled {
-            boost += match self.style {
-                EnhancedStyle::Natural => 1.2 * k,
-                EnhancedStyle::Warm => 0.0,
-                _ => 2.4 * k,
-            };
-        }
-        if self.dynamic_loudness_enabled {
-            let low_vol = (1.0 - self.playback_volume.clamp(0.0, 1.0)).max(0.0);
-            boost += 3.0 * low_vol * k;
-        }
-        boost
+        0.0
     }
 }
 
@@ -270,6 +279,10 @@ pub struct EnhancedProcessor {
     config: EnhancedConfig,
     sample_rate_hz: u32,
     lr_bass: LinkwitzRiley4,
+    // Bass harmonic HPF (>120 Hz) + IEM bass-reduce & vocal presence filters
+    bass_harm_hp_state: [BiquadState; MAX_ENHANCED_CHANNELS],
+    iem_bass_cut_state: [BiquadState; MAX_ENHANCED_CHANNELS],
+    iem_vocal_state: [BiquadState; MAX_ENHANCED_CHANNELS],
     // Clarity: >3 kHz gentle high-shelf + 5-9 kHz de-esser + Warm treble roll-off
     clarity_shelf_state: [BiquadState; MAX_ENHANCED_CHANNELS],
     deess_bp_state: [BiquadState; MAX_ENHANCED_CHANNELS],
@@ -287,17 +300,26 @@ pub struct EnhancedProcessor {
     // Dynamic loudness shelves (low-shelf 100 Hz, high-shelf 10 kHz)
     dyn_low_state: [BiquadState; MAX_ENHANCED_CHANNELS],
     dyn_high_state: [BiquadState; MAX_ENHANCED_CHANNELS],
+    // ITU-R BS.1770 K-weighting filters for input & output LUFS short-term (~3s) makeup gain
+    kw_in_s1: [BiquadState; MAX_ENHANCED_CHANNELS],
+    kw_in_s2: [BiquadState; MAX_ENHANCED_CHANNELS],
+    kw_out_s1: [BiquadState; MAX_ENHANCED_CHANNELS],
+    kw_out_s2: [BiquadState; MAX_ENHANCED_CHANNELS],
     // Smoothed parameters (20-50 ms ramp)
     sm_bass_mix: SmoothedParam,
     sm_clarity_mix: SmoothedParam,
     sm_side_gain: SmoothedParam,
     sm_crossfeed_mix: SmoothedParam,
     sm_ab_active_mix: SmoothedParam,
-    // Level-matched A/B RMS estimators (~300 ms exponential window)
-    rms_in_sq: f64,
-    rms_out_sq: f64,
-    rms_alpha: f64,
+    sm_makeup_gain: SmoothedParam,
+    // K-weighted LUFS short-term (~3s exponential window) estimators + fast warmup counter
+    lufs_in_sq: f64,
+    lufs_out_sq: f64,
+    lufs_alpha_slow: f64,
+    lufs_alpha_fast: f64,
+    lufs_warmup_frames: u64,
     pub mono_drop_db: f32,
+    pub measured_lu_diff: f32,
 }
 
 impl Default for EnhancedProcessor {
@@ -312,6 +334,9 @@ impl EnhancedProcessor {
             config: EnhancedConfig::default(),
             sample_rate_hz: sample_rate_hz.max(8_000),
             lr_bass: LinkwitzRiley4::default(),
+            bass_harm_hp_state: std::array::from_fn(|_| BiquadState::default()),
+            iem_bass_cut_state: std::array::from_fn(|_| BiquadState::default()),
+            iem_vocal_state: std::array::from_fn(|_| BiquadState::default()),
             clarity_shelf_state: std::array::from_fn(|_| BiquadState::default()),
             deess_bp_state: std::array::from_fn(|_| BiquadState::default()),
             deess_env: [0.0; MAX_ENHANCED_CHANNELS],
@@ -325,19 +350,28 @@ impl EnhancedProcessor {
             cf_lp_alpha: 0.1,
             dyn_low_state: std::array::from_fn(|_| BiquadState::default()),
             dyn_high_state: std::array::from_fn(|_| BiquadState::default()),
+            kw_in_s1: std::array::from_fn(|_| BiquadState::default()),
+            kw_in_s2: std::array::from_fn(|_| BiquadState::default()),
+            kw_out_s1: std::array::from_fn(|_| BiquadState::default()),
+            kw_out_s2: std::array::from_fn(|_| BiquadState::default()),
             sm_bass_mix: SmoothedParam::default(),
             sm_clarity_mix: SmoothedParam::default(),
             sm_side_gain: SmoothedParam::default(),
             sm_crossfeed_mix: SmoothedParam::default(),
             sm_ab_active_mix: SmoothedParam::default(),
-            rms_in_sq: 1e-6,
-            rms_out_sq: 1e-6,
-            rms_alpha: 0.001,
+            sm_makeup_gain: SmoothedParam::default(),
+            lufs_in_sq: 1e-8,
+            lufs_out_sq: 1e-8,
+            lufs_alpha_slow: 0.0001,
+            lufs_alpha_fast: 0.002,
+            lufs_warmup_frames: 0,
             mono_drop_db: 0.0,
+            measured_lu_diff: 0.0,
         };
         p.configure_sample_rate(sample_rate_hz);
         p.sm_ab_active_mix.snap(1.0);
         p.sm_side_gain.snap(1.0);
+        p.sm_makeup_gain.snap(1.0);
         p
     }
 
@@ -345,6 +379,11 @@ impl EnhancedProcessor {
         let sr = sr.max(8_000);
         self.sample_rate_hz = sr;
         self.lr_bass.configure(120.0, sr);
+        let harm_hp_coeffs =
+            BiquadCoeffs::from_rbj(FilterType::HighPass, f64::from(sr), 130.0, 0.0, 0.707);
+        for s in &mut self.bass_harm_hp_state {
+            s.set_immediate(harm_hp_coeffs);
+        }
         let deess_coeffs =
             BiquadCoeffs::from_rbj(FilterType::HighPass, f64::from(sr), 5500.0, 0.0, 1.2);
         for s in &mut self.deess_bp_state {
@@ -353,17 +392,28 @@ impl EnhancedProcessor {
         let side_hp_coeffs =
             BiquadCoeffs::from_rbj(FilterType::HighPass, f64::from(sr), 150.0, 0.0, 0.707);
         self.side_hp_state.set_immediate(side_hp_coeffs);
+        let kw1 =
+            BiquadCoeffs::from_rbj(FilterType::HighShelf, f64::from(sr), 1681.97, 3.999, 0.707);
+        let kw2 = BiquadCoeffs::from_rbj(FilterType::HighPass, f64::from(sr), 38.13, 0.0, 0.5);
+        for c in 0..MAX_ENHANCED_CHANNELS {
+            self.kw_in_s1[c].set_immediate(kw1);
+            self.kw_out_s1[c].set_immediate(kw1);
+            self.kw_in_s2[c].set_immediate(kw2);
+            self.kw_out_s2[c].set_immediate(kw2);
+        }
         self.cf_delay_samples =
             ((0.0003 * f64::from(sr)).round() as usize).clamp(1, MAX_CROSSFEED_DELAY_SAMPLES - 1);
         let dt = 1.0 / f64::from(sr);
         let rc = 1.0 / (2.0 * PI * 700.0);
         self.cf_lp_alpha = dt / (rc + dt);
-        self.rms_alpha = 1.0 - (-1.0 / (0.30 * f64::from(sr))).exp();
+        self.lufs_alpha_slow = 1.0 - (-1.0 / (3.0 * f64::from(sr))).exp();
+        self.lufs_alpha_fast = 1.0 - (-1.0 / (0.25 * f64::from(sr))).exp();
         self.sm_bass_mix.set_sample_rate(sr, RAMP_MS);
         self.sm_clarity_mix.set_sample_rate(sr, RAMP_MS);
         self.sm_side_gain.set_sample_rate(sr, RAMP_MS);
         self.sm_crossfeed_mix.set_sample_rate(sr, RAMP_MS);
         self.sm_ab_active_mix.set_sample_rate(sr, AB_CROSSFADE_MS);
+        self.sm_makeup_gain.set_sample_rate(sr, 350.0);
     }
 
     pub fn update_config(&mut self, cfg: &EnhancedConfig, sample_rate_hz: u32) {
@@ -371,32 +421,73 @@ impl EnhancedProcessor {
             self.configure_sample_rate(sample_rate_hz);
         }
         self.config = cfg.clone();
-        let k = f64::from(cfg.intensity.clamp(0.0, 1.0));
+        let raw_k = f64::from(cfg.intensity.clamp(0.0, 1.0));
+        // Soft intensity curve: 100% maps to safe musical ceiling (~0.75x) rather than 2x extreme
+        let k = raw_k.powf(0.85) * 0.75;
         let active = cfg.enabled;
 
         let bass_target = if active && cfg.bass_enhancer_enabled {
-            0.35 * k
+            0.30 * k
         } else {
             0.0
         };
         self.sm_bass_mix.set_target(bass_target);
 
-        let (clarity_gain_db, clarity_mix) = if active && cfg.clarity_exciter_enabled {
-            let db = match cfg.style {
-                EnhancedStyle::Natural => 1.5 * k as f32,
-                EnhancedStyle::Warm => -(k as f32),
-                EnhancedStyle::Clear | EnhancedStyle::Powerful => 2.8 * k as f32,
+        let bass_cut_db =
+            if active && (cfg.bass_reduce_enabled || cfg.style == EnhancedStyle::IemBassHeavy) {
+                if cfg.style == EnhancedStyle::IemBassHeavy {
+                    -2.0 - 1.0 * raw_k as f32
+                } else {
+                    -2.5 * (0.6 + 0.4 * raw_k as f32)
+                }
+            } else {
+                0.0
             };
-            (db, 0.25 * k)
-        } else if active && cfg.style == EnhancedStyle::Warm {
-            (-1.2 * k as f32, 0.0)
+        let iem_cut_coeffs = BiquadCoeffs::from_rbj(
+            FilterType::LowShelf,
+            f64::from(self.sample_rate_hz),
+            150.0,
+            f64::from(bass_cut_db),
+            0.707,
+        );
+        let iem_vocal_db = if active && cfg.style == EnhancedStyle::IemBassHeavy {
+            1.5 * (0.7 + 0.3 * raw_k as f32)
         } else {
-            (0.0, 0.0)
+            0.0
+        };
+        let iem_vocal_coeffs = BiquadCoeffs::from_rbj(
+            FilterType::Peaking,
+            f64::from(self.sample_rate_hz),
+            2800.0,
+            f64::from(iem_vocal_db),
+            0.9,
+        );
+        for c in 0..MAX_ENHANCED_CHANNELS {
+            self.iem_bass_cut_state[c].set_target(iem_cut_coeffs);
+            self.iem_vocal_state[c].set_target(iem_vocal_coeffs);
+        }
+
+        let (clarity_freq, clarity_gain_db, clarity_mix) = if active && cfg.clarity_exciter_enabled
+        {
+            match cfg.style {
+                EnhancedStyle::Natural => (3200.0, 1.3 * k as f32, 0.18 * k),
+                EnhancedStyle::Warm => (3200.0, -(0.9 * k as f32), 0.0),
+                EnhancedStyle::Clear | EnhancedStyle::Powerful => {
+                    (3200.0, 2.2 * k as f32, 0.20 * k)
+                }
+                EnhancedStyle::IemBassHeavy => {
+                    (11_000.0, 1.0 * (0.7 + 0.3 * raw_k as f32), 0.08 * k)
+                }
+            }
+        } else if active && cfg.style == EnhancedStyle::Warm {
+            (3200.0, -1.0 * k as f32, 0.0)
+        } else {
+            (3200.0, 0.0, 0.0)
         };
         let clarity_coeffs = BiquadCoeffs::from_rbj(
             FilterType::HighShelf,
             f64::from(self.sample_rate_hz),
-            3200.0,
+            clarity_freq,
             f64::from(clarity_gain_db),
             0.707,
         );
@@ -406,7 +497,11 @@ impl EnhancedProcessor {
         self.sm_clarity_mix.set_target(clarity_mix);
 
         let side_gain = if active && cfg.stereo_widener_enabled {
-            1.0 + 0.5 * k
+            if cfg.style == EnhancedStyle::IemBassHeavy {
+                1.0 + 0.16 * k
+            } else {
+                1.0 + 0.40 * k
+            }
         } else {
             1.0
         };
@@ -463,14 +558,32 @@ impl EnhancedProcessor {
         self.cf_delay_r.fill(0.0);
         self.cf_lp_l = 0.0;
         self.cf_lp_r = 0.0;
+        for s in &mut self.bass_harm_hp_state {
+            s.reset();
+        }
+        for s in &mut self.iem_bass_cut_state {
+            s.reset();
+        }
+        for s in &mut self.iem_vocal_state {
+            s.reset();
+        }
         for s in &mut self.dyn_low_state {
             s.reset();
         }
         for s in &mut self.dyn_high_state {
             s.reset();
         }
-        self.rms_in_sq = 1e-6;
-        self.rms_out_sq = 1e-6;
+        for c in 0..MAX_ENHANCED_CHANNELS {
+            self.kw_in_s1[c].reset();
+            self.kw_in_s2[c].reset();
+            self.kw_out_s1[c].reset();
+            self.kw_out_s2[c].reset();
+        }
+        self.lufs_in_sq = 1e-8;
+        self.lufs_out_sq = 1e-8;
+        self.lufs_warmup_frames = 0;
+        self.sm_makeup_gain.snap(1.0);
+        self.measured_lu_diff = 0.0;
     }
 
     #[inline]
@@ -503,14 +616,20 @@ impl EnhancedProcessor {
                 let x = f64::from(samples[base + c]);
                 dry[c] = x;
 
-                // 1. Bass Enhancer (LR4 < 120 Hz + soft tanh harmonics)
+                // 1. Bass Enhancer (LR4 < 120 Hz + high-passed psychoacoustic harmonics only, zero sub-bass gain)
                 let (low, high) = self.lr_bass.split(c, x);
                 let mut y = x;
                 if bass_mix > 1e-4 {
-                    let drive = 1.0 + 2.5 * bass_mix;
-                    let harm = (low * drive).tanh() - low;
-                    y += harm * bass_mix;
+                    let drive = 1.0 + 2.0 * bass_mix;
+                    let raw_harm =
+                        ((low * drive).tanh() - low * drive) + 0.14 * (low * low * drive).tanh();
+                    let harm_hp = self.bass_harm_hp_state[c].process_sample(raw_harm);
+                    y += harm_hp * bass_mix;
                 }
+
+                // 1b. Optional IEM Bass Reduce (<150 Hz low-shelf) & Vocal Presence (2.8 kHz)
+                y = self.iem_bass_cut_state[c].process_sample(y);
+                y = self.iem_vocal_state[c].process_sample(y);
 
                 // 2. Clarity Exciter (> 3 kHz shelf + subtle harmonic + 5-9 kHz de-esser)
                 y = self.clarity_shelf_state[c].process_sample(y);
@@ -522,7 +641,7 @@ impl EnhancedProcessor {
                     } else {
                         1.0
                     };
-                    let exc = (high * 1.8).tanh() - high;
+                    let exc = ((high * 1.8).tanh() - high * 1.8) * 0.5;
                     y += exc * clarity_mix * 0.35 * deess_atten;
                 }
 
@@ -568,31 +687,55 @@ impl EnhancedProcessor {
                 wet[1] = wr;
             }
 
-            // 5. Level-matched A/B crossfade
-            let mut frame_in_sq = 0.0;
-            let mut frame_out_sq = 0.0;
+            // 5. K-weighted LUFS short-term (~3s) makeup gain + true-peak cap (-1 dBFS) + A/B crossfade
+            let mut kw_in_sq = 0.0;
+            let mut kw_out_sq = 0.0;
+            let mut wet_peak = 0.0_f64;
             for c in 0..ch {
-                frame_in_sq += dry[c] * dry[c];
-                frame_out_sq += wet[c] * wet[c];
+                let ki = self.kw_in_s2[c].process_sample(self.kw_in_s1[c].process_sample(dry[c]));
+                let ko = self.kw_out_s2[c].process_sample(self.kw_out_s1[c].process_sample(wet[c]));
+                kw_in_sq += ki * ki;
+                kw_out_sq += ko * ko;
+                wet_peak = wet_peak.max(wet[c].abs());
             }
-            frame_in_sq /= ch as f64;
-            frame_out_sq /= ch as f64;
-            self.rms_in_sq += self.rms_alpha * (frame_in_sq - self.rms_in_sq);
-            self.rms_out_sq += self.rms_alpha * (frame_out_sq - self.rms_out_sq);
+            kw_in_sq /= ch as f64;
+            kw_out_sq /= ch as f64;
+            self.lufs_warmup_frames = self.lufs_warmup_frames.saturating_add(1);
+            let alpha = if self.lufs_warmup_frames < u64::from(self.sample_rate_hz / 2) {
+                self.lufs_alpha_fast
+            } else {
+                self.lufs_alpha_slow
+            };
+            self.lufs_in_sq += alpha * (kw_in_sq - self.lufs_in_sq);
+            self.lufs_out_sq += alpha * (kw_out_sq - self.lufs_out_sq);
 
-            let match_gain = if self.rms_out_sq > 1e-10 && self.rms_in_sq > 1e-10 {
-                (self.rms_in_sq / self.rms_out_sq).sqrt().clamp(0.5, 1.5)
+            let raw_makeup = if self.lufs_out_sq > 1e-10 && self.lufs_in_sq > 1e-10 {
+                (self.lufs_in_sq / self.lufs_out_sq).sqrt().clamp(0.5, 2.0)
             } else {
                 1.0
             };
+            // Cap makeup gain so post-makeup peak stays <= -1.0 dBFS (0.89125 linear)
+            let peak_cap_gain = if wet_peak > 1e-6 {
+                (0.89125_f64 / wet_peak).max(0.5)
+            } else {
+                2.0
+            };
+            self.sm_makeup_gain
+                .set_target(raw_makeup.min(peak_cap_gain));
+            let makeup_gain = self.sm_makeup_gain.next();
 
             for c in 0..ch {
-                let matched_wet = wet[c] * match_gain;
+                let matched_wet = wet[c] * makeup_gain;
                 let final_s = dry[c] * (1.0 - ab_mix) + matched_wet * ab_mix;
                 samples[base + c] = final_s as f32;
             }
         }
 
+        if self.lufs_in_sq > 1e-10 && self.lufs_out_sq > 1e-10 {
+            let g = self.sm_makeup_gain.current;
+            self.measured_lu_diff =
+                (10.0 * ((self.lufs_out_sq * g * g) / self.lufs_in_sq).log10()) as f32;
+        }
         if mono_in_sq > 1e-12 && mono_out_sq > 1e-12 {
             let ratio = (mono_out_sq / mono_in_sq).sqrt();
             self.mono_drop_db = (-20.0 * ratio.log10()).max(0.0) as f32;

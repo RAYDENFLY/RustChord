@@ -216,6 +216,7 @@ impl AppController {
                 style: EnhancedStyle::from_label(&settings.audio.enhanced.style)
                     .unwrap_or(EnhancedStyle::Natural),
                 bass_enhancer_enabled: settings.audio.enhanced.bass_enhancer,
+                bass_reduce_enabled: settings.audio.enhanced.bass_reduce,
                 clarity_exciter_enabled: settings.audio.enhanced.clarity_exciter,
                 stereo_widener_enabled: settings.audio.enhanced.stereo_widener,
                 crossfeed_level: CrossfeedLevel::from_label(&settings.audio.enhanced.crossfeed)
@@ -457,6 +458,7 @@ fn snapshot_device_profile(
             intensity: dsp.enhanced.intensity,
             style: dsp.enhanced.style.as_str().to_string(),
             bass_enhancer: dsp.enhanced.bass_enhancer_enabled,
+            bass_reduce: dsp.enhanced.bass_reduce_enabled,
             clarity_exciter: dsp.enhanced.clarity_exciter_enabled,
             stereo_widener: dsp.enhanced.stereo_widener_enabled,
             crossfeed: dsp.enhanced.crossfeed_level.as_str().to_string(),
@@ -477,6 +479,7 @@ fn apply_device_profile(prof: &DeviceAudioProfile, dsp: &mut DspConfig) {
     dsp.enhanced.style =
         EnhancedStyle::from_label(&prof.enhanced.style).unwrap_or(EnhancedStyle::Natural);
     dsp.enhanced.bass_enhancer_enabled = prof.enhanced.bass_enhancer;
+    dsp.enhanced.bass_reduce_enabled = prof.enhanced.bass_reduce;
     dsp.enhanced.clarity_exciter_enabled = prof.enhanced.clarity_exciter;
     dsp.enhanced.stereo_widener_enabled = prof.enhanced.stereo_widener;
     dsp.enhanced.crossfeed_level =
@@ -3161,6 +3164,10 @@ fn sync_eq_to_ui(window: &MainWindow, controller: &AppController) {
         };
         format!("{enh_part} · {eq_part} · {lim_part}")
     };
+    let lu_diff_text = format!(
+        "Level vs asli: {:+.1} LU",
+        pb_snap.dsp_telemetry.enhanced_lu_diff
+    );
     window.set_enhanced(EnhancedUiModel {
         enabled: controller.dsp.enhanced.enabled,
         intensity: controller.dsp.enhanced.intensity,
@@ -3172,6 +3179,7 @@ fn sync_eq_to_ui(window: &MainWindow, controller: &AppController) {
         dynamic_loudness: controller.dsp.enhanced.dynamic_loudness_enabled,
         ab_bypass: controller.dsp.enhanced.ab_compare_bypass,
         status_summary: SharedString::from(status_summary),
+        lu_diff_text: SharedString::from(lu_diff_text),
         mono_drop_db: pb_snap.dsp_telemetry.enhanced_mono_drop_db,
         auto_eq_genre: controller.settings.audio.auto_eq_by_genre,
     });
@@ -5457,6 +5465,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             state.dsp.enhanced = next;
             state.settings.audio.enhanced.style = style.as_str().to_string();
             state.settings.audio.enhanced.bass_enhancer = state.dsp.enhanced.bass_enhancer_enabled;
+            state.settings.audio.enhanced.bass_reduce = state.dsp.enhanced.bass_reduce_enabled;
             state.settings.audio.enhanced.clarity_exciter =
                 state.dsp.enhanced.clarity_exciter_enabled;
             state.settings.audio.enhanced.stereo_widener =

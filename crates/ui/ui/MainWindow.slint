@@ -149,6 +149,7 @@ export component MainWindow inherits Window {
         dynamic-loudness: false,
         ab-bypass: false,
         status-summary: "Enhanced nonaktif · EQ: Flat",
+        lu-diff-text: "Level vs asli: +0.0 LU",
         mono-drop-db: 0.0,
         auto-eq-genre: false,
     };
@@ -1257,14 +1258,14 @@ export component MainWindow inherits Window {
                     }
                 }
                 HorizontalLayout {
-                    spacing: 6px;
-                    for st_name in ["Natural", "Hangat", "Jernih", "Bertenaga"]: Rectangle {
+                    spacing: 4px;
+                    for st_name in ["Natural", "Hangat", "Jernih", "Bertenaga", "IEM Bass Kuat"]: Rectangle {
                         horizontal-stretch: 1; height: 26px; border-radius: 13px;
                         background: root.enhanced.style == st_name ? ThemeTokens.bg-active-nav : ThemeTokens.glass-bg;
                         border-width: 1px;
                         border-color: root.enhanced.style == st_name ? ThemeTokens.accent : ThemeTokens.glass-border;
                         qa-st-ta := TouchArea { mouse-cursor: pointer; clicked => { root.set-enhanced-style(st_name); } }
-                        Text { width: 100%; height: 100%; text: st_name; font-size: 10px; font-weight: 600; color: root.enhanced.style == st_name ? ThemeTokens.accent : ThemeTokens.text-primary; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { width: 100%; height: 100%; text: st_name; font-size: 9px; font-weight: 600; color: root.enhanced.style == st_name ? ThemeTokens.accent : ThemeTokens.text-primary; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
                     }
                 }
                 Text {
@@ -1284,7 +1285,7 @@ export component MainWindow inherits Window {
                 }
                 HorizontalLayout {
                     spacing: 6px;
-                    for p in ["Hip-Hop / R&B", "Elektronik / EDM", "Akustik", "Jazz", "Klasik", "Podcast / Suara"]: Rectangle {
+                    for p in ["V-Shape Jinakkan", "Hip-Hop / R&B", "Elektronik / EDM", "Akustik", "Jazz", "Klasik"]: Rectangle {
                         horizontal-stretch: 1; height: 24px; border-radius: 12px;
                         background: root.eq.preset == p ? ThemeTokens.bg-active-nav : ThemeTokens.glass-bg;
                         border-width: 1px;
@@ -1296,7 +1297,7 @@ export component MainWindow inherits Window {
                 Text {
                     text: root.bit-perfect-exclusive
                         ? "Nonaktif saat Bit-perfect aktif"
-                        : root.enhanced.status-summary;
+                        : (root.enhanced.status-summary + " · " + root.enhanced.lu-diff-text);
                     font-size: 10px; color: ThemeTokens.text-tertiary; wrap: word-wrap;
                 }
                 Rectangle {
