@@ -32,6 +32,7 @@ component MiniTitleButton inherits Rectangle {
 
 export component MiniPlayerWindow inherits Window {
     title: "RustCord Mini";
+    icon: @image-url("../../../assets/icons/rustcord-256.png");
     preferred-width: 380px;
     preferred-height: root.show-lyrics && root.active-lyric-text != "" ? 258px : 204px;
     min-width: 320px;

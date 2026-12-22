@@ -319,7 +319,7 @@ fn send_discord_activity(
         None
     };
 
-    let large_key = large_image_url.unwrap_or("rustcord_icon");
+    let large_key = large_image_url.unwrap_or("rustcord");
     let large_text = if cfg.privacy_hide_details || act.album.trim().is_empty() {
         "RustCord".to_string()
     } else {

@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "bitchord"
+name = "rustcord"
 path = "src/main.rs"
 
 [dependencies]
@@ -36,3 +36,6 @@ url.workspace = true
 [target.'cfg(target_os = "windows")'.dependencies]
 webview2-com.workspace = true
 windows.workspace = true
+
+[build-dependencies]
+winres = "0.1"

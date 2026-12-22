@@ -1,0 +1,100 @@
+name: Release Windows
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate tag version matches Cargo.toml
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          if ($tag -notmatch '^v(.+)$') {
+            Write-Error "Tag '$tag' must start with 'v'"
+            exit 1
+          }
+          $tagVer = $Matches[1]
+          $cargoToml = Get-Content -Path "Cargo.toml" -Raw
+          if ($cargoToml -match '(?m)^version\s*=\s*"([^"]+)"') {
+            $cargoVer = $Matches[1]
+          } else {
+            Write-Error "Could not read workspace version from Cargo.toml"
+            exit 1
+          }
+          if ($tagVer -ne $cargoVer) {
+            Write-Error "Tag version ($tagVer) does not match Cargo.toml version ($cargoVer)"
+            exit 1
+          }
+          echo "APP_VERSION=$cargoVer" >> $env:GITHUB_ENV
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary (static CRT)
+        shell: pwsh
+        env:
+          RUSTFLAGS: "-C target-feature=+crt-static"
+        run: |
+          cargo build --release -p bitchord-app
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          choco install innosetup -y
+
+      - name: Build Installer & Portable ZIP
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc "/DAppVersion=$env:APP_VERSION" "installer\rustcord.iss"
+          New-Item -ItemType Directory -Force -Path "dist" | Out-Null
+          Copy-Item "Output\RustCord-Setup-$env:APP_VERSION.exe" "dist\RustCord-Setup-$env:APP_VERSION.exe"
+
+          $staging = "dist\portable-staging"
+          New-Item -ItemType Directory -Force -Path $staging | Out-Null
+          Copy-Item "target\release\rustcord.exe" "$staging\rustcord.exe"
+          Copy-Item "LICENSE" "$staging\LICENSE"
+          Copy-Item "README.md" "$staging\README.md"
+          @"
+          RustCord Portable v$env:APP_VERSION
+          ====================================
+          Jalankan rustcord.exe langsung. Konfigurasi & sesi tersimpan di %APPDATA%\BitChord.
+          "@ | Set-Content "$staging\README-PORTABLE.txt" -Encoding UTF8
+
+          Compress-Archive -Path "$staging\*" -DestinationPath "dist\RustCord-$env:APP_VERSION-portable.zip" -CompressionLevel Optimal
+          Remove-Item -Recurse -Force $staging
+
+          $hashes = @("dist\RustCord-Setup-$env:APP_VERSION.exe", "dist\RustCord-$env:APP_VERSION-portable.zip") | ForEach-Object {
+            $h = (Get-FileHash -Path $_ -Algorithm SHA256).Hash.ToLower()
+            $n = Split-Path -Leaf $_
+            "$h  $n"
+          }
+          $hashes | Set-Content -Path "dist\checksums.txt" -Encoding UTF8
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          body: |
+            ### Windows Installation
+            - **Installer:** Download `RustCord-Setup-${{ env.APP_VERSION }}.exe` (per-user install, no admin required).
+            - **Portable:** Download `RustCord-${{ env.APP_VERSION }}-portable.zip`, extract, and run `rustcord.exe` (user data is stored in `%APPDATA%\BitChord`).
+
+            > **Windows SmartScreen Notice:** The `.exe` binaries are not digitally code-signed yet. If Windows SmartScreen shows a warning, click **"More info"** and then **"Run anyway"**.
+          files: |
+            dist/RustCord-Setup-${{ env.APP_VERSION }}.exe
+            dist/RustCord-${{ env.APP_VERSION }}-portable.zip
+            dist/checksums.txt

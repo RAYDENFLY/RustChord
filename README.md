@@ -1,5 +1,9 @@
 # RustChord
 
+<p align="center">
+  <img src="assets/icons/rustcord-512.png" width="128" alt="RustCord Logo">
+</p>
+
 **A lightweight, native Rust music player built for audio quality, performance, and freedom.**
 
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
@@ -199,9 +203,21 @@ Add verified RustChord screenshots to docs/screenshots/ and embed them here, for
 
 ## Installation
 
-RustChord is currently **under active development** (`v0.1.0`), and no pre-built binary release packages are published yet.
+### Windows Installer (Recommended)
+1. Download `RustCord-Setup-0.1.0.exe` from the [Releases](../../releases) page.
+2. Run the installer (per-user installation under `%LOCALAPPDATA%\Programs\RustCord`, no administrator privileges required).
+3. **SmartScreen Notice:** Because the `.exe` is not digitally signed, Windows SmartScreen may show a warning. Click **"More info"** and then **"Run anyway"**.
 
-For Windows 10/11 x64 packaging, an Inno Setup script is available at [`scripts/installer.iss`](scripts/installer.iss), which packages the compiled `target\release\bitchord.exe` binary.
+### Portable ZIP
+1. Download `RustCord-0.1.0-portable.zip` and extract it to any folder.
+2. Run `rustcord.exe`.
+3. Note: User settings, SQLite library, cache, and DPAPI-encrypted sessions are stored under `%APPDATA%\BitChord`.
+
+### Verify Downloads
+Compare SHA256 hashes against `checksums.txt` included in each release:
+```powershell
+Get-FileHash .\RustCord-Setup-0.1.0.exe -Algorithm SHA256
+```
 
 ---
 
@@ -231,7 +247,11 @@ cargo run -p bitchord-app
 cargo test --workspace
 ```
 
-The compiled release binary will be located at `target\release\bitchord.exe`.
+The compiled release binary will be located at `target\release\rustcord.exe`. To build the Windows installer, portable ZIP, and `checksums.txt` locally:
+
+```powershell
+.\scripts\build-release.ps1
+```
 
 ---
 
@@ -256,6 +276,7 @@ If you would like to support ongoing maintenance, testing, infrastructure, and f
 
 - **Original BitChord Project:** [kushagrasinghx/BitChord](https://github.com/kushagrasinghx/BitChord) — acknowledged for pioneering the BitChord ecosystem and Addon protocol direction that inspired RustChord's compatibility goals.
 - **Design Inspiration:** [Bntagaaa/BitChord-Desktop-Revived](https://github.com/Bntagaaa/BitChord-Desktop-Revived) — acknowledged as a visual and desktop layout reference. RustChord is an independent Rust implementation with its own codebase, Slint UI, media engine, and playback pipeline.
+- **Lyrics Providers:** [LRCLIB](https://lrclib.net/) and [Lyrics.ovh](https://lyrics.ovh/) for open lyric lookup support.
 - **Third-Party Dependencies:** Grateful thanks to the maintainers of Rust, Slint, Symphonia, CPAL, Rubato, Tokio, Reqwest, Lofty, Rusqlite, Boa, Souvlaki, and all other crates listed in [`Cargo.toml`](Cargo.toml).
 
 ---
