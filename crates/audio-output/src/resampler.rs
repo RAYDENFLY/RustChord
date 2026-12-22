@@ -3,6 +3,7 @@ use rubato::audioadapter_buffers::owned::InterleavedOwned;
 use rubato::{Fft, FixedSync, Indexing, Resampler};
 
 use crate::error::OutputError;
+use crate::types::ResamplerPreset;
 
 const RESAMPLER_CHUNK_FRAMES: usize = 1024;
 
@@ -19,11 +20,30 @@ pub struct PcmResampler {
 
 impl PcmResampler {
     pub fn new(src_rate_hz: u32, dst_rate_hz: u32, channels: u8) -> Result<Self, OutputError> {
+        Self::with_preset(
+            src_rate_hz,
+            dst_rate_hz,
+            channels,
+            ResamplerPreset::Balanced,
+        )
+    }
+
+    pub fn with_preset(
+        src_rate_hz: u32,
+        dst_rate_hz: u32,
+        channels: u8,
+        preset: ResamplerPreset,
+    ) -> Result<Self, OutputError> {
         let ch = usize::from(channels.max(1));
+        let chunk_frames = match preset {
+            ResamplerPreset::Fast => 512,
+            ResamplerPreset::Balanced => RESAMPLER_CHUNK_FRAMES,
+            ResamplerPreset::High => 2048,
+        };
         let inner = Fft::<f64>::new(
             src_rate_hz as usize,
             dst_rate_hz as usize,
-            RESAMPLER_CHUNK_FRAMES,
+            chunk_frames,
             ch,
             FixedSync::Input,
         )
@@ -33,7 +53,7 @@ impl PcmResampler {
             inner,
             channels: ch,
             dst_rate_hz,
-            pending_interleaved: Vec::with_capacity(RESAMPLER_CHUNK_FRAMES * ch * 2),
+            pending_interleaved: Vec::with_capacity(chunk_frames * ch * 2),
         })
     }
 

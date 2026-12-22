@@ -68,7 +68,7 @@ var
 begin
   if CurUninstallStep = usPostUninstall then
   begin
-    DataDir := ExpandConstant('{userappdata}\BitChord');
+    DataDir := ExpandConstant('{userappdata}\RustCord');
     if DirExists(DataDir) then
     begin
       if SuppressibleMsgBox('Hapus juga data pengguna, cache, dan sesi login di "' + DataDir + '"?' + #13#10 +

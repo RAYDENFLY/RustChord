@@ -268,7 +268,38 @@ mod win_impl {
         let base = std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .unwrap_or_else(std::env::temp_dir);
-        base.join("BitChord").join(subdir)
+        let mapped = match subdir {
+            "WebView2Auth" => "auth",
+            "WebView2BotGuard" => "botguard",
+            other => other,
+        };
+        let target = base.join("RustCord").join("webview2").join(mapped);
+        if !target.exists() {
+            let legacy = base.join("BitChord").join(subdir);
+            if legacy.is_dir() {
+                fn copy_dir_safe(src: &std::path::Path, dst: &std::path::Path) {
+                    if std::fs::create_dir_all(dst).is_err() {
+                        return;
+                    }
+                    if let Ok(entries) = std::fs::read_dir(src) {
+                        for entry in entries.flatten() {
+                            let ty = match entry.file_type() {
+                                Ok(t) => t,
+                                Err(_) => continue,
+                            };
+                            let dst_p = dst.join(entry.file_name());
+                            if ty.is_dir() {
+                                copy_dir_safe(&entry.path(), &dst_p);
+                            } else if !dst_p.exists() {
+                                let _ = std::fs::copy(entry.path(), &dst_p);
+                            }
+                        }
+                    }
+                }
+                copy_dir_safe(&legacy, &target);
+            }
+        }
+        target
     }
 
     pub fn run_login_window(mode: LoginWindowMode) -> Result<StoredYoutubeAccount, String> {

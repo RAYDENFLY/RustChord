@@ -346,6 +346,124 @@ impl InnertubeClient {
         Ok(extract_lyrics_description(&browse_val))
     }
 
+    /// Fetches authenticated user profile (display name, email, avatar URL) from
+    /// YouTube Music `account/account_menu`.
+    pub async fn fetch_account_menu(
+        &self,
+        cancel: CancellationToken,
+    ) -> Result<(Option<String>, Option<String>, Option<String>), InnertubeError> {
+        let mut extras = Map::new();
+        extras.insert("deviceOutput".to_string(), json!("DEVICE_OUTPUT_NONE"));
+        let val = self
+            .post_music("account/account_menu", &[], extras, true, true, cancel)
+            .await?;
+        let header = val
+            .get("actions")
+            .and_then(|a| a.as_array())
+            .and_then(|arr| arr.first())
+            .and_then(|a| a.pointer("/openPopupAction/popup/multiPageMenuRenderer/header/activeAccountHeaderRenderer"));
+        let Some(hdr) = header else {
+            return Ok((None, None, None));
+        };
+        let extract_runs = |v: Option<&Value>| -> Option<String> {
+            v.and_then(|x| x.get("runs"))
+                .and_then(|r| r.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|t| t.get("text").and_then(|s| s.as_str()))
+                        .collect::<String>()
+                })
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        };
+        let name = extract_runs(hdr.get("accountName"));
+        let email = extract_runs(hdr.get("email"));
+        let avatar = hdr
+            .pointer("/accountPhoto/thumbnails")
+            .and_then(|t| t.as_array())
+            .and_then(|arr| arr.last())
+            .and_then(|t| t.get("url"))
+            .and_then(|u| u.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        Ok((name, email, avatar))
+    }
+
+    /// Refreshes rotating Google/YouTube Music session cookies (`__Secure-1PSIDTS`,
+    /// `__Secure-3PSIDTS`, `SIDCC`, etc.) by performing a lightweight authenticated GET to
+    /// `https://music.youtube.com/` and merging any returned `Set-Cookie` headers.
+    /// Returns `Ok(Some(updated_cookie))` when the cookie string changed.
+    pub async fn refresh_rotating_cookies(
+        &self,
+        cancel: CancellationToken,
+    ) -> Result<Option<String>, InnertubeError> {
+        let mut sess = self.auth.snapshot();
+        let Some(existing_cookie) = sess.cookie.clone() else {
+            return Ok(None);
+        };
+        let client = self
+            .proxy_router
+            .client_for(Some("youtube-music"), Some("https://music.youtube.com/"))
+            .map_err(|e| InnertubeError::Proxy(e.to_string()))?;
+        let req = client
+            .get("https://music.youtube.com/")
+            .header("Cookie", &existing_cookie)
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            )
+            .timeout(std::time::Duration::from_secs(10));
+        let resp = tokio::select! {
+            _ = cancel.cancelled() => return Err(InnertubeError::Cancelled),
+            res = req.send() => res.map_err(|e| InnertubeError::Network(e.to_string()))?,
+        };
+        let set_cookies: Vec<String> = resp
+            .headers()
+            .get_all(reqwest::header::SET_COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .filter_map(|raw| raw.split(';').next().map(|kv| kv.trim().to_string()))
+            .filter(|kv| kv.contains('='))
+            .collect();
+        if set_cookies.is_empty() {
+            return Ok(None);
+        }
+        let mut pairs: Vec<(String, String)> = existing_cookie
+            .split(';')
+            .filter_map(|part| {
+                let (k, v) = part.trim().split_once('=')?;
+                Some((k.trim().to_string(), v.trim().to_string()))
+            })
+            .collect();
+        let mut changed = false;
+        for kv in set_cookies {
+            if let Some((k, v)) = kv.split_once('=') {
+                let k = k.trim();
+                let v = v.trim();
+                if let Some(slot) = pairs.iter_mut().find(|(ek, _)| ek == k) {
+                    if slot.1 != v && !v.is_empty() {
+                        slot.1 = v.to_string();
+                        changed = true;
+                    }
+                } else if !v.is_empty() {
+                    pairs.push((k.to_string(), v.to_string()));
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            return Ok(None);
+        }
+        let merged = pairs
+            .into_iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join("; ");
+        sess.cookie = Some(merged.clone());
+        self.auth.set_session(sess);
+        Ok(Some(merged))
+    }
+
     pub fn build_headers(&self, authenticated: bool) -> HeaderMap {
         let session = self.auth.snapshot();
         let client_version = session

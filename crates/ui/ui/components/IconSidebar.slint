@@ -71,17 +71,16 @@ export component IconSidebar inherits Rectangle {
     callback toggle-panel(string);
 
     // Compute active slot index for smooth sliding left-edge indicator
-    // Slots: 0=listen-now, 1=browse, 2=search, 3=radio, 4=collection, 5=recently-added, 6=downloads, 7=albums, 8=queue, 9=settings
+    // Slots: 0=listen-now, 1=browse, 2=search, 3=collection, 4=recently-added, 5=downloads, 6=albums, 7=queue, 8=settings
     property <int> active-slot: (search-active || active-route == "search") ? 2
-        : (active-panel == "queue" ? 8
+        : (active-panel == "queue" ? 7
         : (active-route == "listen-now" ? 0
         : (active-route == "browse" ? 1
-        : (active-route == "radio" ? 3
-        : (active-route == "playlists" ? 4
-        : (active-route == "recently-added" ? 5
-        : (active-route == "songs" ? 6
-        : (active-route == "albums" ? 7
-        : (active-route == "settings" ? 9 : 0)))))))));
+        : (active-route == "playlists" ? 3
+        : (active-route == "recently-added" ? 4
+        : (active-route == "songs" ? 5
+        : (active-route == "albums" ? 6
+        : (active-route == "settings" ? 8 : 0))))))));
 
     width: ThemeTokens.sidebar-width;
     border-radius: 20px;
@@ -102,16 +101,15 @@ export component IconSidebar inherits Rectangle {
     }
 
     // Smoothly sliding thin vertical accent indicator on left edge (hidden for bottom settings slot which uses its own)
-    if active-slot < 9: Rectangle {
+    if active-slot < 8: Rectangle {
         x: 3px;
         y: active-slot == 0 ? 78px
             : (active-slot == 1 ? 122px
             : (active-slot == 2 ? 166px
             : (active-slot == 3 ? 210px
-            : (active-slot == 4 ? 254px
+            : (active-slot == 4 ? 267px
             : (active-slot == 5 ? 311px
-            : (active-slot == 6 ? 355px
-            : (active-slot == 7 ? 399px : 443px)))))));
+            : (active-slot == 6 ? 355px : 399px))))));
         width: 3px;
         height: 20px;
         border-radius: 1.5px;
@@ -182,15 +180,6 @@ export component IconSidebar inherits Rectangle {
         HorizontalLayout {
             alignment: center;
             SidebarIconItem {
-                icon-path: IconPaths.radio;
-                tooltip-text: "Radio / Live";
-                active: !root.search-active && root.active-panel != "queue" && root.active-route == "radio";
-                clicked => { root.navigate("radio"); }
-            }
-        }
-        HorizontalLayout {
-            alignment: center;
-            SidebarIconItem {
                 icon-path: IconPaths.collection;
                 tooltip-text: "Koleksi";
                 active: !root.search-active && root.active-panel != "queue" && root.active-route == "playlists";
@@ -250,16 +239,7 @@ export component IconSidebar inherits Rectangle {
 
         Rectangle { vertical-stretch: 1; }
 
-        // Bottom: Account Avatar + Settings
-        HorizontalLayout {
-            alignment: center;
-            SidebarIconItem {
-                icon-path: IconPaths.artists;
-                tooltip-text: root.yt-signed-in ? "Akun Terhubung" : "Hubungkan Akun";
-                active: false;
-                clicked => { root.navigate("settings"); }
-            }
-        }
+        // Bottom: Settings
         HorizontalLayout {
             alignment: center;
             SidebarIconItem {

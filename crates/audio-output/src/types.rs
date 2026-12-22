@@ -145,12 +145,43 @@ pub enum FallbackPolicy {
     ClosestSupported,
 }
 
-/// Truthful bit-perfect eligibility status in Stage 3B/3C.
+/// Resampler quality preset for Shared / non-bit-perfect resampling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ResamplerPreset {
+    Fast,
+    #[default]
+    Balanced,
+    High,
+}
+
+/// Buffer size preset balancing latency vs glitch resistance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BufferPreset {
+    LowLatency,
+    #[default]
+    Balanced,
+    SafeAntiGlitch,
+}
+
+impl BufferPreset {
+    pub fn ring_ms(self) -> u32 {
+        match self {
+            Self::LowLatency => 80,
+            Self::Balanced => 180,
+            Self::SafeAntiGlitch => 350,
+        }
+    }
+}
+
+/// Truthful bit-perfect eligibility status.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BitPerfectStatus {
     /// Exclusive mode with exact rate/bit-depth/channels, software volume bypassed, and DSP off.
-    /// Hardware bit-identity has not been verified with a physical loopback/DAC capture.
+    /// Pipeline bit-identity is verified in software; physical DAC loopback is unverified.
     PossibleUnverified,
+    /// Lossy source codec (e.g. Opus/AAC from YouTube Music): decoded cleanly without extra DSP,
+    /// but not bit-perfect against an original lossless master.
+    LossySource(String),
     /// Sample-rate, bit-depth, or channel conversion is required by the selected device.
     ConversionRequired(String),
     /// Bit-perfect is unavailable for the current stream due to an explicit setting or constraint.
@@ -164,11 +195,17 @@ pub enum BitPerfectStatus {
 impl fmt::Display for BitPerfectStatus {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::PossibleUnverified => write!(f, "Exclusive Exact Match (Unverified)"),
-            Self::ConversionRequired(reason) => write!(f, "Conversion Required ({reason})"),
-            Self::Unavailable(reason) => write!(f, "Unavailable ({reason})"),
-            Self::NotApplicableSharedMode => write!(f, "Not applicable (Shared mode)"),
-            Self::Verified => write!(f, "Verified"),
+            Self::PossibleUnverified => write!(f, "Bit-perfect terverifikasi (pipeline software)"),
+            Self::LossySource(codec) => {
+                write!(
+                    f,
+                    "Tidak berlaku (sumber lossy: {codec}, hanya decode bersih)"
+                )
+            }
+            Self::ConversionRequired(reason) => write!(f, "Bukan bit-perfect ({reason})"),
+            Self::Unavailable(reason) => write!(f, "Bukan bit-perfect ({reason})"),
+            Self::NotApplicableSharedMode => write!(f, "Bukan bit-perfect (Mode Shared)"),
+            Self::Verified => write!(f, "Bit-perfect terverifikasi (hardware)"),
         }
     }
 }

@@ -122,7 +122,54 @@ pub fn run_migrations(conn: &Connection) -> Result<(), StorageError> {
             track_key TEXT PRIMARY KEY,
             track_json TEXT NOT NULL,
             played_at_secs INTEGER NOT NULL
-        );",
+        );
+
+        CREATE TABLE IF NOT EXISTS play_history_entries (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            track_key TEXT NOT NULL,
+            track_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            artist TEXT NOT NULL,
+            album TEXT NOT NULL,
+            duration_secs INTEGER,
+            artwork_url TEXT,
+            source_kind TEXT NOT NULL,
+            track_json TEXT NOT NULL,
+            played_at_secs INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_play_history_entries_at
+            ON play_history_entries(played_at_secs DESC);
+        CREATE INDEX IF NOT EXISTS idx_play_history_entries_key
+            ON play_history_entries(track_key, played_at_secs DESC);
+
+        CREATE TABLE IF NOT EXISTS liked_tracks (
+            track_key TEXT PRIMARY KEY,
+            track_id TEXT NOT NULL,
+            track_json TEXT NOT NULL,
+            liked_at_secs INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_liked_tracks_at ON liked_tracks(liked_at_secs DESC);
+        CREATE INDEX IF NOT EXISTS idx_liked_tracks_tid ON liked_tracks(track_id);
+
+        CREATE TABLE IF NOT EXISTS user_playlists (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            created_at_secs INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS user_playlist_items (
+            playlist_id INTEGER NOT NULL,
+            position INTEGER NOT NULL,
+            track_key TEXT NOT NULL,
+            track_id TEXT NOT NULL,
+            track_json TEXT NOT NULL,
+            added_at_secs INTEGER NOT NULL,
+            PRIMARY KEY (playlist_id, position),
+            FOREIGN KEY(playlist_id) REFERENCES user_playlists(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_user_playlist_items_pid
+            ON user_playlist_items(playlist_id, position);",
     )?;
 
     Ok(())

@@ -154,6 +154,43 @@ pub struct PersistedEqProfile {
     pub bands: Vec<PersistedEqBand>,
 }
 
+/// Named user custom EQ preset.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct CustomEqPreset {
+    pub name: String,
+    pub gains_db: Vec<f32>,
+}
+
+/// Persisted Enhanced Audio settings (per-device and global).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PersistedEnhancedProfile {
+    pub enabled: bool,
+    pub intensity: f32,
+    pub style: String,
+    pub bass_enhancer: bool,
+    pub clarity_exciter: bool,
+    pub stereo_widener: bool,
+    pub crossfeed: String,
+    pub dynamic_loudness: bool,
+}
+
+impl Default for PersistedEnhancedProfile {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            intensity: 0.5,
+            style: "Natural".to_string(),
+            bass_enhancer: false,
+            clarity_exciter: true,
+            stereo_widener: false,
+            crossfeed: "Mati".to_string(),
+            dynamic_loudness: false,
+        }
+    }
+}
+
 /// Per-device audio output, DSP, and EQ configuration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -170,6 +207,7 @@ pub struct DeviceAudioProfile {
     pub crossfade_enabled: bool,
     pub crossfade_secs: f32,
     pub eq: PersistedEqProfile,
+    pub enhanced: PersistedEnhancedProfile,
 }
 
 impl Default for DeviceAudioProfile {
@@ -187,6 +225,7 @@ impl Default for DeviceAudioProfile {
             crossfade_enabled: false,
             crossfade_secs: 4.0,
             eq: PersistedEqProfile::default(),
+            enhanced: PersistedEnhancedProfile::default(),
         }
     }
 }
@@ -201,6 +240,9 @@ pub struct AudioPreferences {
     pub preferred_device: Option<String>,
     pub bit_perfect_exclusive: bool,
     pub autoplay_enabled: bool,
+    pub auto_eq_by_genre: bool,
+    pub enhanced: PersistedEnhancedProfile,
+    pub custom_eq_presets: Vec<CustomEqPreset>,
     pub device_profiles: BTreeMap<String, DeviceAudioProfile>,
 }
 
@@ -212,6 +254,9 @@ impl Default for AudioPreferences {
             preferred_device: None,
             bit_perfect_exclusive: false,
             autoplay_enabled: true,
+            auto_eq_by_genre: false,
+            enhanced: PersistedEnhancedProfile::default(),
+            custom_eq_presets: Vec::new(),
             device_profiles: BTreeMap::new(),
         }
     }
@@ -413,10 +458,18 @@ impl Default for LyricsSettings {
     }
 }
 
-/// Root typed application configuration persisted to `%APPDATA%\BitChord\settings.toml`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub const CURRENT_DATA_VERSION: u32 = 1;
+
+fn default_data_version() -> u32 {
+    CURRENT_DATA_VERSION
+}
+
+/// Root typed application configuration persisted to `%APPDATA%\RustCord\settings.toml`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
+    #[serde(default = "default_data_version")]
+    pub data_version: u32,
     pub theme: ThemePreference,
     pub window: WindowSettings,
     pub mini_player: MiniPlayerSettings,
@@ -426,6 +479,23 @@ pub struct AppSettings {
     pub proxy: ProxySettings,
     pub sources: SourceSettings,
     pub lyrics: LyricsSettings,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            data_version: CURRENT_DATA_VERSION,
+            theme: ThemePreference::default(),
+            window: WindowSettings::default(),
+            mini_player: MiniPlayerSettings::default(),
+            audio: AudioPreferences::default(),
+            integrations: IntegrationSettings::default(),
+            ui: UiPreferences::default(),
+            proxy: ProxySettings::default(),
+            sources: SourceSettings::default(),
+            lyrics: LyricsSettings::default(),
+        }
+    }
 }
 
 impl AppSettings {
@@ -441,37 +511,111 @@ impl AppSettings {
     }
 }
 
-/// Resolves the canonical settings file path (`%APPDATA%\BitChord\settings.toml` on Windows).
-pub fn default_settings_path() -> Result<PathBuf, SettingsError> {
+fn resolve_app_dir(app_name: &str) -> Result<PathBuf, SettingsError> {
     #[cfg(target_os = "windows")]
     {
         if let Some(appdata) = std::env::var_os("APPDATA") {
-            return Ok(PathBuf::from(appdata)
-                .join("BitChord")
-                .join("settings.toml"));
+            return Ok(PathBuf::from(appdata).join(app_name));
         }
         if let Some(user_profile) = std::env::var_os("USERPROFILE") {
             return Ok(PathBuf::from(user_profile)
                 .join("AppData")
                 .join("Roaming")
-                .join("BitChord")
-                .join("settings.toml"));
+                .join(app_name));
         }
         Err(SettingsError::ConfigDirUnavailable)
     }
     #[cfg(not(target_os = "windows"))]
     {
         if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
-            return Ok(PathBuf::from(xdg).join("BitChord").join("settings.toml"));
+            return Ok(PathBuf::from(xdg).join(app_name));
         }
         if let Some(home) = std::env::var_os("HOME") {
-            return Ok(PathBuf::from(home)
-                .join(".config")
-                .join("BitChord")
-                .join("settings.toml"));
+            return Ok(PathBuf::from(home).join(".config").join(app_name));
         }
         Err(SettingsError::ConfigDirUnavailable)
     }
+}
+
+/// Resolves the unified RustCord application data directory (`%APPDATA%\RustCord` on Windows).
+pub fn rustcord_data_dir() -> Result<PathBuf, SettingsError> {
+    resolve_app_dir("RustCord")
+}
+
+/// Legacy BitChord data directory (`%APPDATA%\BitChord`) for automatic non-destructive migration.
+pub fn legacy_bitchord_data_dir() -> Result<PathBuf, SettingsError> {
+    resolve_app_dir("BitChord")
+}
+
+fn copy_dir_non_destructive(src: &Path, dst: &Path) -> std::io::Result<()> {
+    if !src.is_dir() {
+        return Ok(());
+    }
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let dst_path = dst.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_dir_non_destructive(&entry.path(), &dst_path)?;
+        } else if !dst_path.exists() {
+            fs::copy(entry.path(), &dst_path)?;
+        }
+    }
+    Ok(())
+}
+
+/// Migrates data files from `%APPDATA%\BitChord` into `%APPDATA%\RustCord` once without deleting
+/// the legacy directory before migration succeeds.
+pub fn migrate_legacy_data_if_needed() {
+    let Ok(dst_dir) = rustcord_data_dir() else {
+        return;
+    };
+    let version_marker = dst_dir.join(".data_version");
+    if version_marker.exists() {
+        return;
+    }
+    let Ok(src_dir) = legacy_bitchord_data_dir() else {
+        return;
+    };
+    if fs::create_dir_all(&dst_dir).is_err() {
+        return;
+    }
+    if src_dir.exists() {
+        for fname in ["settings.toml", "library.db", "youtube_session.dpapi"] {
+            let src_file = src_dir.join(fname);
+            let dst_file = dst_dir.join(fname);
+            if src_file.is_file()
+                && !dst_file.exists()
+                && let Err(err) = fs::copy(&src_file, &dst_file)
+            {
+                warn!(?src_file, ?dst_file, %err, "Failed to migrate legacy data file");
+                return;
+            }
+        }
+        for dname in ["lyrics_cache", "cache"] {
+            let src_sub = src_dir.join(dname);
+            let dst_sub = dst_dir.join(dname);
+            if src_sub.is_dir()
+                && let Err(err) = copy_dir_non_destructive(&src_sub, &dst_sub)
+            {
+                warn!(?src_sub, ?dst_sub, %err, "Failed to migrate legacy data folder");
+                return;
+            }
+        }
+        info!(
+            ?src_dir,
+            ?dst_dir,
+            "Migrated legacy BitChord data to RustCord"
+        );
+    }
+    let _ = fs::write(&version_marker, CURRENT_DATA_VERSION.to_string());
+}
+
+/// Resolves the canonical settings file path (`%APPDATA%\RustCord\settings.toml` on Windows).
+pub fn default_settings_path() -> Result<PathBuf, SettingsError> {
+    migrate_legacy_data_if_needed();
+    Ok(rustcord_data_dir()?.join("settings.toml"))
 }
 
 /// Loads settings from `path`, falling back safely to defaults when missing or corrupted.

@@ -2,7 +2,7 @@ use crate::dsp::biquad::{BiquadCoeffs, BiquadState, FilterType};
 
 pub const NUM_EQ_BANDS: usize = 10;
 pub const GRAPHIC_EQ_CENTERS_HZ: [f32; NUM_EQ_BANDS] = [
-    31.25, 62.5, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
+    31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
 ];
 pub const GRAPHIC_EQ_DEFAULT_Q: f32 = 1.41;
 const MAX_DSP_CHANNELS: usize = 8;
@@ -18,12 +18,20 @@ pub enum EqMode {
 pub enum EqPreset {
     #[default]
     Flat,
-    BassBoost,
-    Warm,
-    Balanced,
+    BassGentle,
+    BassStrong,
+    BassReducer,
     Vocal,
-    TrebleReduction,
-    Bright,
+    Pop,
+    Rock,
+    HipHop,
+    Electronic,
+    Acoustic,
+    Jazz,
+    Classical,
+    TrebleGentle,
+    Night,
+    Podcast,
     Custom,
 }
 
@@ -31,12 +39,20 @@ impl EqPreset {
     pub fn all() -> &'static [EqPreset] {
         &[
             Self::Flat,
-            Self::BassBoost,
-            Self::Warm,
-            Self::Balanced,
+            Self::BassGentle,
+            Self::BassStrong,
+            Self::BassReducer,
             Self::Vocal,
-            Self::TrebleReduction,
-            Self::Bright,
+            Self::Pop,
+            Self::Rock,
+            Self::HipHop,
+            Self::Electronic,
+            Self::Acoustic,
+            Self::Jazz,
+            Self::Classical,
+            Self::TrebleGentle,
+            Self::Night,
+            Self::Podcast,
             Self::Custom,
         ]
     }
@@ -44,27 +60,72 @@ impl EqPreset {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Flat => "Flat",
-            Self::BassBoost => "Bass Boost",
-            Self::Warm => "Warm",
-            Self::Balanced => "Balanced",
-            Self::Vocal => "Vocal",
-            Self::TrebleReduction => "Treble Reduction",
-            Self::Bright => "Bright",
-            Self::Custom => "Custom",
+            Self::BassGentle => "Bass Halus",
+            Self::BassStrong => "Bass Kuat",
+            Self::BassReducer => "Pengurang Bass",
+            Self::Vocal => "Vokal",
+            Self::Pop => "Pop",
+            Self::Rock => "Rock",
+            Self::HipHop => "Hip-Hop / R&B",
+            Self::Electronic => "Elektronik / EDM",
+            Self::Acoustic => "Akustik",
+            Self::Jazz => "Jazz",
+            Self::Classical => "Klasik",
+            Self::TrebleGentle => "Treble Halus",
+            Self::Night => "Malam / Volume Rendah",
+            Self::Podcast => "Podcast / Suara",
+            Self::Custom => "Kustom",
         }
     }
 
     pub fn from_label(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
             "flat" => Some(Self::Flat),
-            "bass boost" | "bass_boost" => Some(Self::BassBoost),
-            "warm" => Some(Self::Warm),
-            "balanced" => Some(Self::Balanced),
-            "vocal" => Some(Self::Vocal),
-            "treble reduction" | "treble_reduction" => Some(Self::TrebleReduction),
-            "bright" => Some(Self::Bright),
-            "custom" => Some(Self::Custom),
+            "bass halus" | "bass_gentle" | "warm" => Some(Self::BassGentle),
+            "bass kuat" | "bass_strong" | "bass boost" | "bass_boost" => Some(Self::BassStrong),
+            "pengurang bass" | "bass_reducer" => Some(Self::BassReducer),
+            "vokal" | "vocal" => Some(Self::Vocal),
+            "pop" | "balanced" => Some(Self::Pop),
+            "rock" => Some(Self::Rock),
+            "hip-hop / r&b" | "hip-hop" | "hip_hop" => Some(Self::HipHop),
+            "elektronik / edm" | "elektronik" | "edm" | "electronic" => Some(Self::Electronic),
+            "akustik" | "acoustic" => Some(Self::Acoustic),
+            "jazz" => Some(Self::Jazz),
+            "klasik" | "classical" => Some(Self::Classical),
+            "treble halus" | "treble_gentle" | "bright" => Some(Self::TrebleGentle),
+            "malam / volume rendah" | "malam" | "night" | "loudness" => Some(Self::Night),
+            "podcast / suara" | "podcast" | "treble reduction" | "treble_reduction" => {
+                Some(Self::Podcast)
+            }
+            "kustom" | "custom" => Some(Self::Custom),
             _ => None,
+        }
+    }
+
+    pub fn from_genre_tag(genre: &str) -> Option<Self> {
+        let g = genre.trim().to_ascii_lowercase();
+        if g.contains("rock") || g.contains("metal") || g.contains("punk") {
+            Some(Self::Rock)
+        } else if g.contains("pop") {
+            Some(Self::Pop)
+        } else if g.contains("hip") || g.contains("rap") || g.contains("r&b") || g.contains("rnb") {
+            Some(Self::HipHop)
+        } else if g.contains("edm")
+            || g.contains("electro")
+            || g.contains("house")
+            || g.contains("techno")
+        {
+            Some(Self::Electronic)
+        } else if g.contains("acoustic") || g.contains("folk") {
+            Some(Self::Acoustic)
+        } else if g.contains("jazz") || g.contains("blues") {
+            Some(Self::Jazz)
+        } else if g.contains("classic") || g.contains("orchestra") {
+            Some(Self::Classical)
+        } else if g.contains("podcast") || g.contains("speech") || g.contains("talk") {
+            Some(Self::Podcast)
+        } else {
+            None
         }
     }
 }
@@ -107,12 +168,20 @@ impl EqConfig {
     pub fn from_preset(preset: EqPreset) -> Self {
         let gains: [f32; NUM_EQ_BANDS] = match preset {
             EqPreset::Flat | EqPreset::Custom => [0.0; NUM_EQ_BANDS],
-            EqPreset::BassBoost => [4.5, 4.0, 2.5, 1.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.5],
-            EqPreset::Warm => [2.5, 2.0, 1.5, 0.5, 0.0, -0.5, -1.0, -1.5, -2.0, -2.0],
-            EqPreset::Balanced => [1.5, 1.0, 0.5, 0.0, 0.0, 0.5, 1.0, 1.0, 1.5, 1.0],
-            EqPreset::Vocal => [-1.5, -1.0, -0.5, 0.5, 1.5, 2.5, 2.5, 1.5, 0.5, -0.5],
-            EqPreset::TrebleReduction => [0.0, 0.0, 0.0, 0.0, 0.0, -0.5, -1.5, -2.5, -3.5, -4.0],
-            EqPreset::Bright => [-1.0, -0.5, 0.0, 0.0, 0.5, 1.0, 2.0, 3.0, 3.5, 3.0],
+            EqPreset::BassGentle => [4.0, 3.5, 2.5, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            EqPreset::BassStrong => [6.0, 5.5, 4.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            EqPreset::BassReducer => [-5.0, -4.0, -2.5, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            EqPreset::Vocal => [-2.0, -1.5, -1.0, 0.0, 1.0, 2.0, 3.0, 2.0, 1.0, 0.0],
+            EqPreset::Pop => [-1.0, 0.0, 1.5, 2.5, 2.0, 0.0, -0.5, -1.0, 0.5, 1.0],
+            EqPreset::Rock => [4.0, 3.0, 1.5, 0.0, -1.0, -0.5, 1.5, 3.0, 3.5, 3.0],
+            EqPreset::HipHop => [5.0, 4.5, 3.0, 1.0, 0.0, 0.5, 0.0, 1.0, 1.5, 2.0],
+            EqPreset::Electronic => [4.5, 3.5, 1.0, 0.0, -1.5, 0.0, 1.0, 3.0, 3.5, 3.0],
+            EqPreset::Acoustic => [2.0, 2.0, 1.5, 1.0, 1.5, 1.0, 2.0, 2.5, 2.0, 1.0],
+            EqPreset::Jazz => [2.5, 2.0, 1.0, 1.5, -1.0, -1.0, 0.0, 1.0, 2.0, 2.5],
+            EqPreset::Classical => [1.0, 1.0, 0.0, 0.0, 0.0, 0.0, -0.5, 1.0, 2.0, 2.5],
+            EqPreset::TrebleGentle => [0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 4.0],
+            EqPreset::Night => [5.0, 4.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.5, 3.0, 4.0],
+            EqPreset::Podcast => [-4.0, -3.0, -1.0, 1.0, 2.5, 3.0, 3.0, 1.0, -1.0, -2.0],
         };
 
         let bands = std::array::from_fn(|i| {

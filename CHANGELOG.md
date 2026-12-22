@@ -2,6 +2,49 @@
 
 All notable changes to **RustCord** will be documented in this file.
 
+## [0.1.4] - 2026-12-22
+
+### Fixed
+- **Persistensi Login & Migrasi Data Terpadu:** Menyatukan seluruh data pengguna (`settings.toml`, `library.db`, `youtube_session.dpapi`, `lyrics_cache`, `cache`) ke `%APPDATA%\RustCord` dan data WebView2 ke `%LOCALAPPDATA%\RustCord\webview2` dengan migrasi otomatis non-destruktif dari `%APPDATA%\BitChord` (`data_version = 1`), fallback entropy DPAPI tanpa menghapus file sesi, refresh cookie rotasi otomatis saat start/keepalive/401 pertama, serta pembaruan `rustcord.iss` agar mengarah ke `{userappdata}\RustCord`.
+- **Klik di Luar Tombol Tidak Memicu Pemutaran:** Menambahkan `TouchArea` penelan klik pada latar `SidePanel` dan `FullscreenPlayerView`, memisahkan area klik konten (`RecentsGridCell`, `QueueListView`) dari padding luar serta tombol aksi (`⋮`, `×`, naik/turun), dan menerapkan single-click sorot / double-click (atau ikon play di cover) untuk memutar di Antrean.
+- **Konsolidasi EQ & Enhanced Audio:** Menghapus kartu duplikat `Ekualiser Parametrik`, `Enhanced Audio`, dan `Preset Ekualiser` dari `Pengaturan > Audio` sehingga `Pengaturan > Audio` berfokus pada perangkat output, WASAPI Eksklusif, dan Autoplay; menambahkan tombol **"Buka editor lengkap"** di popover Efek Audio & Preset EQ.
+- **Teks Keluar Jalur:** Menambahkan `min-width: 0px` dan `wrap: word-wrap` pada `SettingActionRow` dan kartu Perangkat Output agar teks panjang (termasuk deskripsi WASAPI Eksklusif dan nama perangkat audio panjang) membungkus rapi tanpa meluber keluar kartu.
+
+### Changed
+- **Desain Ulang Daftar Antrean (`QueueListView`):** Komponen bersama untuk SidePanel dan Fullscreen Player dengan tiga bagian rapi (`Sedang diputar`, `Berikutnya`, `Autoplay · Mirip dengan ...`), baris `56px` berkontras tinggi tanpa sorotan merah penuh, cover `40px` dengan indikator equalizer 3-bar di atas cover saat aktif, switch toggle gaya iOS untuk Autoplay, tombol ikon Segarkan, serta empty state dan error sesi berakhir dengan tombol `Hubungkan ulang`.
+
+## [0.1.3] - 2026-12-22
+
+### Added
+- **Riwayat Putar Lokal & Terputar Terakhir:** Pencatatan otomatis ke SQLite (`play_history_entries`) setelah lagu diputar `>= 30 detik` atau `>= 50%` durasi (deduplikasi 30 menit), dikelompokkan per hari (`Hari ini`, `Kemarin`, tanggal), `Putar semua`, hapus per item, dan hapus semua dengan konfirmasi.
+- **Lagu yang Disukai & Playlist Pengguna Lokal:** Tabel `liked_tracks` dan `user_playlists` / `user_playlist_items` di SQLite; playlist sistem **"Lagu yang Disukai"** dengan ekspor JSON, buat/ganti nama/hapus playlist, kolase 4 cover, menu `⋮` untuk tambah ke playlist / antrean / putar berikutnya, pencegahan duplikat, dan atur ulang urutan.
+- **Identitas Akun Google:** Pengambilan profil via `account/account_menu` (nama asli, email di Pengaturan > Akun saja, avatar), pintasan avatar `24px` di header, dan status `"Belum masuk"` jika belum login.
+
+### Fixed
+- **Search Awal Kosong:** Menghapus pemanggilan pencarian otomatis `last_search_query` saat membuka halaman Search sehingga kolom pencarian tetap kosong sampai pengguna mengetik/memilih riwayat.
+- **Halaman Radio Dihapus:** Menghapus ikon dan rute halaman Radio dari sidebar & navigasi (autoplay/radio di Antrean tetap dipertahankan).
+- **Perpindahan Halaman:** Mengukur dan mencatat waktu `nav_click -> frame_ms` serta menjaga state Beranda di memori.
+
+## [0.1.2] - 2026-12-22
+
+### Added
+- **Enhanced Audio Mode (`Pengaturan > Audio` & Quick Popover):** Sakelar tunggal dengan slider Intensitas (0–100%), 4 gaya cepat (`Natural`, `Hangat`, `Jernih`, `Bertenaga`), bagian `Lanjutan` (Bass Enhancer LR4 <120 Hz, Clarity Exciter + De-esser 5–9 kHz, Stereo Widener dengan HPF Side 150 Hz, Crossfeed Headphone 0.3 ms / 700 Hz, Dynamic Loudness ISO 226), tombol A/B level-matched (±0.5 LU, crossfade 30 ms), smoothing parameter 35 ms, dan kunci eksklusif dengan mode Bit-perfect.
+- **16 Preset EQ 10-Band:** `Flat`, `Bass Halus`, `Bass Kuat`, `Pengurang Bass`, `Vokal`, `Pop`, `Rock`, `Hip-Hop / R&B`, `Elektronik / EDM`, `Akustik`, `Jazz`, `Klasik`, `Treble Halus`, `Malam / Volume Rendah`, `Podcast / Suara`, dan `Kustom`, plus tombol **"Konversi ke Parametrik"** dan opsi **"Terapkan otomatis berdasarkan genre"**.
+- **Quick Audio Popover:** Akses cepat sakelar Enhanced, gaya, tombol A/B, dan preset EQ langsung dari Mini Player (`Efek`) dan Fullscreen Player (`Efek & EQ`).
+
+## [0.1.1] - 2026-12-22
+
+### Added
+- **Rotating Diagnostic Logs:** Log aplikasi otomatis tersimpan ke `%LOCALAPPDATA%\RustCord\logs\rustcord.log` (rotasi maks 5 MB, hingga 3 arsip) dengan tombol **"Buka folder log"** di Pengaturan > Umum.
+- **Fullscreen Player Queue & Volume:** Mode tab `Lirik | Antrean` di kolom kanan Fullscreen Player (crossfade 200ms, drawer overlay pada `<1000px`), serta slider volume horizontal `120px` (mute/unmute, scroll 2%, kunci otomatis saat mode Bit-perfect).
+- **Discord Application ID Setting:** Input `Discord Application ID` di Pengaturan > Umum untuk konfigurasi App ID langsung tanpa edit file manual.
+- **Bit-Perfect & Audio Output Tuning:** MMCSS `"Pro Audio"` pada thread WASAPI Exclusive, `ResamplerPreset` (`Fast`/`Balanced`/`High`), `BufferPreset`, status Bit-perfect sadar-codec (`LossySource` untuk Opus/AAC vs `PossibleUnverified` untuk lossless), dan self-test checksum 24-bit internal.
+
+### Fixed
+- **Discord Rich Presence:** Validasi App ID (menolak placeholder), normalisasi panjang teks minimal 2 karakter & URL `https://`, staged payload fallback agar Discord tidak menolak aktivitas secara diam-diam, dan logging error IPC lengkap.
+- **Google Login Auto-Refresh:** Menghapus cache feed/autoplay lama dan memuat ulang Beranda secara otomatis setelah sesi login WebView2 tersimpan, disertai toast `"Berhasil terhubung"`.
+- **Lyrics Auto-Sync:** Menambahkan timer sinkronisasi `80ms` independen dan membaca posisi playback aktual saat lirik datang terlambat, plus unit test regresi.
+
 ## [0.1.0] - 2026-12-22
 
 ### Added

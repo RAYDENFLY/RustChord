@@ -1,11 +1,13 @@
 pub mod biquad;
 pub mod crossfade;
+pub mod enhanced;
 pub mod eq;
 pub mod limiter;
 pub mod loudness;
 
 pub use biquad::{BiquadCoeffs, BiquadState, FilterType};
 pub use crossfade::{CrossfadeConfig, equal_power_gains, mix_crossfade_f32};
+pub use enhanced::{CrossfeedLevel, EnhancedConfig, EnhancedProcessor, EnhancedStyle};
 pub use eq::{
     BiquadEqBank, EqBandConfig, EqConfig, EqMode, EqPreset, GRAPHIC_EQ_CENTERS_HZ,
     GRAPHIC_EQ_DEFAULT_Q, NUM_EQ_BANDS, compute_auto_preamp_db, export_autoeq_peq,
@@ -23,6 +25,7 @@ const MAX_DSP_CHANNELS: usize = 8;
 pub struct DspConfig {
     pub bit_perfect_bypass: bool,
     pub eq: EqConfig,
+    pub enhanced: EnhancedConfig,
     pub loudness: LoudnessConfig,
     pub limiter: LimiterConfig,
     pub crossfade: CrossfadeConfig,
@@ -35,10 +38,11 @@ pub struct DspTelemetry {
     pub active_preamp_db: f32,
     pub gain_reduction_db: f32,
     pub bypassed: bool,
+    pub enhanced_mono_drop_db: f32,
 }
 
 /// Modular floating-point DSP chain:
-/// `Preamp -> 10-Band Parametric EQ -> Loudness Compensation -> Peak Limiter`.
+/// `Preamp/Headroom -> 10-Band EQ -> Enhanced Audio -> Loudness Compensation -> Lookahead Peak Limiter`.
 ///
 /// Runs off the real-time audio callback (on `"bitchord-decoder"`) or in tests with zero allocations.
 pub struct DspProcessor {
@@ -47,6 +51,7 @@ pub struct DspProcessor {
     preamp_lin: f64,
     active_preamp_db: f32,
     eq_bank: BiquadEqBank,
+    enhanced: EnhancedProcessor,
     loudness: LoudnessProcessor,
     limiter: PeakLimiter,
     frame_scratch: [f64; MAX_DSP_CHANNELS],
@@ -68,6 +73,7 @@ impl DspProcessor {
             preamp_lin: 1.0,
             active_preamp_db: 0.0,
             eq_bank: BiquadEqBank::new(sr),
+            enhanced: EnhancedProcessor::new(sr),
             loudness: LoudnessProcessor::default(),
             limiter: PeakLimiter::default(),
             frame_scratch: [0.0; MAX_DSP_CHANNELS],
@@ -86,6 +92,13 @@ impl DspProcessor {
             let mut off_eq = self.config.eq.clone();
             off_eq.enabled = false;
             self.eq_bank.update_config(&off_eq, sr);
+            self.enhanced.update_config(
+                &EnhancedConfig {
+                    enabled: false,
+                    ..Default::default()
+                },
+                sr,
+            );
             self.loudness.update_config(
                 &LoudnessConfig {
                     enabled: false,
@@ -107,10 +120,13 @@ impl DspProcessor {
             return;
         }
 
-        let preamp_db = self.config.eq.effective_preamp_db(sr);
+        let eq_preamp_db = self.config.eq.effective_preamp_db(sr);
+        let enhanced_headroom = -self.config.enhanced.estimated_peak_boost_db();
+        let preamp_db = (eq_preamp_db + enhanced_headroom).clamp(-24.0, 12.0);
         self.active_preamp_db = preamp_db;
         self.preamp_lin = 10.0_f64.powf(f64::from(preamp_db) / 20.0);
         self.eq_bank.update_config(&self.config.eq, sr);
+        self.enhanced.update_config(&self.config.enhanced, sr);
         self.loudness.update_config(&self.config.loudness, sr);
         self.limiter.update_config(&self.config.limiter, sr);
         self.telemetry.bypassed = false;
@@ -119,6 +135,7 @@ impl DspProcessor {
 
     pub fn reset(&mut self) {
         self.eq_bank.reset();
+        self.enhanced.reset();
         self.loudness.reset();
         self.limiter.reset();
         self.telemetry.peak_linear = 0.0;
@@ -132,6 +149,7 @@ impl DspProcessor {
     pub fn is_any_dsp_active(&self) -> bool {
         !self.config.bit_perfect_bypass
             && (self.config.eq.enabled
+                || self.config.enhanced.enabled
                 || self.config.loudness.enabled
                 || self.config.limiter.enabled)
     }
@@ -186,8 +204,30 @@ impl DspProcessor {
         let ch = channels.clamp(1, MAX_DSP_CHANNELS);
         let frames = samples.len() / ch;
         let eq_on = self.config.eq.enabled;
+        let enh_on = self.enhanced.is_active();
         let loud_on = self.config.loudness.enabled;
 
+        // Stage 1: Preamp / Auto-headroom + EQ
+        if self.preamp_lin != 1.0 || eq_on {
+            for f in 0..frames {
+                let base = f * ch;
+                for c in 0..ch {
+                    let mut x = f64::from(samples[base + c]) * self.preamp_lin;
+                    if eq_on {
+                        x = self.eq_bank.process_sample(c, x);
+                    }
+                    samples[base + c] = x as f32;
+                }
+            }
+        }
+
+        // Stage 2: Enhanced Audio (Bass Enhancer -> Clarity Exciter -> Stereo Widener -> Crossfeed -> Dynamic Loudness -> Level-Matched A/B)
+        if enh_on {
+            self.enhanced.process_interleaved_f32(samples, ch);
+        }
+        self.telemetry.enhanced_mono_drop_db = self.enhanced.mono_drop_db;
+
+        // Stage 3: Loudness Compensation + Lookahead Peak Limiter
         let mut max_peak = 0.0_f64;
         let mut min_gr_db = 0.0_f32;
         let mut any_clipped = false;
@@ -195,10 +235,7 @@ impl DspProcessor {
         for f in 0..frames {
             let base = f * ch;
             for c in 0..ch {
-                let mut x = f64::from(samples[base + c]) * self.preamp_lin;
-                if eq_on {
-                    x = self.eq_bank.process_sample(c, x);
-                }
+                let mut x = f64::from(samples[base + c]);
                 if loud_on {
                     x = self.loudness.process_sample(c, x);
                 }

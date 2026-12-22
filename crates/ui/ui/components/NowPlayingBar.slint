@@ -113,6 +113,7 @@ export component NowPlayingBar inherits Rectangle {
     callback toggle-favorite();
     callback open-mini-player();
     callback toggle-fullscreen();
+    callback toggle-quick-audio-popover();
 
     height: ThemeTokens.nowplaying-height;
     border-radius: 22px;
@@ -439,6 +440,31 @@ export component NowPlayingBar inherits Rectangle {
                     icon-size: 15px;
                     active: root.active-panel == "audio-output";
                     clicked => { root.toggle-panel("audio-output"); }
+                }
+            }
+            if !root.compact-width: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 24px;
+                    border-radius: 12px;
+                    background: fx-ta.has-hover ? ThemeTokens.glass-bg-hover : ThemeTokens.glass-bg;
+                    border-width: 1px;
+                    border-color: ThemeTokens.glass-border;
+                    fx-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.toggle-quick-audio-popover(); }
+                    }
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        Text {
+                            text: "Efek";
+                            font-size: 10px;
+                            font-weight: 600;
+                            color: ThemeTokens.text-primary;
+                            vertical-alignment: center;
+                        }
+                    }
                 }
             }
             if !root.compact-width: VerticalLayout {

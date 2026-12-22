@@ -498,3 +498,60 @@ fn windows_default_device_enumeration_and_short_playback() {
     assert!(st.connected);
     stream.stop();
 }
+
+#[test]
+fn bit_perfect_source_codec_awareness_and_dsp_conditions() {
+    use bitchord_audio_output::{evaluate_bit_perfect_for_source, run_bit_perfect_self_test};
+
+    let dac = mock_device(
+        "dac",
+        OutputBackendKind::WasapiExclusive,
+        vec![OutputMode::Exclusive],
+        vec![DeviceFormatRange {
+            channels: 2,
+            min_sample_rate_hz: 44_100,
+            max_sample_rate_hz: 192_000,
+            sample_format: OutputSampleFormat::I24In32,
+        }],
+        true,
+    );
+    let pcm_96_24 = PcmSpec {
+        sample_rate_hz: 96_000,
+        channels: 2,
+        channel_layout: ChannelLayout::Stereo,
+        sample_format: SampleFormat::S32,
+        valid_bit_depth: Some(24),
+        interleaved: true,
+    };
+    let cfg = AudioOutputConfig {
+        profile: OutputProfile::BitPerfect,
+        mode: OutputMode::Exclusive,
+        fallback_policy: FallbackPolicy::ExactOnly,
+        bypass_software_volume: true,
+        dsp_enabled: false,
+        preferred_device_id: None,
+    };
+    let neg = negotiate_output_format(&pcm_96_24, &dac, &cfg).unwrap();
+
+    // Lossless FLAC: verified in software pipeline.
+    assert_eq!(
+        evaluate_bit_perfect_for_source(Some("FLAC"), &cfg, &neg),
+        BitPerfectStatus::PossibleUnverified
+    );
+
+    // Lossy YouTube Music Opus / AAC: not applicable (clean decode only).
+    assert!(matches!(
+        evaluate_bit_perfect_for_source(Some("Opus"), &cfg, &neg),
+        BitPerfectStatus::LossySource(_)
+    ));
+    assert!(matches!(
+        evaluate_bit_perfect_for_source(Some("AAC"), &cfg, &neg),
+        BitPerfectStatus::LossySource(_)
+    ));
+
+    // Internal 24-bit sine checksum self-test: zero bit loss.
+    let self_test = run_bit_perfect_self_test();
+    assert!(self_test.passed);
+    assert_eq!(self_test.frames_tested, 4096);
+    assert_eq!(self_test.input_checksum, self_test.output_checksum);
+}

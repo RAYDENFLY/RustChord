@@ -33,7 +33,7 @@ impl LyricsDiskCache {
     pub fn default_dir() -> PathBuf {
         #[cfg(target_os = "windows")]
         if let Some(appdata) = std::env::var_os("APPDATA") {
-            return PathBuf::from(appdata).join("BitChord").join("lyrics_cache");
+            return PathBuf::from(appdata).join("RustCord").join("lyrics_cache");
         }
         std::env::temp_dir().join("bitchord_lyrics_cache")
     }

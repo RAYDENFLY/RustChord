@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 
 use crate::artwork_loader::ArtworkPipeline;
 use bitchord_audio_engine::dsp::{
-    DspConfig, EqConfig, EqMode, EqPreset, FilterType, parse_autoeq_peq,
-    sample_frequency_response_curve,
+    CrossfeedLevel, DspConfig, EnhancedConfig, EnhancedStyle, EqConfig, EqMode, EqPreset,
+    FilterType, parse_autoeq_peq, sample_frequency_response_curve,
 };
 use bitchord_audio_output::{
     AudioOutputConfig, FallbackPolicy, OutputMode, OutputProfile, enumerate_all_devices,
@@ -29,8 +29,9 @@ use bitchord_integrations::{
 use bitchord_library::ArtworkCache;
 use bitchord_playback::{PlaybackController, PlaybackEngineCommand, PlaybackState};
 use bitchord_settings::{
-    AppSettings, DeviceAudioProfile, PersistedEqBand, PersistedEqProfile, ProxyProtocol,
-    SidePanelKind, ThemePreference, default_settings_path, load_settings, save_settings,
+    AppSettings, DeviceAudioProfile, PersistedEnhancedProfile, PersistedEqBand, PersistedEqProfile,
+    ProxyProtocol, SidePanelKind, ThemePreference, default_settings_path, load_settings,
+    save_settings,
 };
 use bitchord_storage::{LibraryDatabase, PlaybackSessionState};
 use bitchord_streaming::{QualityTier, SourceTrack, StreamRequest};
@@ -39,9 +40,10 @@ use bitchord_ui::motion::{
 };
 use bitchord_ui::ports::{PlaybackCommand, PlaybackGateway, PlaybackSnapshot};
 use bitchord_ui::{
-    AddonUiItem, AudioDeviceUiItem, AudioOutputUiModel, AutoplayUiItem, EqBandUiItem, EqUiModel,
-    HomeShelfUiItem, LyricLineUiItem, MainWindow, MiniPlayerWindow, NavRoute, NavigationHistory,
-    QueueUiItem, SearchResultItem, ThemeTokens, parse_side_panel, side_panel_to_str,
+    AddonUiItem, AudioDeviceUiItem, AudioOutputUiModel, AutoplayUiItem, EnhancedUiModel,
+    EqBandUiItem, EqUiModel, HistoryUiItem, HomeShelfUiItem, LyricLineUiItem, MainWindow,
+    MiniPlayerWindow, NavRoute, NavigationHistory, PlaylistTrackUiItem, QueueUiItem,
+    SearchResultItem, ThemeTokens, UserPlaylistUiItem, parse_side_panel, side_panel_to_str,
 };
 use slint::{ComponentHandle, Model, ModelRc, PhysicalSize, SharedString, VecModel};
 use tokio::runtime::Runtime;
@@ -161,6 +163,7 @@ struct AppController {
     autoplay_continuation: Option<String>,
     autoplay_cache: HashMap<String, (Instant, Vec<SourceTrack>, Option<String>)>,
     recent_played_ids: VecDeque<String>,
+    history_recorded_key: Option<String>,
     search_played_tracks: Vec<SourceTrack>,
     discord_rpc: DiscordPresenceManager,
 }
@@ -207,6 +210,20 @@ impl AppController {
         playback_ctrl.send(PlaybackEngineCommand::SetMuted(settings.audio.muted));
         let dsp = DspConfig {
             bit_perfect_bypass: settings.audio.bit_perfect_exclusive,
+            enhanced: EnhancedConfig {
+                enabled: settings.audio.enhanced.enabled,
+                intensity: settings.audio.enhanced.intensity.clamp(0.0, 1.0),
+                style: EnhancedStyle::from_label(&settings.audio.enhanced.style)
+                    .unwrap_or(EnhancedStyle::Natural),
+                bass_enhancer_enabled: settings.audio.enhanced.bass_enhancer,
+                clarity_exciter_enabled: settings.audio.enhanced.clarity_exciter,
+                stereo_widener_enabled: settings.audio.enhanced.stereo_widener,
+                crossfeed_level: CrossfeedLevel::from_label(&settings.audio.enhanced.crossfeed)
+                    .unwrap_or(CrossfeedLevel::Off),
+                dynamic_loudness_enabled: settings.audio.enhanced.dynamic_loudness,
+                ab_compare_bypass: false,
+                playback_volume: settings.audio.volume,
+            },
             ..Default::default()
         };
         playback_ctrl.send(PlaybackEngineCommand::SetDspConfig(dsp.clone()));
@@ -258,6 +275,7 @@ impl AppController {
             autoplay_continuation: None,
             autoplay_cache: HashMap::new(),
             recent_played_ids: VecDeque::with_capacity(30),
+            history_recorded_key: None,
             search_played_tracks,
             discord_rpc,
         }
@@ -434,6 +452,16 @@ fn snapshot_device_profile(
                 })
                 .collect(),
         },
+        enhanced: PersistedEnhancedProfile {
+            enabled: dsp.enhanced.enabled,
+            intensity: dsp.enhanced.intensity,
+            style: dsp.enhanced.style.as_str().to_string(),
+            bass_enhancer: dsp.enhanced.bass_enhancer_enabled,
+            clarity_exciter: dsp.enhanced.clarity_exciter_enabled,
+            stereo_widener: dsp.enhanced.stereo_widener_enabled,
+            crossfeed: dsp.enhanced.crossfeed_level.as_str().to_string(),
+            dynamic_loudness: dsp.enhanced.dynamic_loudness_enabled,
+        },
     }
 }
 
@@ -444,6 +472,16 @@ fn apply_device_profile(prof: &DeviceAudioProfile, dsp: &mut DspConfig) {
     dsp.limiter.ceiling_db = prof.limiter_ceiling_db;
     dsp.crossfade.enabled = prof.crossfade_enabled;
     dsp.crossfade.duration_secs = prof.crossfade_secs;
+    dsp.enhanced.enabled = prof.enhanced.enabled;
+    dsp.enhanced.intensity = prof.enhanced.intensity.clamp(0.0, 1.0);
+    dsp.enhanced.style =
+        EnhancedStyle::from_label(&prof.enhanced.style).unwrap_or(EnhancedStyle::Natural);
+    dsp.enhanced.bass_enhancer_enabled = prof.enhanced.bass_enhancer;
+    dsp.enhanced.clarity_exciter_enabled = prof.enhanced.clarity_exciter;
+    dsp.enhanced.stereo_widener_enabled = prof.enhanced.stereo_widener;
+    dsp.enhanced.crossfeed_level =
+        CrossfeedLevel::from_label(&prof.enhanced.crossfeed).unwrap_or(CrossfeedLevel::Off);
+    dsp.enhanced.dynamic_loudness_enabled = prof.enhanced.dynamic_loudness;
     dsp.eq.enabled = prof.eq.enabled;
     dsp.eq.mode = if prof.eq.graphic_mode {
         EqMode::Graphic
@@ -535,15 +573,27 @@ fn sync_playback_to_ui(window: &MainWindow, controller: &AppController) {
     };
     let model = match pb_snap.output_status {
         Some(st) => {
+            let source_codec = pb_snap
+                .source_format
+                .as_ref()
+                .map(|sf| format!("{:?}", sf.codec));
+            let out_cfg = build_output_config(&controller.settings);
             let (rate, fmt, ch, bp, conv) = match st.negotiated {
-                Some(neg) => (
-                    format!("{} Hz", neg.sample_rate_hz),
-                    neg.sample_format.to_string(),
-                    neg.channels.to_string(),
-                    neg.bit_perfect_status.to_string(),
-                    neg.conversion_reason
-                        .unwrap_or_else(|| "None (Native)".to_string()),
-                ),
+                Some(neg) => {
+                    let bp_status = bitchord_audio_output::evaluate_bit_perfect_for_source(
+                        source_codec.as_deref(),
+                        &out_cfg,
+                        &neg,
+                    );
+                    (
+                        format!("{} Hz", neg.sample_rate_hz),
+                        neg.sample_format.to_string(),
+                        neg.channels.to_string(),
+                        bp_status.to_string(),
+                        neg.conversion_reason
+                            .unwrap_or_else(|| "None (Native)".to_string()),
+                    )
+                }
                 None => (
                     "--".to_string(),
                     "--".to_string(),
@@ -767,11 +817,9 @@ fn spawn_lyrics_lookup(
                     }));
                     let (elapsed_est, mini_opt) = UI_MOTION.with(|m| {
                         let mut g = m.borrow_mut();
-                        g.last_lyric_elapsed_secs = g.progress_interp.elapsed_secs;
-                        (
-                            g.progress_interp.elapsed_secs,
-                            g.mini_ui.as_ref().and_then(|w| w.upgrade()),
-                        )
+                        let pos = g.progress_interp.elapsed_secs;
+                        g.last_lyric_elapsed_secs = pos;
+                        (pos, g.mini_ui.as_ref().and_then(|w| w.upgrade()))
                     });
                     sync_active_lyric(&win, mini_opt.as_ref(), elapsed_est, true, "lyrics_loaded");
                 }
@@ -3022,6 +3070,49 @@ fn sync_eq_to_ui(window: &MainWindow, controller: &AppController) {
         curve_svg: SharedString::from(svg),
         autoeq_status: SharedString::from(&controller.autoeq_status),
     });
+
+    let status_summary = if controller.settings.audio.bit_perfect_exclusive {
+        "Enhanced dan EQ nonaktif (Bit-perfect)".to_string()
+    } else {
+        let enh_part = if controller.dsp.enhanced.enabled {
+            if controller.dsp.enhanced.ab_compare_bypass {
+                "A/B: Asli (Level-Matched)".to_string()
+            } else {
+                format!(
+                    "Enhanced: {} {}%",
+                    controller.dsp.enhanced.style.as_str(),
+                    (controller.dsp.enhanced.intensity * 100.0).round() as u32
+                )
+            }
+        } else {
+            "Enhanced nonaktif".to_string()
+        };
+        let eq_part = if controller.dsp.eq.enabled {
+            format!("EQ: {}", controller.dsp.eq.preset.as_str())
+        } else {
+            format!("EQ: {} (Mati)", controller.dsp.eq.preset.as_str())
+        };
+        let lim_part = if controller.dsp.limiter.enabled || controller.dsp.enhanced.enabled {
+            "Limiter aktif"
+        } else {
+            "Limiter mati"
+        };
+        format!("{enh_part} · {eq_part} · {lim_part}")
+    };
+    window.set_enhanced(EnhancedUiModel {
+        enabled: controller.dsp.enhanced.enabled,
+        intensity: controller.dsp.enhanced.intensity,
+        style: SharedString::from(controller.dsp.enhanced.style.as_str()),
+        bass_enhancer: controller.dsp.enhanced.bass_enhancer_enabled,
+        clarity_exciter: controller.dsp.enhanced.clarity_exciter_enabled,
+        stereo_widener: controller.dsp.enhanced.stereo_widener_enabled,
+        crossfeed: SharedString::from(controller.dsp.enhanced.crossfeed_level.as_str()),
+        dynamic_loudness: controller.dsp.enhanced.dynamic_loudness_enabled,
+        ab_bypass: controller.dsp.enhanced.ab_compare_bypass,
+        status_summary: SharedString::from(status_summary),
+        mono_drop_db: pb_snap.dsp_telemetry.enhanced_mono_drop_db,
+        auto_eq_genre: controller.settings.audio.auto_eq_by_genre,
+    });
 }
 
 fn sync_navigation_to_ui(window: &MainWindow, history: &NavigationHistory) {
@@ -3049,19 +3140,30 @@ fn sync_sources_to_ui(window: &MainWindow, controller: &AppController) {
         } else {
             "Personal"
         };
-        let label = acct
+        let display_name = acct
             .channel_name
             .as_deref()
-            .map(|n| format!("Terhubung ({kind}: {n})"))
-            .unwrap_or_else(|| format!("Terhubung ({kind} · id:{})", acct.account_id));
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("Akun Google");
+        let label = format!("Terhubung ({kind}: {display_name})");
         window.set_yt_signed_in(true);
         window.set_yt_account_status(SharedString::from(label));
+        window.set_yt_account_name(SharedString::from(display_name));
+        window.set_yt_account_email(SharedString::from(
+            acct.account_email.as_deref().unwrap_or(""),
+        ));
         window.set_home_greeting_name(SharedString::from(
-            acct.channel_name.as_deref().unwrap_or("YouTube Music"),
+            acct.channel_name
+                .as_deref()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("Pendengar RustCord"),
         ));
     } else {
         window.set_yt_signed_in(false);
-        window.set_yt_account_status(SharedString::from("Belum terhubung (WEB_REMIX anonim)"));
+        window.set_yt_account_status(SharedString::from("Belum masuk"));
+        window.set_yt_account_name(SharedString::from("Belum masuk"));
+        window.set_yt_account_email(SharedString::from(""));
+        window.set_has_yt_account_avatar(false);
         window.set_home_greeting_name(SharedString::from("Pendengar RustCord"));
     }
     window.set_global_proxy_enabled(controller.settings.proxy.global.enabled);
@@ -3116,6 +3218,9 @@ fn sync_discord_settings_to_ui(window: &MainWindow, controller: &AppController) 
     window.set_discord_rpc_enabled(controller.settings.integrations.discord_rpc_enabled);
     window.set_discord_show_cover(controller.settings.integrations.discord_show_cover);
     window.set_discord_hide_when_paused(controller.settings.integrations.discord_hide_when_paused);
+    window.set_discord_app_id(SharedString::from(
+        &controller.settings.integrations.discord_app_id,
+    ));
     window.set_discord_status_text(SharedString::from(controller.discord_rpc.status_text()));
 }
 
@@ -3129,6 +3234,263 @@ fn sync_search_history_to_ui(window: &MainWindow, controller: &AppController) {
         .collect();
     window.set_recent_search_queries(ModelRc::new(VecModel::from(queries)));
     window.set_search_played_items(source_tracks_to_ui(&controller.search_played_tracks));
+}
+
+fn format_date_group(played_at_secs: i64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let today_day = now / 86_400;
+    let item_day = played_at_secs / 86_400;
+    if item_day == today_day {
+        "Hari ini".to_string()
+    } else if item_day + 1 == today_day {
+        "Kemarin".to_string()
+    } else {
+        let days_ago = (today_day - item_day).max(2);
+        format!("{days_ago} hari lalu")
+    }
+}
+
+fn format_duration_opt(secs: Option<u32>) -> String {
+    match secs {
+        Some(s) if s > 0 => format!("{}:{:02}", s / 60, s % 60),
+        _ => "--:--".to_string(),
+    }
+}
+
+fn sync_history_to_ui(window: &MainWindow, controller: &AppController) {
+    let rows = controller.db.list_play_history(200).unwrap_or_default();
+    let mut ui_items = Vec::with_capacity(rows.len());
+    let mut recents = Vec::new();
+    for (id, json, played_at) in rows {
+        if let Ok(trk) = serde_json::from_str::<SourceTrack>(&json) {
+            if recents.len() < 16 {
+                recents.push(trk.clone());
+            }
+            ui_items.push(HistoryUiItem {
+                id: id as i32,
+                track_key: SharedString::from(&trk.track_key),
+                title: SharedString::from(&trk.title),
+                artist: SharedString::from(&trk.artist),
+                album: SharedString::from(&trk.album),
+                duration_text: SharedString::from(format_duration_opt(trk.duration_secs)),
+                date_group: SharedString::from(format_date_group(played_at)),
+                artwork: slint::Image::default(),
+                has_artwork: false,
+            });
+        }
+    }
+    window.set_history_items(ModelRc::new(VecModel::from(ui_items)));
+    if !recents.is_empty() {
+        window.set_home_recents(source_tracks_to_ui(&recents));
+    }
+}
+
+fn sync_playlist_detail_to_ui(window: &MainWindow, controller: &AppController, playlist_id: i32) {
+    window.set_selected_playlist_id(playlist_id);
+    if playlist_id == 0 {
+        window.set_selected_playlist_tracks(ModelRc::new(VecModel::from(
+            Vec::<PlaylistTrackUiItem>::new(),
+        )));
+        return;
+    }
+    if playlist_id == -1 {
+        let rows = controller.db.list_liked_tracks().unwrap_or_default();
+        let items: Vec<PlaylistTrackUiItem> = rows
+            .into_iter()
+            .enumerate()
+            .filter_map(|(idx, (json, _))| {
+                serde_json::from_str::<SourceTrack>(&json)
+                    .ok()
+                    .map(|trk| PlaylistTrackUiItem {
+                        position: idx as i32,
+                        track_key: SharedString::from(&trk.track_key),
+                        title: SharedString::from(&trk.title),
+                        artist: SharedString::from(&trk.artist),
+                        album: SharedString::from(&trk.album),
+                        duration_text: SharedString::from(format_duration_opt(trk.duration_secs)),
+                        artwork: slint::Image::default(),
+                        has_artwork: false,
+                    })
+            })
+            .collect();
+        window.set_selected_playlist_name(SharedString::from("Lagu yang Disukai"));
+        window.set_selected_playlist_desc(SharedString::from(
+            "Daftar lagu yang disukai secara lokal",
+        ));
+        window.set_selected_playlist_is_system(true);
+        window.set_selected_playlist_tracks(ModelRc::new(VecModel::from(items)));
+        return;
+    }
+    let playlists = controller.db.list_user_playlists().unwrap_or_default();
+    if let Some((_, name, desc, _)) = playlists
+        .into_iter()
+        .find(|(id, _, _, _)| *id == i64::from(playlist_id))
+    {
+        window.set_selected_playlist_name(SharedString::from(name));
+        window.set_selected_playlist_desc(SharedString::from(desc));
+        window.set_selected_playlist_is_system(false);
+    }
+    let rows = controller
+        .db
+        .get_user_playlist_tracks(i64::from(playlist_id))
+        .unwrap_or_default();
+    let items: Vec<PlaylistTrackUiItem> = rows
+        .into_iter()
+        .filter_map(|(pos, json)| {
+            serde_json::from_str::<SourceTrack>(&json)
+                .ok()
+                .map(|trk| PlaylistTrackUiItem {
+                    position: pos as i32,
+                    track_key: SharedString::from(&trk.track_key),
+                    title: SharedString::from(&trk.title),
+                    artist: SharedString::from(&trk.artist),
+                    album: SharedString::from(&trk.album),
+                    duration_text: SharedString::from(format_duration_opt(trk.duration_secs)),
+                    artwork: slint::Image::default(),
+                    has_artwork: false,
+                })
+        })
+        .collect();
+    window.set_selected_playlist_tracks(ModelRc::new(VecModel::from(items)));
+}
+
+fn sync_user_playlists_to_ui(window: &MainWindow, controller: &AppController) {
+    let liked_rows = controller.db.list_liked_tracks().unwrap_or_default();
+    let mut playlists_ui = Vec::new();
+    playlists_ui.push(UserPlaylistUiItem {
+        id: -1,
+        name: SharedString::from("Lagu yang Disukai"),
+        description: SharedString::from("Lagu yang disukai secara lokal"),
+        track_count: liked_rows.len() as i32,
+        is_system: true,
+        cover0: slint::Image::default(),
+        has_cover0: false,
+        cover1: slint::Image::default(),
+        has_cover1: false,
+        cover2: slint::Image::default(),
+        has_cover2: false,
+        cover3: slint::Image::default(),
+        has_cover3: false,
+    });
+    for (id, name, desc, count) in controller.db.list_user_playlists().unwrap_or_default() {
+        playlists_ui.push(UserPlaylistUiItem {
+            id: id as i32,
+            name: SharedString::from(name),
+            description: SharedString::from(desc),
+            track_count: count as i32,
+            is_system: false,
+            cover0: slint::Image::default(),
+            has_cover0: false,
+            cover1: slint::Image::default(),
+            has_cover1: false,
+            cover2: slint::Image::default(),
+            has_cover2: false,
+            cover3: slint::Image::default(),
+            has_cover3: false,
+        });
+    }
+    window.set_user_playlists(ModelRc::new(VecModel::from(playlists_ui)));
+    let cur_pid = window.get_selected_playlist_id();
+    if cur_pid != 0 {
+        sync_playlist_detail_to_ui(window, controller, cur_pid);
+    }
+}
+
+fn find_track_by_key(controller: &AppController, key: &str) -> Option<SourceTrack> {
+    if let Some(trk) = controller.playback_ctrl.snapshot().current_track
+        && (trk.track_key == key || trk.track_id == key)
+    {
+        return Some(trk);
+    }
+    if let Some(trk) = controller
+        .sources
+        .current_results
+        .iter()
+        .find(|t| t.track_key == key || t.track_id == key)
+    {
+        return Some(trk.clone());
+    }
+    if let Some(trk) = controller
+        .autoplay_queue
+        .iter()
+        .find(|t| t.track_key == key || t.track_id == key)
+    {
+        return Some(trk.clone());
+    }
+    if let Some(trk) = controller
+        .search_played_tracks
+        .iter()
+        .find(|t| t.track_key == key || t.track_id == key)
+    {
+        return Some(trk.clone());
+    }
+    for (_, json, _) in controller.db.list_play_history(200).unwrap_or_default() {
+        if let Ok(trk) = serde_json::from_str::<SourceTrack>(&json)
+            && (trk.track_key == key || trk.track_id == key)
+        {
+            return Some(trk);
+        }
+    }
+    for (json, _) in controller.db.list_liked_tracks().unwrap_or_default() {
+        if let Ok(trk) = serde_json::from_str::<SourceTrack>(&json)
+            && (trk.track_key == key || trk.track_id == key)
+        {
+            return Some(trk);
+        }
+    }
+    None
+}
+
+fn spawn_account_profile_fetch(ctrl: Arc<Mutex<AppController>>, weak: slint::Weak<MainWindow>) {
+    let (rt, proxy_router, yt_auth) = {
+        let st = ctrl.lock().unwrap();
+        if st.sources.yt_account.is_none() {
+            return;
+        }
+        (
+            st.runtime.clone(),
+            Arc::clone(&st.sources.proxy_router),
+            Arc::clone(&st.sources.yt_auth),
+        )
+    };
+    rt.spawn(async move {
+        let client = bitchord_streaming::youtube::InnertubeClient::new(proxy_router, yt_auth);
+        let Ok((name, email, avatar_url)) =
+            client.fetch_account_menu(CancellationToken::new()).await
+        else {
+            return;
+        };
+        let updated = {
+            let mut st = ctrl.lock().unwrap();
+            if let Some(ref mut acct) = st.sources.yt_account {
+                if name.is_some() {
+                    acct.channel_name = name;
+                }
+                if email.is_some() {
+                    acct.account_email = email;
+                }
+                if avatar_url.is_some() {
+                    acct.avatar_url = avatar_url;
+                }
+                let acct_clone = acct.clone();
+                let _ = st.sources.yt_session_store.save(&acct_clone);
+                true
+            } else {
+                false
+            }
+        };
+        if updated {
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(win) = weak.upgrade() {
+                    let st = ctrl.lock().unwrap();
+                    sync_sources_to_ui(&win, &st);
+                }
+            });
+        }
+    });
 }
 
 fn apply_initial_state(window: &MainWindow, controller: &AppController) {
@@ -3166,7 +3528,15 @@ fn apply_initial_state(window: &MainWindow, controller: &AppController) {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-    tracing_subscriber::fmt().with_env_filter(filter).init();
+    let log_dir = crate::diagnostics::rustcord_log_dir();
+    let log_path = log_dir.join("rustcord.log");
+    let log_writer = crate::diagnostics::RotatingLogMakeWriter::new(log_path.clone());
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_ansi(false)
+        .with_writer(log_writer)
+        .init();
+    info!(log_path = %log_path.display(), "RustCord logging initialized");
 
     let runtime = Arc::new(
         tokio::runtime::Builder::new_multi_thread()
@@ -3205,16 +3575,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         window.window().set_maximized(true);
     }
 
-    apply_initial_state(&window, &controller.lock().unwrap());
+    {
+        let st = controller.lock().unwrap();
+        apply_initial_state(&window, &st);
+        sync_history_to_ui(&window, &st);
+        sync_user_playlists_to_ui(&window, &st);
+    }
     init_ui_motion(&window);
+    spawn_account_profile_fetch(Arc::clone(&controller), window.as_weak());
 
     // Navigation callbacks
     {
         let weak = window.as_weak();
         let ctrl = Arc::clone(&controller);
         window.on_navigate(move |route_id| {
+            let t0 = Instant::now();
             if let Some(route) = NavRoute::parse(route_id.as_str()) {
-                let mut trigger_last_search: Option<String> = None;
                 {
                     let mut state = ctrl.lock().unwrap();
                     if state.history.push(route)
@@ -3222,27 +3598,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     {
                         sync_navigation_to_ui(&win, &state.history);
                         trigger_page_transition();
-                        if route == NavRoute::Search
-                            && win.get_search_query().is_empty()
-                            && !state.settings.ui.last_search_query.trim().is_empty()
-                        {
-                            let last_q = state.settings.ui.last_search_query.clone();
-                            win.set_search_query(SharedString::from(&last_q));
-                            if state.sources.current_results.is_empty() {
-                                trigger_last_search = Some(last_q);
-                            } else {
-                                win.set_search_results(source_tracks_to_ui(
-                                    &state.sources.current_results,
-                                ));
+                        match route {
+                            NavRoute::Search => {
+                                win.set_search_query(SharedString::default());
+                                win.set_search_results(ModelRc::new(VecModel::from(Vec::<
+                                    SearchResultItem,
+                                >::new(
+                                ))));
                             }
+                            NavRoute::RecentlyAdded => {
+                                sync_history_to_ui(&win, &state);
+                            }
+                            NavRoute::Playlists | NavRoute::Albums => {
+                                sync_user_playlists_to_ui(&win, &state);
+                            }
+                            _ => {}
                         }
                     }
                 }
-                if let Some(q) = trigger_last_search
-                    && let Some(win) = weak.upgrade()
-                {
-                    win.invoke_search_changed(SharedString::from(q));
-                }
+                tracing::info!(
+                    target: "rustcord::nav",
+                    route = %route.as_str(),
+                    frame_ms = %format!("{:.2}", t0.elapsed().as_secs_f64() * 1000.0),
+                    "Page navigation completed"
+                );
             }
         });
     }
@@ -4307,8 +4686,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         } else {
                             state.sources.yt_auth.set_session(account.session.clone());
                             state.sources.yt_account = Some(account);
+                            state.autoplay_cache.clear();
                             let settings_clone = state.settings.clone();
                             state.sources.rebuild_resolver(&settings_clone);
+                            if let Some(cache) = HOME_FEED_CACHE.get()
+                                && let Ok(mut guard) = cache.lock()
+                            {
+                                *guard = None;
+                            }
                             None
                         }
                     }
@@ -4316,10 +4701,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 };
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(win) = weak_c.upgrade() {
-                        let state = ctrl_c.lock().unwrap();
-                        sync_sources_to_ui(&win, &state);
-                        if let Some(msg) = status_msg {
-                            win.set_yt_account_status(SharedString::from(msg));
+                        let should_refresh = status_msg.is_none();
+                        {
+                            let state = ctrl_c.lock().unwrap();
+                            sync_sources_to_ui(&win, &state);
+                            if let Some(msg) = status_msg {
+                                win.set_yt_account_status(SharedString::from(msg));
+                            }
+                        }
+                        if should_refresh {
+                            win.set_home_error(SharedString::default());
+                            win.set_home_loading(true);
+                            trigger_toast(&win, "Berhasil terhubung");
+                            spawn_account_profile_fetch(Arc::clone(&ctrl_c), weak_c.clone());
+                            spawn_home_feed_load(Arc::clone(&ctrl_c), weak_c.clone(), true);
                         }
                     }
                 });
@@ -4352,8 +4747,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         } else {
                             state.sources.yt_auth.set_session(account.session.clone());
                             state.sources.yt_account = Some(account);
+                            state.autoplay_cache.clear();
                             let settings_clone = state.settings.clone();
                             state.sources.rebuild_resolver(&settings_clone);
+                            if let Some(cache) = HOME_FEED_CACHE.get()
+                                && let Ok(mut guard) = cache.lock()
+                            {
+                                *guard = None;
+                            }
                             None
                         }
                     }
@@ -4361,10 +4762,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 };
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(win) = weak_c.upgrade() {
-                        let state = ctrl_c.lock().unwrap();
-                        sync_sources_to_ui(&win, &state);
-                        if let Some(msg) = status_msg {
-                            win.set_yt_account_status(SharedString::from(msg));
+                        let should_refresh = status_msg.is_none();
+                        {
+                            let state = ctrl_c.lock().unwrap();
+                            sync_sources_to_ui(&win, &state);
+                            if let Some(msg) = status_msg {
+                                win.set_yt_account_status(SharedString::from(msg));
+                            }
+                        }
+                        if should_refresh {
+                            win.set_home_error(SharedString::default());
+                            win.set_home_loading(true);
+                            trigger_toast(&win, "Berhasil terhubung");
+                            spawn_account_profile_fetch(Arc::clone(&ctrl_c), weak_c.clone());
+                            spawn_home_feed_load(Arc::clone(&ctrl_c), weak_c.clone(), true);
                         }
                     }
                 });
@@ -4642,6 +5053,211 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             state.dsp.eq.enabled = was_enabled;
             state.dsp.eq.mode = mode;
             state.dsp.eq.auto_preamp = auto_preamp;
+            state.push_dsp_config();
+            if let Some(win) = weak.upgrade() {
+                sync_eq_to_ui(&win, &state);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_select_eq_preset(move |label| {
+            let Some(preset) = EqPreset::from_label(label.as_str()) else {
+                return;
+            };
+            let mut state = ctrl.lock().unwrap();
+            let mode = state.dsp.eq.mode;
+            let auto_preamp = state.dsp.eq.auto_preamp;
+            state.dsp.eq = EqConfig::from_preset(preset);
+            state.dsp.eq.enabled = preset != EqPreset::Flat;
+            state.dsp.eq.mode = mode;
+            state.dsp.eq.auto_preamp = auto_preamp;
+            if preset == EqPreset::BassStrong {
+                state.dsp.limiter.enabled = true;
+            }
+            state.push_dsp_config();
+            if let Some(win) = weak.upgrade() {
+                sync_eq_to_ui(&win, &state);
+                trigger_toast(&win, &format!("Preset EQ: {}", preset.as_str()));
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_convert_eq_to_parametric(move || {
+            let mut state = ctrl.lock().unwrap();
+            state.dsp.eq.set_mode(EqMode::Parametric);
+            state.dsp.eq.enabled = true;
+            state.push_dsp_config();
+            if let Some(win) = weak.upgrade() {
+                sync_eq_to_ui(&win, &state);
+                trigger_toast(&win, "Preset dikonversi ke mode Parametrik");
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_auto_eq_genre(move || {
+            let mut state = ctrl.lock().unwrap();
+            state.settings.audio.auto_eq_by_genre = !state.settings.audio.auto_eq_by_genre;
+            state.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                sync_eq_to_ui(&win, &state);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_enhanced(move || {
+            let mut state = ctrl.lock().unwrap();
+            let mut turned_off_bp = false;
+            if state.settings.audio.bit_perfect_exclusive {
+                state.toggle_bit_perfect();
+                state.dsp.enhanced.enabled = true;
+                turned_off_bp = true;
+            } else {
+                state.dsp.enhanced.enabled = !state.dsp.enhanced.enabled;
+            }
+            if state.dsp.enhanced.enabled {
+                state.dsp.limiter.enabled = true;
+            }
+            state.settings.audio.enhanced.enabled = state.dsp.enhanced.enabled;
+            state.push_dsp_config();
+            if let Some(win) = weak.upgrade() {
+                win.set_bit_perfect_exclusive(state.settings.audio.bit_perfect_exclusive);
+                sync_audio_devices_to_ui(&win, &state);
+                sync_playback_to_ui(&win, &state);
+                sync_eq_to_ui(&win, &state);
+                if turned_off_bp {
+                    trigger_toast(
+                        &win,
+                        "Mode Bit-perfect dimatikan untuk mengaktifkan Enhanced Audio",
+                    );
+                }
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_set_enhanced_intensity(move |val| {
+            let mut state = ctrl.lock().unwrap();
+            let clamped = val.clamp(0.0, 1.0);
+            state.dsp.enhanced.intensity = clamped;
+            state.settings.audio.enhanced.intensity = clamped;
+            state.push_dsp_config();
+            if let Some(win) = weak.upgrade() {
+                sync_eq_to_ui(&win, &state);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_set_enhanced_style(move |style_str| {
+            let Some(style) = EnhancedStyle::from_label(style_str.as_str()) else {
+                return;
+            };
+            let mut state = ctrl.lock().unwrap();
+            let was_enabled = state.dsp.enhanced.enabled;
+            let intensity = state.dsp.enhanced.intensity;
+            let crossfeed = state.dsp.enhanced.crossfeed_level;
+            let dyn_loud = state.dsp.enhanced.dynamic_loudness_enabled;
+            let vol = state.settings.audio.volume;
+            let mut next = EnhancedConfig::for_style(style, intensity);
+            next.enabled = was_enabled;
+            next.crossfeed_level = crossfeed;
+            next.dynamic_loudness_enabled = dyn_loud;
+            next.playback_volume = vol;
+            state.dsp.enhanced = next;
+            state.settings.audio.enhanced.style = style.as_str().to_string();
+            state.settings.audio.enhanced.bass_enhancer = state.dsp.enhanced.bass_enhancer_enabled;
+            state.settings.audio.enhanced.clarity_exciter =
+                state.dsp.enhanced.clarity_exciter_enabled;
+            state.settings.audio.enhanced.stereo_widener =
+                state.dsp.enhanced.stereo_widener_enabled;
+            state.push_dsp_config();
+            if let Some(win) = weak.upgrade() {
+                sync_eq_to_ui(&win, &state);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_enhanced_effect(move |eff| {
+            let mut state = ctrl.lock().unwrap();
+            match eff.as_str() {
+                "bass" => {
+                    state.dsp.enhanced.bass_enhancer_enabled =
+                        !state.dsp.enhanced.bass_enhancer_enabled;
+                    state.settings.audio.enhanced.bass_enhancer =
+                        state.dsp.enhanced.bass_enhancer_enabled;
+                }
+                "clarity" => {
+                    state.dsp.enhanced.clarity_exciter_enabled =
+                        !state.dsp.enhanced.clarity_exciter_enabled;
+                    state.settings.audio.enhanced.clarity_exciter =
+                        state.dsp.enhanced.clarity_exciter_enabled;
+                }
+                "widener" => {
+                    state.dsp.enhanced.stereo_widener_enabled =
+                        !state.dsp.enhanced.stereo_widener_enabled;
+                    state.settings.audio.enhanced.stereo_widener =
+                        state.dsp.enhanced.stereo_widener_enabled;
+                }
+                "loudness" => {
+                    state.dsp.enhanced.dynamic_loudness_enabled =
+                        !state.dsp.enhanced.dynamic_loudness_enabled;
+                    state.settings.audio.enhanced.dynamic_loudness =
+                        state.dsp.enhanced.dynamic_loudness_enabled;
+                }
+                _ => {}
+            }
+            state.push_dsp_config();
+            if let Some(win) = weak.upgrade() {
+                sync_eq_to_ui(&win, &state);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_cycle_enhanced_crossfeed(move || {
+            let mut state = ctrl.lock().unwrap();
+            let next = match state.dsp.enhanced.crossfeed_level {
+                CrossfeedLevel::Off => CrossfeedLevel::Light,
+                CrossfeedLevel::Light => CrossfeedLevel::Medium,
+                CrossfeedLevel::Medium => CrossfeedLevel::Strong,
+                CrossfeedLevel::Strong => CrossfeedLevel::Off,
+            };
+            state.dsp.enhanced.crossfeed_level = next;
+            state.settings.audio.enhanced.crossfeed = next.as_str().to_string();
+            state.push_dsp_config();
+            if let Some(win) = weak.upgrade() {
+                sync_eq_to_ui(&win, &state);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_ab_compare(move || {
+            let mut state = ctrl.lock().unwrap();
+            state.dsp.enhanced.ab_compare_bypass = !state.dsp.enhanced.ab_compare_bypass;
             state.push_dsp_config();
             if let Some(win) = weak.upgrade() {
                 sync_eq_to_ui(&win, &state);
@@ -5112,6 +5728,44 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Periodic UI sync for playback progress, queue auto-advance, and audio output diagnostics
+    let lyric_sync_timer = slint::Timer::default();
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        lyric_sync_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(80),
+            move || {
+                let Some(win) = weak.upgrade() else {
+                    return;
+                };
+                if !win.get_lyrics_synced() || win.get_lyrics_lines().row_count() == 0 {
+                    return;
+                }
+                let snap = {
+                    let Ok(st) = ctrl.try_lock() else {
+                        return;
+                    };
+                    st.playback_ctrl.snapshot()
+                };
+                if snap.current_track.is_none() {
+                    return;
+                }
+                let live_pos = snap.position_secs.max(0.0) as f32;
+                let (elapsed_est, mini_opt) = UI_MOTION.with(|m| {
+                    let g = m.borrow();
+                    let est = if (g.progress_interp.elapsed_secs - live_pos).abs() > 0.35 {
+                        live_pos
+                    } else {
+                        g.progress_interp.elapsed_secs.max(live_pos)
+                    };
+                    (est, g.mini_ui.as_ref().and_then(|w| w.upgrade()))
+                });
+                sync_active_lyric(&win, mini_opt.as_ref(), elapsed_est, false, "lyric_timer");
+            },
+        );
+    }
+
     let playback_timer = slint::Timer::default();
     {
         let weak = window.as_weak();
@@ -5139,7 +5793,63 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         win.set_window_maximized(maximized);
                     }
                     sync_playback_to_ui(&win, &state);
-                    let pb_state = state.playback_ctrl.snapshot().state;
+                    let snap = state.playback_ctrl.snapshot();
+                    if let Some(ref trk) = snap.current_track {
+                        let liked_now = state
+                            .db
+                            .is_track_liked(&trk.track_key, &trk.track_id)
+                            .unwrap_or(false);
+                        if win.get_is_favorite() != liked_now {
+                            win.set_is_favorite(liked_now);
+                        }
+                        let threshold_met = snap.state == PlaybackState::Playing
+                            && (snap.position_secs >= 30.0
+                                || snap
+                                    .duration_secs
+                                    .is_some_and(|d| d > 0.0 && snap.position_secs >= d * 0.5));
+                        if threshold_met
+                            && state.history_recorded_key.as_deref() != Some(&trk.track_key)
+                        {
+                            state.history_recorded_key = Some(trk.track_key.clone());
+                            let json = serde_json::to_string(trk).unwrap_or_default();
+                            let source_label = match trk.source_kind {
+                                bitchord_streaming::SourceKind::YouTubeMusic => "YouTube Music",
+                                bitchord_streaming::SourceKind::Addon => "Addon",
+                                bitchord_streaming::SourceKind::Local => "Lokal",
+                            };
+                            match state.db.record_play_history(
+                                &trk.track_key,
+                                &trk.track_id,
+                                &trk.title,
+                                &trk.artist,
+                                &trk.album,
+                                trk.duration_secs,
+                                trk.artwork_url.as_deref(),
+                                source_label,
+                                &json,
+                            ) {
+                                Ok(()) => {
+                                    tracing::info!(
+                                        target: "rustcord::history",
+                                        track_key = %trk.track_key,
+                                        title = %trk.title,
+                                        pos_secs = %format!("{:.1}", snap.position_secs),
+                                        "Recorded play history entry"
+                                    );
+                                    sync_history_to_ui(&win, &state);
+                                }
+                                Err(err) => {
+                                    tracing::error!(
+                                        target: "rustcord::history",
+                                        track_key = %trk.track_key,
+                                        error = %err,
+                                        "Failed to record play history entry"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    let pb_state = snap.state;
                     if pb_state == PlaybackState::Ended && !state.auto_advancing {
                         let repeat = state.repeat_mode;
                         let shuffle = state.shuffle_enabled;
@@ -5221,15 +5931,444 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         window.on_toggle_favorite(move || {
             let state = ctrl.lock().unwrap();
             if let Some(track) = state.playback_ctrl.snapshot().current_track {
-                let is_fav = state.db.toggle_favorite(&track.track_key).unwrap_or(false);
+                let json = serde_json::to_string(&track).unwrap_or_default();
+                let is_fav = state
+                    .db
+                    .toggle_liked_track(&track.track_key, &track.track_id, &json)
+                    .unwrap_or(false);
                 if let Some(win) = weak.upgrade() {
                     win.set_is_favorite(is_fav);
+                    sync_user_playlists_to_ui(&win, &state);
                     if is_fav {
                         trigger_fav_burst();
-                        trigger_toast(&win, "Ditambahkan ke Favorit");
+                        trigger_toast(&win, "Ditambahkan ke Lagu yang Disukai");
                     } else {
-                        trigger_toast(&win, "Dihapus dari Favorit");
+                        trigger_toast(&win, "Dihapus dari Lagu yang Disukai");
                     }
+                }
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_play_history_item(move |idx| {
+            let rows = {
+                let st = ctrl.lock().unwrap();
+                st.db.list_play_history(200).unwrap_or_default()
+            };
+            if let Some((_, json, _)) = rows.get(idx as usize)
+                && let Ok(track) = serde_json::from_str::<SourceTrack>(json)
+            {
+                let (resolver, rt, pb_ctrl, cancel) = {
+                    let mut st = ctrl.lock().unwrap();
+                    st.history_recorded_key = None;
+                    if let Some(prev) = st.resolve_cancel.take() {
+                        prev.cancel();
+                    }
+                    let c = CancellationToken::new();
+                    st.resolve_cancel = Some(c.clone());
+                    (
+                        Arc::clone(&st.sources.resolver),
+                        Arc::clone(&st.runtime),
+                        Arc::clone(&st.playback_ctrl),
+                        c,
+                    )
+                };
+                spawn_resolve_and_play(
+                    track,
+                    resolver,
+                    rt,
+                    pb_ctrl,
+                    weak.clone(),
+                    cancel,
+                    Arc::clone(&ctrl),
+                );
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_play_all_history(move || {
+            let tracks: Vec<SourceTrack> = {
+                let st = ctrl.lock().unwrap();
+                st.db
+                    .list_play_history(200)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|(_, json, _)| serde_json::from_str::<SourceTrack>(&json).ok())
+                    .collect()
+            };
+            if let Some(first) = tracks.first().cloned() {
+                let (resolver, rt, pb_ctrl, cancel) = {
+                    let mut st = ctrl.lock().unwrap();
+                    st.history_recorded_key = None;
+                    if let Ok(mut q) = st.playback_ctrl.queue().lock() {
+                        q.clear();
+                        for t in tracks.iter().skip(1) {
+                            q.enqueue(t.clone());
+                        }
+                    }
+                    if let Some(prev) = st.resolve_cancel.take() {
+                        prev.cancel();
+                    }
+                    let c = CancellationToken::new();
+                    st.resolve_cancel = Some(c.clone());
+                    (
+                        Arc::clone(&st.sources.resolver),
+                        Arc::clone(&st.runtime),
+                        Arc::clone(&st.playback_ctrl),
+                        c,
+                    )
+                };
+                if let Some(win) = weak.upgrade() {
+                    sync_queue_to_ui(&win, &ctrl.lock().unwrap());
+                }
+                spawn_resolve_and_play(
+                    first,
+                    resolver,
+                    rt,
+                    pb_ctrl,
+                    weak.clone(),
+                    cancel,
+                    Arc::clone(&ctrl),
+                );
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_delete_history_item(move |id| {
+            let st = ctrl.lock().unwrap();
+            let _ = st.db.delete_play_history_item(i64::from(id));
+            if let Some(win) = weak.upgrade() {
+                sync_history_to_ui(&win, &st);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_clear_all_history(move || {
+            let st = ctrl.lock().unwrap();
+            let _ = st.db.clear_play_history();
+            if let Some(win) = weak.upgrade() {
+                sync_history_to_ui(&win, &st);
+                trigger_toast(&win, "Seluruh riwayat putar dihapus");
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_open_user_playlist(move |pid| {
+            let st = ctrl.lock().unwrap();
+            if let Some(win) = weak.upgrade() {
+                sync_playlist_detail_to_ui(&win, &st, pid);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_create_user_playlist(move |name, desc| {
+            let st = ctrl.lock().unwrap();
+            if !name.trim().is_empty() {
+                let _ = st.db.create_user_playlist(name.as_str(), desc.as_str());
+                if let Some(win) = weak.upgrade() {
+                    sync_user_playlists_to_ui(&win, &st);
+                    trigger_toast(&win, &format!("Playlist '{}' dibuat", name.trim()));
+                }
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_rename_user_playlist(move |pid, new_name| {
+            let st = ctrl.lock().unwrap();
+            if !new_name.trim().is_empty() {
+                let _ = st
+                    .db
+                    .rename_user_playlist(i64::from(pid), new_name.as_str());
+                if let Some(win) = weak.upgrade() {
+                    sync_user_playlists_to_ui(&win, &st);
+                }
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_delete_user_playlist(move |pid| {
+            let st = ctrl.lock().unwrap();
+            let _ = st.db.delete_user_playlist(i64::from(pid));
+            if let Some(win) = weak.upgrade() {
+                win.set_selected_playlist_id(0);
+                sync_user_playlists_to_ui(&win, &st);
+                trigger_toast(&win, "Playlist dihapus");
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_play_user_playlist(move |pid, shuffle| {
+            let mut tracks: Vec<SourceTrack> = {
+                let st = ctrl.lock().unwrap();
+                if pid == -1 {
+                    st.db
+                        .list_liked_tracks()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter_map(|(json, _)| serde_json::from_str::<SourceTrack>(&json).ok())
+                        .collect()
+                } else {
+                    st.db
+                        .get_user_playlist_tracks(i64::from(pid))
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter_map(|(_, json)| serde_json::from_str::<SourceTrack>(&json).ok())
+                        .collect()
+                }
+            };
+            if shuffle && tracks.len() > 1 {
+                tracks.reverse();
+            }
+            if let Some(first) = tracks.first().cloned() {
+                let (resolver, rt, pb_ctrl, cancel) = {
+                    let mut st = ctrl.lock().unwrap();
+                    st.shuffle_enabled = shuffle;
+                    st.history_recorded_key = None;
+                    if let Ok(mut q) = st.playback_ctrl.queue().lock() {
+                        q.clear();
+                        for t in tracks.iter().skip(1) {
+                            q.enqueue(t.clone());
+                        }
+                    }
+                    if let Some(prev) = st.resolve_cancel.take() {
+                        prev.cancel();
+                    }
+                    let c = CancellationToken::new();
+                    st.resolve_cancel = Some(c.clone());
+                    (
+                        Arc::clone(&st.sources.resolver),
+                        Arc::clone(&st.runtime),
+                        Arc::clone(&st.playback_ctrl),
+                        c,
+                    )
+                };
+                if let Some(win) = weak.upgrade() {
+                    win.set_shuffle_enabled(shuffle);
+                    sync_queue_to_ui(&win, &ctrl.lock().unwrap());
+                }
+                spawn_resolve_and_play(
+                    first,
+                    resolver,
+                    rt,
+                    pb_ctrl,
+                    weak.clone(),
+                    cancel,
+                    Arc::clone(&ctrl),
+                );
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_play_user_playlist_track(move |pid, pos| {
+            let tracks: Vec<SourceTrack> = {
+                let st = ctrl.lock().unwrap();
+                if pid == -1 {
+                    st.db
+                        .list_liked_tracks()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter_map(|(json, _)| serde_json::from_str::<SourceTrack>(&json).ok())
+                        .collect()
+                } else {
+                    st.db
+                        .get_user_playlist_tracks(i64::from(pid))
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter_map(|(_, json)| serde_json::from_str::<SourceTrack>(&json).ok())
+                        .collect()
+                }
+            };
+            if let Some(first) = tracks.get(pos as usize).cloned() {
+                let (resolver, rt, pb_ctrl, cancel) = {
+                    let mut st = ctrl.lock().unwrap();
+                    st.history_recorded_key = None;
+                    if let Ok(mut q) = st.playback_ctrl.queue().lock() {
+                        q.clear();
+                        for t in tracks.iter().skip(pos as usize + 1) {
+                            q.enqueue(t.clone());
+                        }
+                    }
+                    if let Some(prev) = st.resolve_cancel.take() {
+                        prev.cancel();
+                    }
+                    let c = CancellationToken::new();
+                    st.resolve_cancel = Some(c.clone());
+                    (
+                        Arc::clone(&st.sources.resolver),
+                        Arc::clone(&st.runtime),
+                        Arc::clone(&st.playback_ctrl),
+                        c,
+                    )
+                };
+                if let Some(win) = weak.upgrade() {
+                    sync_queue_to_ui(&win, &ctrl.lock().unwrap());
+                }
+                spawn_resolve_and_play(
+                    first,
+                    resolver,
+                    rt,
+                    pb_ctrl,
+                    weak.clone(),
+                    cancel,
+                    Arc::clone(&ctrl),
+                );
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_remove_user_playlist_track(move |pid, pos| {
+            let st = ctrl.lock().unwrap();
+            if pid == -1 {
+                let rows = st.db.list_liked_tracks().unwrap_or_default();
+                if let Some((json, _)) = rows.get(pos as usize)
+                    && let Ok(trk) = serde_json::from_str::<SourceTrack>(json)
+                {
+                    let _ = st
+                        .db
+                        .toggle_liked_track(&trk.track_key, &trk.track_id, json);
+                }
+            } else {
+                let _ = st
+                    .db
+                    .remove_track_from_user_playlist(i64::from(pid), i64::from(pos));
+            }
+            if let Some(win) = weak.upgrade() {
+                sync_user_playlists_to_ui(&win, &st);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_move_user_playlist_track(move |pid, from_pos, to_pos| {
+            let st = ctrl.lock().unwrap();
+            let _ = st.db.move_user_playlist_track(
+                i64::from(pid),
+                from_pos.max(0) as usize,
+                to_pos.max(0) as usize,
+            );
+            if let Some(win) = weak.upgrade() {
+                sync_user_playlists_to_ui(&win, &st);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_add_track_to_user_playlist(move |pid, key| {
+            let st = ctrl.lock().unwrap();
+            if let Some(trk) = find_track_by_key(&st, key.as_str()) {
+                let json = serde_json::to_string(&trk).unwrap_or_default();
+                let added = st
+                    .db
+                    .add_track_to_user_playlist(
+                        i64::from(pid),
+                        &trk.track_key,
+                        &trk.track_id,
+                        &json,
+                    )
+                    .unwrap_or(false);
+                if let Some(win) = weak.upgrade() {
+                    sync_user_playlists_to_ui(&win, &st);
+                    if added {
+                        trigger_toast(&win, &format!("Ditambahkan: {}", trk.title));
+                    } else {
+                        trigger_toast(&win, "Lagu sudah ada di playlist ini");
+                    }
+                }
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_queue_add_track(move |key| {
+            let st = ctrl.lock().unwrap();
+            if let Some(trk) = find_track_by_key(&st, key.as_str())
+                && let Ok(mut q) = st.playback_ctrl.queue().lock()
+            {
+                q.enqueue(trk.clone());
+                drop(q);
+                if let Some(win) = weak.upgrade() {
+                    sync_queue_to_ui(&win, &st);
+                    trigger_toast(&win, &format!("Ditambahkan ke antrean: {}", trk.title));
+                }
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_queue_play_next_track(move |key| {
+            let st = ctrl.lock().unwrap();
+            if let Some(trk) = find_track_by_key(&st, key.as_str())
+                && let Ok(mut q) = st.playback_ctrl.queue().lock()
+            {
+                q.insert_after_current(trk.clone());
+                drop(q);
+                if let Some(win) = weak.upgrade() {
+                    sync_queue_to_ui(&win, &st);
+                    trigger_toast(&win, &format!("Diputar berikutnya: {}", trk.title));
+                }
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_export_liked_json(move || {
+            let st = ctrl.lock().unwrap();
+            let rows = st.db.list_liked_tracks().unwrap_or_default();
+            let tracks: Vec<SourceTrack> = rows
+                .into_iter()
+                .filter_map(|(json, _)| serde_json::from_str::<SourceTrack>(&json).ok())
+                .collect();
+            if let Ok(json) = serde_json::to_string_pretty(&tracks) {
+                let out_path = crate::diagnostics::rustcord_log_dir()
+                    .parent()
+                    .map(|p| p.join("liked_tracks_backup.json"))
+                    .unwrap_or_else(|| PathBuf::from("liked_tracks_backup.json"));
+                let _ = std::fs::write(&out_path, json);
+                if let Some(win) = weak.upgrade() {
+                    trigger_toast(&win, &format!("Diekspor ke {}", out_path.display()));
                 }
             }
         });
@@ -5520,6 +6659,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ];
             if yt_auth.snapshot().cookie.is_some() {
                 let mut attempt = 0usize;
+                let mut refreshed_after_401 = false;
                 loop {
                     let client = bitchord_streaming::youtube::InnertubeClient::new(
                         Arc::clone(&proxy_router),
@@ -5538,6 +6678,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 target: "bitchord::youtube",
                                 "Startup YouTube Music session validated"
                             );
+                            if let Ok(Some(new_cookie)) =
+                                client.refresh_rotating_cookies(CancellationToken::new()).await
+                            {
+                                let mut st = ctrl_yt.lock().unwrap();
+                                if let Some(ref mut acct) = st.sources.yt_account {
+                                    acct.session.cookie = Some(new_cookie);
+                                    acct.updated_at_secs = std::time::SystemTime::now()
+                                        .duration_since(std::time::UNIX_EPOCH)
+                                        .map(|d| d.as_secs())
+                                        .unwrap_or(acct.updated_at_secs);
+                                    let acct_clone = acct.clone();
+                                    let _ = st.sources.yt_session_store.save(&acct_clone);
+                                }
+                            }
                             break;
                         }
                         SessionValidationStatus::NetworkError(err) => {
@@ -5556,10 +6710,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                         SessionValidationStatus::ExpiredOrRejected
                         | SessionValidationStatus::MissingSapisid => {
+                            if !refreshed_after_401
+                                && matches!(status, SessionValidationStatus::ExpiredOrRejected)
+                            {
+                                refreshed_after_401 = true;
+                                tracing::info!(
+                                    target: "bitchord::youtube",
+                                    "First 401 on startup; attempting silent rotating cookie refresh before re-validating"
+                                );
+                                if let Ok(Some(new_cookie)) =
+                                    client.refresh_rotating_cookies(CancellationToken::new()).await
+                                {
+                                    let mut st = ctrl_yt.lock().unwrap();
+                                    if let Some(ref mut acct) = st.sources.yt_account {
+                                        acct.session.cookie = Some(new_cookie);
+                                        acct.updated_at_secs = std::time::SystemTime::now()
+                                            .duration_since(std::time::UNIX_EPOCH)
+                                            .map(|d| d.as_secs())
+                                            .unwrap_or(acct.updated_at_secs);
+                                        let acct_clone = acct.clone();
+                                        let _ = st.sources.yt_session_store.save(&acct_clone);
+                                    }
+                                    continue;
+                                }
+                            }
                             tracing::warn!(
                                 target: "bitchord::youtube",
                                 status = ?status,
-                                "YouTube Music session expired or rejected; prompting Hubungkan Ulang"
+                                "YouTube Music session confirmed expired/rejected after refresh; prompting Hubungkan Ulang (persisted file kept)"
                             );
                             let weak_ui = weak_yt.clone();
                             let _ = slint::invoke_from_event_loop(move || {
@@ -5590,6 +6768,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     Arc::clone(&proxy_router),
                     Arc::clone(&yt_auth),
                 );
+                if let Ok(Some(new_cookie)) =
+                    client.refresh_rotating_cookies(CancellationToken::new()).await
+                {
+                    let mut st = ctrl_yt.lock().unwrap();
+                    if let Some(ref mut acct) = st.sources.yt_account {
+                        acct.session.cookie = Some(new_cookie);
+                        acct.updated_at_secs = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_secs())
+                            .unwrap_or(acct.updated_at_secs);
+                        let acct_clone = acct.clone();
+                        let _ = st.sources.yt_session_store.save(&acct_clone);
+                    }
+                }
                 match client.browse_home(CancellationToken::new()).await {
                     Ok(_) => {
                         tracing::debug!(
@@ -5598,10 +6790,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         );
                     }
                     Err(bitchord_streaming::youtube::InnertubeError::Authentication(reason)) => {
+                        // Retry once after refreshing rotating cookies before marking expired
+                        let _ = client.refresh_rotating_cookies(CancellationToken::new()).await;
+                        if client.browse_home(CancellationToken::new()).await.is_ok() {
+                            continue;
+                        }
                         tracing::warn!(
                             target: "bitchord::youtube",
                             reason = %reason,
-                            "YouTube Music keepalive authentication rejected"
+                            "YouTube Music keepalive authentication rejected twice; prompting Hubungkan Ulang"
                         );
                         let weak_ui = weak_yt.clone();
                         let _ = slint::invoke_from_event_loop(move || {
@@ -5652,6 +6849,46 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(win) = weak.upgrade() {
                 sync_discord_settings_to_ui(&win, &state);
                 trigger_toast(&win, "Mencoba menyambungkan ulang Discord...");
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_save_discord_app_id(move |raw_id| {
+            let trimmed = raw_id.trim().to_string();
+            let mut state = ctrl.lock().unwrap();
+            state.settings.integrations.discord_app_id = trimmed.clone();
+            state.discord_rpc.update_config(DiscordPresenceConfig {
+                app_id: trimmed,
+                enabled: state.settings.integrations.discord_rpc_enabled,
+                show_cover: state.settings.integrations.discord_show_cover,
+                hide_when_paused: state.settings.integrations.discord_hide_when_paused,
+                privacy_hide_details: state.settings.integrations.discord_privacy_hide_details,
+            });
+            state.discord_rpc.reconnect();
+            state.persist_settings();
+            let pb_snap = state.playback_ctrl.snapshot();
+            sync_discord_presence(&state, &pb_snap);
+            if let Some(win) = weak.upgrade() {
+                sync_discord_settings_to_ui(&win, &state);
+                trigger_toast(&win, "Application ID Discord disimpan");
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        window.on_open_log_folder(move || {
+            let log_dir = crate::diagnostics::rustcord_log_dir();
+            let _ = std::fs::create_dir_all(&log_dir);
+            #[cfg(target_os = "windows")]
+            {
+                let _ = std::process::Command::new("explorer").arg(&log_dir).spawn();
+            }
+            if let Some(win) = weak.upgrade() {
+                trigger_toast(&win, &format!("Folder log: {}", log_dir.display()));
             }
         });
     }
@@ -6357,5 +7594,33 @@ mod tests {
         // Explicit seek back to 5.20s also updates index to 0
         let explicit_seek_idx = compute_active_lyric_index(&timestamps, idx, 10.20, 5.20, true);
         assert_eq!(explicit_seek_idx, 0);
+    }
+
+    #[test]
+    fn lyrics_arrive_late_mid_song_computes_immediately() {
+        let timestamps = vec![Some(5.0), Some(15.0), Some(30.0), Some(42.0), Some(60.0)];
+        // Lyrics finish loading when playback is already at 43.2s and current_idx is -1.
+        let idx = compute_active_lyric_index(&timestamps, -1, 0.0, 43.2, true);
+        assert_eq!(idx, 3);
+    }
+
+    #[test]
+    fn lyrics_resume_after_pause_and_rapid_track_switch() {
+        let track_a = vec![Some(2.0), Some(10.0), Some(25.0), Some(40.0)];
+        let at_pause = compute_active_lyric_index(&track_a, -1, 0.0, 26.0, true);
+        assert_eq!(at_pause, 2);
+
+        // Resume after pause at 26.3s -> still index 2, then advances to 3 at 40.1s.
+        let resumed = compute_active_lyric_index(&track_a, at_pause, 26.0, 26.3, false);
+        assert_eq!(resumed, 2);
+        let advanced = compute_active_lyric_index(&track_a, resumed, 26.3, 40.1, false);
+        assert_eq!(advanced, 3);
+
+        // Rapid track switch to Track B at 0.3s: explicit_seek_or_track_change=true resets index!
+        let track_b = vec![Some(3.0), Some(8.0), Some(14.0)];
+        let switched = compute_active_lyric_index(&track_b, -1, 0.0, 0.3, true);
+        assert_eq!(switched, -1);
+        let first_line = compute_active_lyric_index(&track_b, switched, 0.3, 3.1, false);
+        assert_eq!(first_line, 0);
     }
 }

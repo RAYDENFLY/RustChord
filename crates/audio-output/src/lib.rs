@@ -13,7 +13,8 @@ pub use backend::{AudioOutputBackend, AudioOutputStream};
 pub use cpal_backend::CpalSharedBackend;
 pub use error::OutputError;
 pub use negotiation::{
-    build_bit_perfect_diagnostics, build_device_capability_report, negotiate_output_format,
+    BitPerfectSelfTestResult, build_bit_perfect_diagnostics, build_device_capability_report,
+    evaluate_bit_perfect_for_source, negotiate_output_format, run_bit_perfect_self_test,
 };
 pub use resampler::PcmResampler;
 pub use ring::{
@@ -21,9 +22,10 @@ pub use ring::{
     fill_i16_output, fill_i32_output, push_pcm_buffer,
 };
 pub use types::{
-    AudioOutputConfig, AudioOutputDevice, BitPerfectDiagnostics, BitPerfectStatus,
+    AudioOutputConfig, AudioOutputDevice, BitPerfectDiagnostics, BitPerfectStatus, BufferPreset,
     DeviceCapabilityReport, DeviceFormatRange, FallbackPolicy, NegotiatedOutputFormat,
     OutputBackendKind, OutputMode, OutputProfile, OutputSampleFormat, OutputStatus,
+    ResamplerPreset,
 };
 
 #[cfg(target_os = "windows")]

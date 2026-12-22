@@ -105,65 +105,90 @@ impl DiscordPresenceManager {
 }
 
 fn effective_app_id(raw: &str) -> &str {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        DEFAULT_DISCORD_APP_ID
-    } else {
-        trimmed
-    }
+    raw.trim()
 }
 
 fn is_valid_app_id(app_id: &str) -> bool {
+    if app_id.is_empty() || app_id == DEFAULT_DISCORD_APP_ID {
+        return false;
+    }
     let len = app_id.len();
     (17..=20).contains(&len) && app_id.bytes().all(|b| b.is_ascii_digit())
 }
 
-fn truncate_discord_field(s: &str, max_chars: usize) -> String {
+fn normalize_discord_text(s: &str, fallback: &str, max_chars: usize) -> String {
     let trimmed = s.trim();
-    if trimmed.chars().count() <= max_chars {
-        trimmed.to_string()
+    let base = if trimmed.is_empty() {
+        fallback
     } else {
-        let mut out: String = trimmed.chars().take(max_chars.saturating_sub(1)).collect();
+        trimmed
+    };
+    let count = base.chars().count();
+    if count < 2 {
+        format!("{base} ·")
+    } else if count <= max_chars {
+        base.to_string()
+    } else {
+        let mut out: String = base.chars().take(max_chars.saturating_sub(1)).collect();
         out.push('…');
         out
     }
 }
 
 #[cfg(target_os = "windows")]
-fn diagnose_discord_pipes() -> &'static str {
+fn list_discord_pipes() -> Vec<String> {
+    let mut pipes = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(r"\\.\pipe\") {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with("discord-ipc-") {
+                pipes.push(format!(r"\\.\pipe\{name}"));
+            }
+        }
+    }
+    pipes.sort();
+    pipes
+}
+
+#[cfg(not(target_os = "windows"))]
+fn list_discord_pipes() -> Vec<String> {
+    Vec::new()
+}
+
+#[cfg(target_os = "windows")]
+fn diagnose_discord_pipes(connect_err: &str) -> String {
+    let pipes = list_discord_pipes();
     let mut saw_permission_denied = false;
-    let mut saw_any_pipe = false;
     for i in 0..10 {
         let path = format!(r"\\.\pipe\discord-ipc-{i}");
+        if !pipes.is_empty() && !pipes.contains(&path) {
+            continue;
+        }
         match std::fs::OpenOptions::new()
             .read(true)
             .write(true)
             .open(&path)
         {
-            Ok(_) => {
-                saw_any_pipe = true;
-                break;
-            }
+            Ok(_) => {}
             Err(err) => {
                 if err.kind() == std::io::ErrorKind::PermissionDenied {
                     saw_permission_denied = true;
-                    saw_any_pipe = true;
                 }
             }
         }
     }
     if saw_permission_denied {
-        "Beda hak akses (jalankan RustCord & Discord di level yang sama)"
-    } else if !saw_any_pipe {
-        "Discord tidak terdeteksi (pastikan Discord desktop berjalan)"
+        "Beda hak akses (jalankan RustCord & Discord dengan level hak akses yang sama)".to_string()
+    } else if pipes.is_empty() {
+        "Discord tidak terdeteksi (pastikan Discord desktop berjalan)".to_string()
     } else {
-        "Gagal terhubung ke pipe IPC Discord"
+        format!("Gagal terhubung ({connect_err})")
     }
 }
 
 #[cfg(not(target_os = "windows"))]
-fn diagnose_discord_pipes() -> &'static str {
-    "Discord tidak terdeteksi"
+fn diagnose_discord_pipes(connect_err: &str) -> String {
+    format!("Discord tidak terdeteksi ({connect_err})")
 }
 
 fn set_status(status: &Arc<Mutex<String>>, msg: &str) {
@@ -237,13 +262,20 @@ fn discord_worker_loop(
             last_reconnect_attempt = Instant::now();
             let app_id = effective_app_id(&cfg.app_id);
             if !is_valid_app_id(app_id) {
-                tracing::warn!(target: "rustcord::discord", app_id = %app_id, "Invalid Discord Application ID");
+                tracing::warn!(target: "rustcord::discord", app_id = %app_id, "Invalid or placeholder Discord Application ID");
                 set_status(
                     &status,
-                    "Application ID tidak valid (harus 17-20 digit angka)",
+                    "Application ID tidak valid (isi ID 17-20 digit di Pengaturan > Umum)",
                 );
                 continue;
             }
+            let detected_pipes = list_discord_pipes();
+            tracing::info!(
+                target: "rustcord::discord",
+                app_id = %app_id,
+                pipes = ?detected_pipes,
+                "Attempting Discord IPC connect"
+            );
             let mut new_client = DiscordIpcClient::new(app_id);
             match new_client.connect() {
                 Ok(()) => {
@@ -255,41 +287,82 @@ fn discord_worker_loop(
                     last_sent = Instant::now() - Duration::from_secs(10);
                 }
                 Err(err) => {
-                    let diag = diagnose_discord_pipes();
-                    tracing::warn!(target: "rustcord::discord", error = %err, diagnosis = %diag, "Discord IPC connect failed");
-                    set_status(&status, diag);
+                    let err_str = err.to_string();
+                    let diag = diagnose_discord_pipes(&err_str);
+                    tracing::warn!(
+                        target: "rustcord::discord",
+                        app_id = %app_id,
+                        pipes = ?detected_pipes,
+                        error = %err_str,
+                        diagnosis = %diag,
+                        "Discord IPC connect failed"
+                    );
+                    set_status(&status, &diag);
                 }
             }
         }
 
         if connected
             && dirty
-            && last_sent.elapsed() >= Duration::from_secs(5)
+            && last_sent.elapsed() >= Duration::from_secs(1)
             && let Some(ref mut c) = client
         {
             let res = match &current_activity {
                 Some(act) if !(cfg.hide_when_paused && !act.is_playing) => {
-                    send_discord_activity(c, &cfg, act)
+                    send_discord_activity_staged(c, &cfg, act)
                 }
-                _ => c
-                    .clear_activity()
-                    .map_err(|e| Box::new(e) as Box<dyn std::error::Error>),
+                _ => c.clear_activity().map_err(|e| e.to_string()),
             };
             match res {
                 Ok(()) => {
                     last_sent = Instant::now();
                     dirty = false;
+                    set_status(&status, "Tersambung");
                 }
                 Err(err) => {
                     tracing::warn!(target: "rustcord::discord", error = %err, "Discord set_activity failed");
-                    let _ = c.close();
-                    client = None;
-                    connected = false;
-                    set_status(&status, "Terputus, mencoba ulang...");
+                    if err.contains("Payload ditolak") {
+                        last_sent = Instant::now();
+                        dirty = false;
+                        set_status(&status, &err);
+                    } else {
+                        let _ = c.close();
+                        client = None;
+                        connected = false;
+                        set_status(&status, "Terputus, mencoba ulang...");
+                    }
                 }
             }
         }
     }
+}
+
+fn send_discord_activity_staged(
+    client: &mut DiscordIpcClient,
+    cfg: &DiscordPresenceConfig,
+    act: &DiscordActivity,
+) -> Result<(), String> {
+    if let Err(err_full) = send_discord_activity_with_opts(client, cfg, act, true, true, true) {
+        tracing::warn!(target: "rustcord::discord", stage = "full", error = %err_full, "Discord payload rejected; retrying without buttons");
+        if let Err(err_no_btn) =
+            send_discord_activity_with_opts(client, cfg, act, true, true, false)
+        {
+            tracing::warn!(target: "rustcord::discord", stage = "no_buttons", error = %err_no_btn, "Discord payload rejected without buttons; retrying without cover");
+            if let Err(err_no_cov) =
+                send_discord_activity_with_opts(client, cfg, act, false, true, false)
+            {
+                tracing::warn!(target: "rustcord::discord", stage = "no_cover", error = %err_no_cov, "Discord payload rejected without cover; retrying minimal");
+                send_discord_activity_with_opts(client, cfg, act, false, false, false)
+                    .map_err(|err_min| format!("Payload ditolak ({err_min})"))?;
+                tracing::info!(target: "rustcord::discord", "Discord accepted minimal payload (cover/timestamps/buttons rejected)");
+                return Ok(());
+            }
+            tracing::info!(target: "rustcord::discord", "Discord accepted payload without cover/buttons");
+            return Ok(());
+        }
+        tracing::info!(target: "rustcord::discord", "Discord accepted payload without buttons");
+    }
+    Ok(())
 }
 
 fn send_discord_activity(
@@ -297,24 +370,36 @@ fn send_discord_activity(
     cfg: &DiscordPresenceConfig,
     act: &DiscordActivity,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    send_discord_activity_with_opts(client, cfg, act, true, true, true)
+        .map_err(|e| std::io::Error::other(e).into())
+}
+
+fn send_discord_activity_with_opts(
+    client: &mut DiscordIpcClient,
+    cfg: &DiscordPresenceConfig,
+    act: &DiscordActivity,
+    include_cover: bool,
+    include_timestamps: bool,
+    include_buttons: bool,
+) -> Result<(), String> {
     let details = if cfg.privacy_hide_details {
         "Listening to music".to_string()
     } else {
-        truncate_discord_field(&act.title, 128)
+        normalize_discord_text(&act.title, "Memutar Musik", 128)
     };
 
     let state = if cfg.privacy_hide_details {
         "RustCord".to_string()
     } else if act.is_playing {
-        truncate_discord_field(&act.artist, 128)
+        normalize_discord_text(&act.artist, "Artis Tidak Diketahui", 128)
     } else {
-        truncate_discord_field(&format!("Dijeda · {}", act.artist), 128)
+        normalize_discord_text(&format!("Dijeda · {}", act.artist), "Dijeda", 128)
     };
 
-    let large_image_url = if cfg.show_cover && !cfg.privacy_hide_details {
+    let large_image_url = if include_cover && cfg.show_cover && !cfg.privacy_hide_details {
         act.artwork_url
             .as_deref()
-            .filter(|u| (u.starts_with("https://") || u.starts_with("http://")) && u.len() <= 256)
+            .filter(|u| u.starts_with("https://") && u.len() <= 256)
     } else {
         None
     };
@@ -323,7 +408,7 @@ fn send_discord_activity(
     let large_text = if cfg.privacy_hide_details || act.album.trim().is_empty() {
         "RustCord".to_string()
     } else {
-        truncate_discord_field(&act.album, 128)
+        normalize_discord_text(&act.album, "RustCord", 128)
     };
 
     let mut payload = Activity::new()
@@ -332,7 +417,8 @@ fn send_discord_activity(
         .state(&state)
         .assets(Assets::new().large_image(large_key).large_text(&large_text));
 
-    if act.is_playing
+    if include_timestamps
+        && act.is_playing
         && let Ok(now_epoch) = SystemTime::now().duration_since(UNIX_EPOCH)
     {
         let start = now_epoch.as_secs().saturating_sub(act.position_secs) as i64;
@@ -344,20 +430,21 @@ fn send_discord_activity(
         payload = payload.timestamps(ts);
     }
 
-    let watch_url = act
-        .video_id
-        .as_deref()
-        .filter(|id| !id.trim().is_empty())
-        .map(|id| format!("https://music.youtube.com/watch?v={id}"));
+    let watch_url = if include_buttons {
+        act.video_id
+            .as_deref()
+            .filter(|id| !id.trim().is_empty())
+            .map(|id| format!("https://music.youtube.com/watch?v={id}"))
+            .filter(|u| u.starts_with("https://") && u.len() <= 512)
+    } else {
+        None
+    };
 
-    if let Some(ref url) = watch_url
-        && url.starts_with("https://")
-    {
+    if let Some(ref url) = watch_url {
         payload = payload.buttons(vec![Button::new("Dengarkan di YouTube Music", url)]);
     }
 
-    client.set_activity(payload)?;
-    Ok(())
+    client.set_activity(payload).map_err(|e| e.to_string())
 }
 
 /// Synchronous wrapper kept for compatibility and unit tests.

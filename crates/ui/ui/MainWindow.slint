@@ -2,12 +2,12 @@ import { ThemeTokens } from "tokens.slint";
 import { VectorIcon, IconPaths } from "icons.slint";
 import { SidePanel, TrackDetailsModel, AudioOutputUiModel, AudioDeviceUiItem, QueueUiItem, AutoplayUiItem, LyricLineUiItem } from "components/SidePanel.slint";
 import { IconSidebar } from "components/IconSidebar.slint";
-import { ContentArea, SearchResultItem, AddonUiItem, EqUiModel, EqBandUiItem, HomeShelfUiItem } from "components/ContentViews.slint";
+import { ContentArea, SearchResultItem, AddonUiItem, EqUiModel, EqBandUiItem, HomeShelfUiItem, EnhancedUiModel, HistoryUiItem, UserPlaylistUiItem, PlaylistTrackUiItem } from "components/ContentViews.slint";
 import { FullscreenPlayerView } from "components/FullscreenPlayerView.slint";
 import { NowPlayingBar } from "components/NowPlayingBar.slint";
 import { MiniPlayerWindow } from "MiniPlayerWindow.slint";
 
-export { ThemeTokens, SearchResultItem, AddonUiItem, HomeShelfUiItem, TrackDetailsModel, AudioOutputUiModel, AudioDeviceUiItem, QueueUiItem, AutoplayUiItem, LyricLineUiItem, EqUiModel, EqBandUiItem, MiniPlayerWindow }
+export { ThemeTokens, SearchResultItem, AddonUiItem, HomeShelfUiItem, TrackDetailsModel, AudioOutputUiModel, AudioDeviceUiItem, QueueUiItem, AutoplayUiItem, LyricLineUiItem, EqUiModel, EqBandUiItem, EnhancedUiModel, HistoryUiItem, UserPlaylistUiItem, PlaylistTrackUiItem, MiniPlayerWindow }
 
 export component MainWindow inherits Window {
     title: "RustCord";
@@ -37,6 +37,7 @@ export component MainWindow inherits Window {
     in-out property <bool> discord-show-cover: true;
     in-out property <bool> discord-hide-when-paused: false;
     in-out property <string> discord-status-text: "Menunggu Discord desktop";
+    in-out property <string> discord-app-id: "";
     in-out property <string> active-panel: "none";
     in-out property <bool> bit-perfect-exclusive: false;
     in-out property <string> settings-path: "%APPDATA%\\BitChord\\settings.toml";
@@ -48,6 +49,20 @@ export component MainWindow inherits Window {
     in-out property <string> yt-proxy-mode: "Inherit";
     in-out property <bool> yt-signed-in: false;
     in-out property <string> yt-account-status: "Belum terhubung (WEB_REMIX anonim)";
+    in-out property <string> yt-account-name: "Belum masuk";
+    in-out property <string> yt-account-email: "";
+    in-out property <image> yt-account-avatar;
+    in-out property <bool> has-yt-account-avatar: false;
+    in-out property <[HistoryUiItem]> history-items;
+    in-out property <[UserPlaylistUiItem]> user-playlists;
+    in-out property <int> selected-playlist-id: 0;
+    in-out property <string> selected-playlist-name: "";
+    in-out property <string> selected-playlist-desc: "";
+    in-out property <bool> selected-playlist-is-system: false;
+    in-out property <[PlaylistTrackUiItem]> selected-playlist-tracks;
+    in-out property <bool> add-to-playlist-modal-open: false;
+    in-out property <string> add-to-playlist-track-key: "";
+    in-out property <string> quick-new-playlist-name: "";
     in-out property <string> addon-url-input: "";
     in-out property <string> addon-status-message: "";
     in-out property <bool> addon-busy: false;
@@ -93,6 +108,7 @@ export component MainWindow inherits Window {
     in-out property <bool> fullscreen-open: false;
     in-out property <float> fullscreen-morph: 0.0;
     in-out property <bool> fullscreen-lyrics-mode: false;
+    in-out property <string> fullscreen-right-tab: "lyrics";
     in-out property <bool> fullscreen-output-popover: false;
     in-out property <float> page-motion: 1.0;
     in-out property <float> page-stagger-ms: 500.0;
@@ -122,6 +138,21 @@ export component MainWindow inherits Window {
     in-out property <string> home-error: "";
     in-out property <EqUiModel> eq;
     in-out property <[EqBandUiItem]> eq-bands;
+    in-out property <EnhancedUiModel> enhanced: {
+        enabled: false,
+        intensity: 0.5,
+        style: "Natural",
+        bass-enhancer: false,
+        clarity-exciter: true,
+        stereo-widener: false,
+        crossfeed: "Mati",
+        dynamic-loudness: false,
+        ab-bypass: false,
+        status-summary: "Enhanced nonaktif · EQ: Flat",
+        mono-drop-db: 0.0,
+        auto-eq-genre: false,
+    };
+    in-out property <bool> quick-audio-popover-open: false;
     in-out property <bool> is-playing: false;
     in-out property <bool> is-resolving: false;
     in-out property <bool> shuffle-enabled: false;
@@ -144,11 +175,13 @@ export component MainWindow inherits Window {
     callback toggle-discord-show-cover();
     callback toggle-discord-hide-when-paused();
     callback reconnect-discord();
+    callback save-discord-app-id(string);
     callback toggle-theme();
     callback toggle-panel(string);
     callback close-panel();
     callback toggle-bit-perfect();
     callback copy-settings-path();
+    callback open-log-folder();
 
     // Source & Addon callbacks
     callback toggle-yt-enabled();
@@ -212,6 +245,31 @@ export component MainWindow inherits Window {
     callback toggle-eq-enabled();
     callback toggle-eq-mode();
     callback cycle-eq-preset();
+    callback select-eq-preset(string);
+    callback convert-eq-to-parametric();
+    callback toggle-auto-eq-genre();
+    callback toggle-enhanced();
+    callback set-enhanced-intensity(float);
+    callback set-enhanced-style(string);
+    callback toggle-enhanced-effect(string);
+    callback cycle-enhanced-crossfeed();
+    callback toggle-ab-compare();
+    callback play-history-item(int);
+    callback play-all-history();
+    callback delete-history-item(int);
+    callback clear-all-history();
+    callback open-user-playlist(int);
+    callback create-user-playlist(string, string);
+    callback rename-user-playlist(int, string);
+    callback delete-user-playlist(int);
+    callback play-user-playlist(int, bool);
+    callback play-user-playlist-track(int, int);
+    callback remove-user-playlist-track(int, int);
+    callback move-user-playlist-track(int, int, int);
+    callback add-track-to-user-playlist(int, string);
+    callback queue-add-track(string);
+    callback queue-play-next-track(string);
+    callback export-liked-json();
     callback reset-eq();
     callback toggle-auto-preamp();
     callback set-preamp-db(float);
@@ -610,6 +668,38 @@ export component MainWindow inherits Window {
                             if !(root.active-route == "settings" && root.search-query == ""): VerticalLayout {
                                 alignment: center;
                                 Rectangle {
+                                    width: 24px;
+                                    height: 24px;
+                                    border-radius: 12px;
+                                    clip: true;
+                                    background: root.yt-signed-in ? ThemeTokens.bg-active-nav : ThemeTokens.glass-bg;
+                                    border-width: 1px;
+                                    border-color: hdr-acc-ta.has-hover ? ThemeTokens.accent : ThemeTokens.glass-border;
+                                    hdr-acc-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.search-query = "";
+                                            root.navigate("settings");
+                                            content-area.settings-tab = "sources";
+                                        }
+                                    }
+                                    if root.has-yt-account-avatar: Image {
+                                        width: 100%; height: 100%;
+                                        source: root.yt-account-avatar;
+                                        image-fit: cover;
+                                    }
+                                    if !root.has-yt-account-avatar: VectorIcon {
+                                        x: 5px; y: 5px;
+                                        icon-size: 14px;
+                                        path-data: IconPaths.artists;
+                                        icon-color: root.yt-signed-in ? ThemeTokens.accent : ThemeTokens.text-secondary;
+                                    }
+                                }
+                            }
+
+                            if !(root.active-route == "settings" && root.search-query == ""): VerticalLayout {
+                                alignment: center;
+                                Rectangle {
                                     width: 34px;
                                     height: 34px;
                                     border-radius: 17px;
@@ -668,6 +758,7 @@ export component MainWindow inherits Window {
                             discord-show-cover: root.discord-show-cover;
                             discord-hide-when-paused: root.discord-hide-when-paused;
                             discord-status-text: root.discord-status-text;
+                            discord-app-id <=> root.discord-app-id;
                             delete-search-history-item(q) => { root.delete-search-history-item(q); }
                             clear-search-history => { root.clear-search-history(); }
                             play-search-played-item(i) => { root.play-search-played-item(i); }
@@ -675,6 +766,8 @@ export component MainWindow inherits Window {
                             toggle-discord-show-cover => { root.toggle-discord-show-cover(); }
                             toggle-discord-hide-when-paused => { root.toggle-discord-hide-when-paused(); }
                             reconnect-discord => { root.reconnect-discord(); }
+                            save-discord-app-id(id) => { root.save-discord-app-id(id); }
+                            open-log-folder => { root.open-log-folder(); }
                         home-subtab <=> root.home-subtab;
                         search-query <=> root.search-query;
                         search-loading: root.search-loading;
@@ -689,6 +782,37 @@ export component MainWindow inherits Window {
                         yt-proxy-mode: root.yt-proxy-mode;
                         yt-signed-in: root.yt-signed-in;
                         yt-account-status: root.yt-account-status;
+                        yt-account-name: root.yt-account-name;
+                        yt-account-email: root.yt-account-email;
+                        yt-account-avatar: root.yt-account-avatar;
+                        has-yt-account-avatar: root.has-yt-account-avatar;
+                        history-items: root.history-items;
+                        user-playlists: root.user-playlists;
+                        selected-playlist-id: root.selected-playlist-id;
+                        selected-playlist-name: root.selected-playlist-name;
+                        selected-playlist-desc: root.selected-playlist-desc;
+                        selected-playlist-is-system: root.selected-playlist-is-system;
+                        selected-playlist-tracks: root.selected-playlist-tracks;
+                        play-history-item(i) => { root.play-history-item(i); }
+                        play-all-history => { root.play-all-history(); }
+                        delete-history-item(id) => { root.delete-history-item(id); }
+                        clear-all-history => { root.clear-all-history(); }
+                        open-user-playlist(id) => { root.open-user-playlist(id); }
+                        create-user-playlist(n, d) => { root.create-user-playlist(n, d); }
+                        rename-user-playlist(id, n) => { root.rename-user-playlist(id, n); }
+                        delete-user-playlist(id) => { root.delete-user-playlist(id); }
+                        play-user-playlist(id, sh) => { root.play-user-playlist(id, sh); }
+                        play-user-playlist-track(pid, pos) => { root.play-user-playlist-track(pid, pos); }
+                        remove-user-playlist-track(pid, pos) => { root.remove-user-playlist-track(pid, pos); }
+                        move-user-playlist-track(pid, f, t) => { root.move-user-playlist-track(pid, f, t); }
+                        open-add-to-playlist(k) => {
+                            root.add-to-playlist-track-key = k;
+                            root.quick-new-playlist-name = "";
+                            root.add-to-playlist-modal-open = true;
+                        }
+                        queue-add-track(k) => { root.queue-add-track(k); }
+                        queue-play-next-track(k) => { root.queue-play-next-track(k); }
+                        export-liked-json => { root.export-liked-json(); }
                         addon-url-input <=> root.addon-url-input;
                         addon-status-message: root.addon-status-message;
                         addon-busy: root.addon-busy;
@@ -777,6 +901,16 @@ export component MainWindow inherits Window {
                         toggle-eq-enabled => { root.toggle-eq-enabled(); }
                         toggle-eq-mode => { root.toggle-eq-mode(); }
                         cycle-eq-preset => { root.cycle-eq-preset(); }
+                        select-eq-preset(p) => { root.select-eq-preset(p); }
+                        convert-eq-to-parametric => { root.convert-eq-to-parametric(); }
+                        toggle-auto-eq-genre => { root.toggle-auto-eq-genre(); }
+                        enhanced: root.enhanced;
+                        toggle-enhanced => { root.toggle-enhanced(); }
+                        set-enhanced-intensity(v) => { root.set-enhanced-intensity(v); }
+                        set-enhanced-style(s) => { root.set-enhanced-style(s); }
+                        toggle-enhanced-effect(e) => { root.toggle-enhanced-effect(e); }
+                        cycle-enhanced-crossfeed => { root.cycle-enhanced-crossfeed(); }
+                        toggle-ab-compare => { root.toggle-ab-compare(); }
                         reset-eq => { root.reset-eq(); }
                         toggle-auto-preamp => { root.toggle-auto-preamp(); }
                         set-preamp-db(db) => { root.set-preamp-db(db); }
@@ -811,6 +945,7 @@ export component MainWindow inherits Window {
                                 playback-status: root.playback-status;
                                 track-details: root.track-details;
                                 audio-output: root.audio-output;
+                        enhanced: root.enhanced;
                                 audio-devices: root.audio-devices;
                                 queue-items: root.queue-items;
                                 autoplay-enabled: root.autoplay-enabled;
@@ -840,6 +975,7 @@ export component MainWindow inherits Window {
                                 remove-autoplay-item(idx) => { root.remove-autoplay-item(idx); }
                                 refresh-autoplay => { root.refresh-autoplay(); }
                                 toggle-autoplay => { root.toggle-autoplay(); }
+                                reconnect-yt => { root.connect-yt-account(); }
                                 open-equalizer => { root.navigate("equalizer"); }
                                 seek-lyric(s) => { root.seek-lyric(s); }
                                 refresh-lyrics(t, a) => { root.refresh-lyrics(t, a); }
@@ -873,6 +1009,7 @@ export component MainWindow inherits Window {
                         playback-status: root.playback-status;
                         track-details: root.track-details;
                         audio-output: root.audio-output;
+                        enhanced: root.enhanced;
                         audio-devices: root.audio-devices;
                         queue-items: root.queue-items;
                         autoplay-enabled: root.autoplay-enabled;
@@ -902,6 +1039,7 @@ export component MainWindow inherits Window {
                         remove-autoplay-item(idx) => { root.remove-autoplay-item(idx); }
                         refresh-autoplay => { root.refresh-autoplay(); }
                         toggle-autoplay => { root.toggle-autoplay(); }
+                        reconnect-yt => { root.connect-yt-account(); }
                         open-equalizer => { root.navigate("equalizer"); }
                         seek-lyric(s) => { root.seek-lyric(s); }
                         refresh-lyrics(t, a) => { root.refresh-lyrics(t, a); }
@@ -947,6 +1085,7 @@ export component MainWindow inherits Window {
                         toggle-favorite => { root.toggle-favorite(); }
                         open-mini-player => { root.open-mini-player(); }
                         toggle-fullscreen => { root.toggle-fullscreen(); }
+                        toggle-quick-audio-popover => { root.quick-audio-popover-open = !root.quick-audio-popover-open; }
                     }
                 }
             }
@@ -1023,6 +1162,25 @@ export component MainWindow inherits Window {
             lyrics-instrumental: root.lyrics-instrumental;
             lyrics-source-name: root.lyrics-source-name;
             lyrics-status: root.lyrics-status;
+            queue-items: root.queue-items;
+            autoplay-items: root.autoplay-items;
+            autoplay-seed-title: root.autoplay-seed-title;
+            autoplay-enabled: root.autoplay-enabled;
+            autoplay-loading: root.autoplay-loading;
+            autoplay-error: root.autoplay-error;
+            bit-perfect-exclusive: root.bit-perfect-exclusive;
+            right-tab <=> root.fullscreen-right-tab;
+            set-right-tab(t) => { root.fullscreen-right-tab = t; }
+            play-queue-index(i) => { root.select-queue-item(i); }
+            remove-queue-index(i) => { root.remove-manual-queue-item(i); }
+            move-manual-queue-item(i, d) => { root.move-manual-queue-item(i, d); }
+            play-autoplay-index(i) => { root.play-autoplay-item(i); }
+            autoplay-play-next(i) => { root.autoplay-play-next(i); }
+            autoplay-add-to-queue(i) => { root.autoplay-add-to-queue(i); }
+            remove-autoplay-item(i) => { root.remove-autoplay-item(i); }
+            toggle-autoplay => { root.toggle-autoplay(); }
+            retry-autoplay => { root.refresh-autoplay(); }
+            reconnect-yt => { root.connect-yt-account(); }
             set-lyrics-font-size(d) => { root.set-lyrics-font-size(d); }
             lyrics-mode <=> root.fullscreen-lyrics-mode;
             close-fullscreen => {
@@ -1042,6 +1200,227 @@ export component MainWindow inherits Window {
             toggle-mute => { root.toggle-mute(); }
             select-audio-device(id) => { root.select-audio-device(id); }
             refresh-audio-devices => { root.refresh-audio-devices(); }
+            toggle-quick-audio-popover => { root.quick-audio-popover-open = !root.quick-audio-popover-open; }
+        }
+
+        // Quick Audio Effects & EQ Popover (from Mini Player or Fullscreen)
+        if root.quick-audio-popover-open: TouchArea {
+            width: 100%; height: 100%;
+            clicked => { root.quick-audio-popover-open = false; }
+        }
+        if root.quick-audio-popover-open: Rectangle {
+            x: max(16px, parent.width - 360px - 24px);
+            y: max(50px, parent.height - 400px - 96px);
+            width: 344px;
+            height: qa-col.preferred-height + 24px;
+            border-radius: ThemeTokens.radius-lg;
+            background: #14090CF0;
+            border-width: 1px;
+            border-color: ThemeTokens.glass-border-hover;
+            drop-shadow-blur: 28px;
+            drop-shadow-color: ThemeTokens.glass-shadow-dock;
+            TouchArea {}
+            qa-col := VerticalLayout {
+                padding: 14px;
+                spacing: 10px;
+                HorizontalLayout {
+                    Text {
+                        horizontal-stretch: 1;
+                        text: "Efek Audio & Preset EQ";
+                        font-size: 13px; font-weight: 700; color: ThemeTokens.text-primary;
+                        vertical-alignment: center;
+                    }
+                    Rectangle {
+                        width: 24px; height: 24px; border-radius: 12px;
+                        background: qa-cls.has-hover ? ThemeTokens.glass-bg-elevated : transparent;
+                        qa-cls := TouchArea { mouse-cursor: pointer; clicked => { root.quick-audio-popover-open = false; } }
+                        Text { width: 100%; height: 100%; text: "✕"; font-size: 11px; color: ThemeTokens.text-secondary; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Rectangle {
+                        horizontal-stretch: 1; height: 30px; border-radius: 15px;
+                        background: (root.enhanced.enabled && !root.bit-perfect-exclusive) ? ThemeTokens.bg-active-nav : ThemeTokens.glass-bg;
+                        border-width: 1px;
+                        border-color: (root.enhanced.enabled && !root.bit-perfect-exclusive) ? ThemeTokens.accent : ThemeTokens.glass-border;
+                        qa-enh-ta := TouchArea { mouse-cursor: pointer; clicked => { root.toggle-enhanced(); } }
+                        Text { width: 100%; height: 100%; text: (root.enhanced.enabled && !root.bit-perfect-exclusive) ? "Enhanced: Aktif" : "Enhanced: Mati"; font-size: 11px; font-weight: 600; color: ThemeTokens.text-primary; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                    Rectangle {
+                        width: 110px; height: 30px; border-radius: 15px;
+                        background: root.enhanced.ab-bypass ? ThemeTokens.bg-active-nav : ThemeTokens.glass-bg;
+                        border-width: 1px;
+                        border-color: root.enhanced.ab-bypass ? ThemeTokens.accent : ThemeTokens.glass-border;
+                        qa-ab-ta := TouchArea { mouse-cursor: pointer; clicked => { root.toggle-ab-compare(); } }
+                        Text { width: 100%; height: 100%; text: root.enhanced.ab-bypass ? "A/B: Asli" : "A/B: Enhanced"; font-size: 11px; font-weight: 600; color: ThemeTokens.text-primary; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    for st_name in ["Natural", "Hangat", "Jernih", "Bertenaga"]: Rectangle {
+                        horizontal-stretch: 1; height: 26px; border-radius: 13px;
+                        background: root.enhanced.style == st_name ? ThemeTokens.bg-active-nav : ThemeTokens.glass-bg;
+                        border-width: 1px;
+                        border-color: root.enhanced.style == st_name ? ThemeTokens.accent : ThemeTokens.glass-border;
+                        qa-st-ta := TouchArea { mouse-cursor: pointer; clicked => { root.set-enhanced-style(st_name); } }
+                        Text { width: 100%; height: 100%; text: st_name; font-size: 10px; font-weight: 600; color: root.enhanced.style == st_name ? ThemeTokens.accent : ThemeTokens.text-primary; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+                Text {
+                    text: "Preset EQ: " + root.eq.preset;
+                    font-size: 11px; font-weight: 600; color: ThemeTokens.text-secondary;
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    for p in ["Flat", "Bass Halus", "Bass Kuat", "Vokal", "Pop", "Rock"]: Rectangle {
+                        horizontal-stretch: 1; height: 24px; border-radius: 12px;
+                        background: root.eq.preset == p ? ThemeTokens.bg-active-nav : ThemeTokens.glass-bg;
+                        border-width: 1px;
+                        border-color: root.eq.preset == p ? ThemeTokens.accent : ThemeTokens.glass-border;
+                        qa-p1-ta := TouchArea { mouse-cursor: pointer; clicked => { root.select-eq-preset(p); } }
+                        Text { width: 100%; height: 100%; text: p; font-size: 9px; font-weight: 600; color: root.eq.preset == p ? ThemeTokens.accent : ThemeTokens.text-primary; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    for p in ["Hip-Hop / R&B", "Elektronik / EDM", "Akustik", "Jazz", "Klasik", "Podcast / Suara"]: Rectangle {
+                        horizontal-stretch: 1; height: 24px; border-radius: 12px;
+                        background: root.eq.preset == p ? ThemeTokens.bg-active-nav : ThemeTokens.glass-bg;
+                        border-width: 1px;
+                        border-color: root.eq.preset == p ? ThemeTokens.accent : ThemeTokens.glass-border;
+                        qa-p2-ta := TouchArea { mouse-cursor: pointer; clicked => { root.select-eq-preset(p); } }
+                        Text { width: 100%; height: 100%; text: p; font-size: 9px; font-weight: 600; color: root.eq.preset == p ? ThemeTokens.accent : ThemeTokens.text-primary; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+                    }
+                }
+                Text {
+                    text: root.bit-perfect-exclusive
+                        ? "Nonaktif saat Bit-perfect aktif"
+                        : root.enhanced.status-summary;
+                    font-size: 10px; color: ThemeTokens.text-tertiary; wrap: word-wrap;
+                }
+                Rectangle {
+                    height: 30px;
+                    border-radius: 15px;
+                    background: qa-ed-ta.has-hover ? ThemeTokens.glass-bg-elevated : ThemeTokens.glass-bg;
+                    border-width: 1px;
+                    border-color: ThemeTokens.glass-border;
+                    qa-ed-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.quick-audio-popover-open = false;
+                            root.navigate("equalizer");
+                        }
+                    }
+                    Text {
+                        width: 100%; height: 100%;
+                        text: "Buka editor lengkap";
+                        font-size: 11px; font-weight: 600;
+                        color: ThemeTokens.text-primary;
+                        horizontal-alignment: center; vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        // Track Action / "Tambah ke playlist" Modal Popover
+        if root.add-to-playlist-modal-open: TouchArea {
+            width: 100%; height: 100%;
+            clicked => { root.add-to-playlist-modal-open = false; }
+        }
+        if root.add-to-playlist-modal-open: Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 340px;
+            height: min(460px, ap-col.preferred-height + 28px);
+            border-radius: ThemeTokens.radius-lg;
+            background: #14090CF2;
+            border-width: 1px;
+            border-color: ThemeTokens.glass-border-hover;
+            drop-shadow-blur: 28px;
+            drop-shadow-color: ThemeTokens.glass-shadow-dock;
+            TouchArea {}
+            ap-col := VerticalLayout {
+                padding: 14px;
+                spacing: 8px;
+                HorizontalLayout {
+                    Text { horizontal-stretch: 1; text: "Opsi Lagu & Playlist"; font-size: 13px; font-weight: 700; color: ThemeTokens.text-primary; vertical-alignment: center; }
+                    Rectangle {
+                        width: 24px; height: 24px; border-radius: 12px;
+                        background: apm-cls.has-hover ? ThemeTokens.glass-bg-elevated : transparent;
+                        apm-cls := TouchArea { mouse-cursor: pointer; clicked => { root.add-to-playlist-modal-open = false; } }
+                        Text { width: 100%; height: 100%; text: "✕"; font-size: 11px; color: ThemeTokens.text-secondary; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Rectangle {
+                        horizontal-stretch: 1; height: 30px; border-radius: 15px;
+                        background: ThemeTokens.glass-bg-elevated; border-width: 1px; border-color: ThemeTokens.glass-border;
+                        qpn-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.queue-play-next-track(root.add-to-playlist-track-key);
+                                root.add-to-playlist-modal-open = false;
+                            }
+                        }
+                        Text { width: 100%; height: 100%; text: "Putar berikutnya"; font-size: 11px; font-weight: 600; color: ThemeTokens.text-primary; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1; height: 30px; border-radius: 15px;
+                        background: ThemeTokens.glass-bg-elevated; border-width: 1px; border-color: ThemeTokens.glass-border;
+                        qaq-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.queue-add-track(root.add-to-playlist-track-key);
+                                root.add-to-playlist-modal-open = false;
+                            }
+                        }
+                        Text { width: 100%; height: 100%; text: "Tambah ke antrean"; font-size: 11px; font-weight: 600; color: ThemeTokens.text-primary; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+                Rectangle { height: 1px; background: ThemeTokens.glass-border; }
+                Text { text: "TAMBAH KE PLAYLIST"; font-size: 10px; font-weight: 700; color: ThemeTokens.text-tertiary; }
+                for pl in root.user-playlists: Rectangle {
+                    visible: !pl.is-system;
+                    height: !pl.is-system ? 34px : 0px;
+                    border-radius: ThemeTokens.radius-sm;
+                    background: plp-ta.has-hover ? ThemeTokens.glass-bg-elevated : ThemeTokens.glass-bg;
+                    plp-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.add-track-to-user-playlist(pl.id, root.add-to-playlist-track-key);
+                            root.add-to-playlist-modal-open = false;
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-left: 10px; padding-right: 10px;
+                        Text { horizontal-stretch: 1; text: pl.name; font-size: 12px; font-weight: 500; color: ThemeTokens.text-primary; vertical-alignment: center; overflow: elide; }
+                        Text { text: pl.track-count + " lagu"; font-size: 10px; color: ThemeTokens.text-tertiary; vertical-alignment: center; }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    Rectangle {
+                        horizontal-stretch: 1; height: 30px; border-radius: ThemeTokens.radius-sm; background: ThemeTokens.bg-input;
+                        TextInput { x: 8px; width: parent.width - 16px; height: 100%; text <=> root.quick-new-playlist-name; font-size: 11px; color: ThemeTokens.text-primary; vertical-alignment: center; }
+                        if root.quick-new-playlist-name == "": Text { x: 8px; height: 100%; text: "Playlist baru..."; font-size: 11px; color: ThemeTokens.text-tertiary; vertical-alignment: center; }
+                    }
+                    Rectangle {
+                        width: 66px; height: 30px; border-radius: 15px; background: ThemeTokens.accent;
+                        qnp-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                if (root.quick-new-playlist-name != "") {
+                                    root.create-user-playlist(root.quick-new-playlist-name, "");
+                                    root.quick-new-playlist-name = "";
+                                }
+                            }
+                        }
+                        Text { width: 100%; height: 100%; text: "Buat"; font-size: 11px; font-weight: 600; color: #FFFFFF; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+            }
         }
 
         // Shared-Element Cover Proxy flying between Mini Player artwork and Fullscreen cover

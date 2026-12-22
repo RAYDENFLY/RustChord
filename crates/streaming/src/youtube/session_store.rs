@@ -47,6 +47,8 @@ pub const GOOGLE_YTM_LOGIN_URL: &str = "https://accounts.google.com/ServiceLogin
 pub struct StoredYoutubeAccount {
     pub account_id: String,
     pub channel_name: Option<String>,
+    pub account_email: Option<String>,
+    pub avatar_url: Option<String>,
     pub is_brand_account: bool,
     pub session: InnertubeSession,
     pub updated_at_secs: u64,
@@ -90,10 +92,20 @@ struct RawYtcfgProbe {
     channel_name: Option<String>,
 }
 
+fn default_session_data_version() -> u32 {
+    1
+}
+
 #[derive(Serialize, Deserialize)]
 struct PersistedSessionBlob {
+    #[serde(default = "default_session_data_version")]
+    data_version: u32,
     account_id: String,
     channel_name: Option<String>,
+    #[serde(default)]
+    account_email: Option<String>,
+    #[serde(default)]
+    avatar_url: Option<String>,
     is_brand_account: bool,
     cookie: String,
     data_sync_id: Option<String>,
@@ -168,6 +180,8 @@ pub fn parse_ytcfg_probe_json(
     Ok(StoredYoutubeAccount {
         account_id,
         channel_name,
+        account_email: None,
+        avatar_url: None,
         is_brand_account,
         session: InnertubeSession {
             cookie: Some(cookie_header.trim().to_string()),
@@ -197,7 +211,17 @@ impl YoutubeSessionStore {
         let base = std::env::var_os("APPDATA")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("."));
-        base.join("BitChord").join("youtube_session.dpapi")
+        let target = base.join("RustCord").join("youtube_session.dpapi");
+        if !target.exists() {
+            let legacy = base.join("BitChord").join("youtube_session.dpapi");
+            if legacy.is_file() {
+                if let Some(parent) = target.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let _ = std::fs::copy(&legacy, &target);
+            }
+        }
+        target
     }
 
     pub fn path(&self) -> &Path {
@@ -213,8 +237,11 @@ impl YoutubeSessionStore {
             .ok_or_else(|| "Cannot save YouTube session without SAPISID cookie".to_string())?;
 
         let blob = PersistedSessionBlob {
+            data_version: 1,
             account_id: account.account_id.clone(),
             channel_name: account.channel_name.clone(),
+            account_email: account.account_email.clone(),
+            avatar_url: account.avatar_url.clone(),
             is_brand_account: account.is_brand_account,
             cookie: cookie.to_string(),
             data_sync_id: account.session.data_sync_id.clone(),
@@ -235,6 +262,8 @@ impl YoutubeSessionStore {
         Some(StoredYoutubeAccount {
             account_id: blob.account_id,
             channel_name: blob.channel_name,
+            account_email: blob.account_email,
+            avatar_url: blob.avatar_url,
             is_brand_account: blob.is_brand_account,
             session: InnertubeSession {
                 cookie: Some(blob.cookie),
@@ -320,24 +349,30 @@ fn save_dpapi_blob(path: &Path, blob: &PersistedSessionBlob) -> Result<(), Strin
 }
 
 #[cfg(target_os = "windows")]
-fn load_dpapi_blob(path: &Path) -> Option<PersistedSessionBlob> {
+fn try_unprotect_dpapi(encrypted: &[u8], entropy: Option<&[u8]>) -> Option<PersistedSessionBlob> {
     use std::ffi::c_void;
     use windows::Win32::Foundation::LocalFree;
     use windows::Win32::Security::Cryptography::{
         CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptUnprotectData,
     };
 
-    let encrypted = std::fs::read(path).ok()?;
     let in_blob = CRYPT_INTEGER_BLOB {
         cbData: encrypted.len() as u32,
         pbData: encrypted.as_ptr() as *mut u8,
     };
+    let mut entropy_blob = entropy.map(|e| CRYPT_INTEGER_BLOB {
+        cbData: e.len() as u32,
+        pbData: e.as_ptr() as *mut u8,
+    });
+    let entropy_ptr = entropy_blob
+        .as_mut()
+        .map_or(std::ptr::null_mut(), |b| b as *mut CRYPT_INTEGER_BLOB);
     let mut out_blob = CRYPT_INTEGER_BLOB::default();
     let ok = unsafe {
         CryptUnprotectData(
             &in_blob,
             None,
-            None,
+            Some(entropy_ptr),
             None,
             None,
             CRYPTPROTECT_UI_FORBIDDEN,
@@ -355,6 +390,26 @@ fn load_dpapi_blob(path: &Path) -> Option<PersistedSessionBlob> {
         )));
     }
     serde_json::from_slice(&decrypted).ok()
+}
+
+#[cfg(target_os = "windows")]
+fn load_dpapi_blob(path: &Path) -> Option<PersistedSessionBlob> {
+    let encrypted = std::fs::read(path).ok()?;
+    // Try primary (constant no-entropy) first, then legacy entropy fallbacks; never delete file on failure.
+    if let Some(blob) = try_unprotect_dpapi(&encrypted, None) {
+        return Some(blob);
+    }
+    for legacy_entropy in [b"RustCord".as_slice(), b"BitChord".as_slice()] {
+        if let Some(blob) = try_unprotect_dpapi(&encrypted, Some(legacy_entropy)) {
+            return Some(blob);
+        }
+    }
+    tracing::warn!(
+        target: "bitchord::youtube",
+        ?path,
+        "DPAPI decryption failed for persisted session; keeping file intact"
+    );
+    None
 }
 
 #[cfg(not(target_os = "windows"))]

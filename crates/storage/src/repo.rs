@@ -672,6 +672,325 @@ impl LibraryDatabase {
         raw.map(|s| serde_json::from_str(&s).map_err(StorageError::from))
             .transpose()
     }
+
+    // ---------------------------------------------------------------------
+    // Play History (all sources: YouTube Music, Addons, Local)
+    // ---------------------------------------------------------------------
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_play_history(
+        &self,
+        track_key: &str,
+        track_id: &str,
+        title: &str,
+        artist: &str,
+        album: &str,
+        duration_secs: Option<u32>,
+        artwork_url: Option<&str>,
+        source_kind: &str,
+        track_json: &str,
+    ) -> Result<(), StorageError> {
+        let now = now_secs();
+        let conn = self.lock()?;
+        // If same track was played within 30 minutes (1800s), update its timestamp instead of duplicating.
+        let recent_id: Option<i64> = conn
+            .query_row(
+                "SELECT id FROM play_history_entries
+                 WHERE (track_key = ?1 OR (track_id != '' AND track_id = ?2))
+                   AND played_at_secs >= ?3
+                 ORDER BY played_at_secs DESC LIMIT 1",
+                params![track_key, track_id, now - 1800],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(id) = recent_id {
+            conn.execute(
+                "UPDATE play_history_entries SET played_at_secs = ?1, track_json = ?2 WHERE id = ?3",
+                params![now, track_json, id],
+            )?;
+        } else {
+            conn.execute(
+                "INSERT INTO play_history_entries
+                    (track_key, track_id, title, artist, album, duration_secs, artwork_url, source_kind, track_json, played_at_secs)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![
+                    track_key,
+                    track_id,
+                    title,
+                    artist,
+                    album,
+                    duration_secs.map(i64::from),
+                    artwork_url,
+                    source_kind,
+                    track_json,
+                    now
+                ],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn list_play_history(&self, limit: usize) -> Result<Vec<(i64, String, i64)>, StorageError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, track_json, played_at_secs FROM play_history_entries
+             ORDER BY played_at_secs DESC, id DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit as i64], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn delete_play_history_item(&self, id: i64) -> Result<(), StorageError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "DELETE FROM play_history_entries WHERE id = ?1",
+            params![id],
+        )?;
+        Ok(())
+    }
+
+    pub fn clear_play_history(&self) -> Result<(), StorageError> {
+        let conn = self.lock()?;
+        conn.execute("DELETE FROM play_history_entries", [])?;
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------------
+    // Local Liked Tracks ("Lagu yang Disukai")
+    // ---------------------------------------------------------------------
+
+    pub fn toggle_liked_track(
+        &self,
+        track_key: &str,
+        track_id: &str,
+        track_json: &str,
+    ) -> Result<bool, StorageError> {
+        let conn = self.lock()?;
+        let existing: Option<String> = conn
+            .query_row(
+                "SELECT track_key FROM liked_tracks
+                 WHERE track_key = ?1 OR (track_id != '' AND track_id = ?2)
+                 LIMIT 1",
+                params![track_key, track_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(key) = existing {
+            conn.execute(
+                "DELETE FROM liked_tracks WHERE track_key = ?1",
+                params![key],
+            )?;
+            Ok(false)
+        } else {
+            conn.execute(
+                "INSERT INTO liked_tracks(track_key, track_id, track_json, liked_at_secs)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![track_key, track_id, track_json, now_secs()],
+            )?;
+            Ok(true)
+        }
+    }
+
+    pub fn is_track_liked(&self, track_key: &str, track_id: &str) -> Result<bool, StorageError> {
+        let conn = self.lock()?;
+        let found: Option<i64> = conn
+            .query_row(
+                "SELECT 1 FROM liked_tracks
+                 WHERE track_key = ?1 OR (track_id != '' AND track_id = ?2)
+                 LIMIT 1",
+                params![track_key, track_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(found.is_some())
+    }
+
+    pub fn list_liked_tracks(&self) -> Result<Vec<(String, i64)>, StorageError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT track_json, liked_at_secs FROM liked_tracks ORDER BY liked_at_secs DESC",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    // ---------------------------------------------------------------------
+    // User Playlists (local, source-independent)
+    // ---------------------------------------------------------------------
+
+    pub fn create_user_playlist(&self, name: &str, description: &str) -> Result<i64, StorageError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO user_playlists(name, description, created_at_secs) VALUES (?1, ?2, ?3)",
+            params![name.trim(), description.trim(), now_secs()],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn rename_user_playlist(
+        &self,
+        playlist_id: i64,
+        new_name: &str,
+    ) -> Result<(), StorageError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "UPDATE user_playlists SET name = ?1 WHERE id = ?2",
+            params![new_name.trim(), playlist_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_user_playlist(&self, playlist_id: i64) -> Result<(), StorageError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "DELETE FROM user_playlists WHERE id = ?1",
+            params![playlist_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_user_playlists(&self) -> Result<Vec<(i64, String, String, i64)>, StorageError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT p.id, p.name, p.description, COUNT(pi.track_key) AS cnt
+             FROM user_playlists p
+             LEFT JOIN user_playlist_items pi ON pi.playlist_id = p.id
+             GROUP BY p.id
+             ORDER BY p.created_at_secs DESC, p.id DESC",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    /// Returns `Ok(true)` if inserted, `Ok(false)` if duplicate already exists in playlist.
+    pub fn add_track_to_user_playlist(
+        &self,
+        playlist_id: i64,
+        track_key: &str,
+        track_id: &str,
+        track_json: &str,
+    ) -> Result<bool, StorageError> {
+        let conn = self.lock()?;
+        let dup: Option<i64> = conn
+            .query_row(
+                "SELECT 1 FROM user_playlist_items
+                 WHERE playlist_id = ?1 AND (track_key = ?2 OR (track_id != '' AND track_id = ?3))
+                 LIMIT 1",
+                params![playlist_id, track_key, track_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if dup.is_some() {
+            return Ok(false);
+        }
+        let next_pos: i64 = conn.query_row(
+            "SELECT COALESCE(MAX(position) + 1, 0) FROM user_playlist_items WHERE playlist_id = ?1",
+            params![playlist_id],
+            |r| r.get(0),
+        )?;
+        conn.execute(
+            "INSERT INTO user_playlist_items(playlist_id, position, track_key, track_id, track_json, added_at_secs)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![playlist_id, next_pos, track_key, track_id, track_json, now_secs()],
+        )?;
+        Ok(true)
+    }
+
+    pub fn remove_track_from_user_playlist(
+        &self,
+        playlist_id: i64,
+        position: i64,
+    ) -> Result<(), StorageError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "DELETE FROM user_playlist_items WHERE playlist_id = ?1 AND position = ?2",
+            params![playlist_id, position],
+        )?;
+        // Re-compact positions sequentially
+        let mut stmt = conn.prepare(
+            "SELECT position FROM user_playlist_items WHERE playlist_id = ?1 ORDER BY position ASC",
+        )?;
+        let positions: Vec<i64> = stmt
+            .query_map(params![playlist_id], |r| r.get(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+        for (idx, old_pos) in positions.into_iter().enumerate() {
+            if old_pos != idx as i64 {
+                conn.execute(
+                    "UPDATE user_playlist_items SET position = ?1 WHERE playlist_id = ?2 AND position = ?3",
+                    params![idx as i64, playlist_id, old_pos],
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn move_user_playlist_track(
+        &self,
+        playlist_id: i64,
+        from_pos: usize,
+        to_pos: usize,
+    ) -> Result<(), StorageError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT track_key, track_id, track_json, added_at_secs
+             FROM user_playlist_items WHERE playlist_id = ?1 ORDER BY position ASC",
+        )?;
+        let mut items: Vec<(String, String, String, i64)> = stmt
+            .query_map(params![playlist_id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(stmt);
+        if from_pos >= items.len() || to_pos >= items.len() || from_pos == to_pos {
+            return Ok(());
+        }
+        let moved = items.remove(from_pos);
+        items.insert(to_pos, moved);
+        conn.execute(
+            "DELETE FROM user_playlist_items WHERE playlist_id = ?1",
+            params![playlist_id],
+        )?;
+        for (idx, (tk, tid, tj, at)) in items.into_iter().enumerate() {
+            conn.execute(
+                "INSERT INTO user_playlist_items(playlist_id, position, track_key, track_id, track_json, added_at_secs)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![playlist_id, idx as i64, tk, tid, tj, at],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn get_user_playlist_tracks(
+        &self,
+        playlist_id: i64,
+    ) -> Result<Vec<(i64, String)>, StorageError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT position, track_json FROM user_playlist_items
+             WHERE playlist_id = ?1 ORDER BY position ASC",
+        )?;
+        let rows = stmt.query_map(params![playlist_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
 }
 
 fn map_track(r: &Row<'_>) -> rusqlite::Result<StoredTrack> {

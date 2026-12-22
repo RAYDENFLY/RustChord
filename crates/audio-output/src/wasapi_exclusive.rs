@@ -23,8 +23,32 @@ use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
     CoUninitialize, STGM_READ,
 };
-use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
-use windows::core::{HSTRING, PCWSTR, PWSTR};
+use windows::Win32::System::Threading::{
+    AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW, CreateEventW, SetEvent,
+    WaitForSingleObject,
+};
+use windows::core::{HSTRING, PCWSTR, PWSTR, w};
+
+struct MmcssGuard(Option<HANDLE>);
+
+impl MmcssGuard {
+    fn enter_pro_audio() -> Self {
+        let mut task_index = 0u32;
+        let handle =
+            unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut task_index) }.ok();
+        Self(handle)
+    }
+}
+
+impl Drop for MmcssGuard {
+    fn drop(&mut self) {
+        if let Some(h) = self.0.take() {
+            unsafe {
+                let _ = AvRevertMmThreadCharacteristics(h);
+            }
+        }
+    }
+}
 
 use crate::backend::{AudioOutputBackend, AudioOutputStream};
 use crate::error::OutputError;
@@ -357,6 +381,7 @@ fn run_exclusive_render_thread(
     }
 
     let _ = init_tx.send(Ok(buffer_frames));
+    let _mmcss = MmcssGuard::enter_pro_audio();
 
     while !stop_flag.load(Ordering::Acquire) {
         let wait = unsafe { WaitForSingleObject(event.0, 200) };

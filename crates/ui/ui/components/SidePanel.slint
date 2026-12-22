@@ -111,6 +111,21 @@ export struct AudioOutputUiModel {
     error-message: string,
 }
 
+export struct EnhancedUiModel {
+    enabled: bool,
+    intensity: float,
+    style: string,
+    bass-enhancer: bool,
+    clarity-exciter: bool,
+    stereo-widener: bool,
+    crossfeed: string,
+    dynamic-loudness: bool,
+    ab-bypass: bool,
+    status-summary: string,
+    mono-drop-db: float,
+    auto-eq-genre: bool,
+}
+
 export struct TrackDetailsModel {
     source-id: string,
     track-id: string,
@@ -194,6 +209,605 @@ export component PlayingEqBars inherits Rectangle {
     }
 }
 
+export component QueueListView inherits Flickable {
+    in property <[QueueUiItem]> queue-items;
+    in property <[AutoplayUiItem]> autoplay-items;
+    in property <string> autoplay-seed-title: "";
+    in property <bool> autoplay-enabled: true;
+    in property <bool> autoplay-loading: false;
+    in property <string> autoplay-error: "";
+    in property <bool> is-playing: false;
+    in-out property <int> selected-queue-index: -1;
+    in-out property <int> selected-ap-index: -1;
+
+    callback select-queue-item(int);
+    callback remove-manual-queue-item(int);
+    callback move-manual-queue-item(int, int);
+    callback play-autoplay-item(int);
+    callback autoplay-play-next(int);
+    callback autoplay-add-to-queue(int);
+    callback remove-autoplay-item(int);
+    callback refresh-autoplay();
+    callback toggle-autoplay();
+    callback reconnect-yt();
+
+    property <length> current-row-y: 0px;
+    public function scroll-to-current() {
+        self.content-y = clamp(
+            -(self.current-row-y - self.height / 2 + 28px),
+            -max(0px, self.content-height - self.height),
+            0px
+        );
+    }
+
+    content-height: q-list.preferred-height + 16px;
+    animate content-y { duration: 300ms; easing: ThemeTokens.ease-out; }
+
+    q-list := VerticalLayout {
+        padding-top: 4px;
+        padding-bottom: 12px;
+        spacing: 12px;
+
+        // 1. Sedang diputar
+        if root.queue-items.length > 0: VerticalLayout {
+            spacing: 6px;
+            Text {
+                text: "Sedang diputar";
+                font-size: 13px;
+                font-weight: 600;
+                color: rgba(255, 255, 255, 0.70);
+            }
+            for qitem[qidx] in root.queue-items: Rectangle {
+                height: qitem.is-current ? 56px : 0px;
+                visible: qitem.is-current;
+                clip: true;
+                border-radius: 8px;
+                background: rgba(255, 255, 255, 0.08);
+                init => {
+                    if (qitem.is-current) {
+                        root.current-row-y = self.y;
+                    }
+                }
+
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 10px;
+                    spacing: 10px;
+
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 40px;
+                            height: 40px;
+                            border-radius: 8px;
+                            background: ThemeTokens.bg-artwork;
+                            clip: true;
+                            if qitem.has-artwork: Image {
+                                width: 100%;
+                                height: 100%;
+                                source: qitem.artwork;
+                                image-fit: cover;
+                                image-rendering: smooth;
+                            }
+                            if !qitem.has-artwork: VectorIcon {
+                                x: 11px;
+                                y: 11px;
+                                icon-size: 18px;
+                                path-data: IconPaths.songs;
+                                icon-color: ThemeTokens.text-secondary;
+                            }
+                            Rectangle {
+                                width: 100%;
+                                height: 100%;
+                                background: rgba(0, 0, 0, 0.45);
+                                PlayingEqBars {
+                                    x: 13px;
+                                    y: 13px;
+                                    is-playing: root.is-playing;
+                                }
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        spacing: 2px;
+                        Text {
+                            text: qitem.title;
+                            font-size: 13px;
+                            font-weight: 600;
+                            color: #FFFFFF;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: qitem.artist;
+                            font-size: 11px;
+                            color: rgba(255, 255, 255, 0.60);
+                            overflow: elide;
+                        }
+                    }
+
+                    if qitem.duration-text != "": Text {
+                        text: qitem.duration-text;
+                        font-size: 11px;
+                        color: rgba(255, 255, 255, 0.60);
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        // 2. Berikutnya
+        VerticalLayout {
+            spacing: 6px;
+            Text {
+                text: "Berikutnya";
+                font-size: 13px;
+                font-weight: 600;
+                color: rgba(255, 255, 255, 0.70);
+            }
+            if root.queue-items.length <= 1: Rectangle {
+                height: 48px;
+                border-radius: 8px;
+                background: rgba(255, 255, 255, 0.03);
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 10px;
+                    VerticalLayout {
+                        alignment: center;
+                        VectorIcon {
+                            icon-size: 16px;
+                            path-data: IconPaths.queue;
+                            icon-color: rgba(255, 255, 255, 0.45);
+                        }
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: "Belum ada lagu berikutnya";
+                        font-size: 12px;
+                        color: rgba(255, 255, 255, 0.60);
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+            for qitem[qidx] in root.queue-items: Rectangle {
+                property <bool> row-hovered: qt.has-hover || cov-ta.has-hover || up-ta.has-hover || dn-ta.has-hover || rm-ta.has-hover;
+                height: !qitem.is-current ? 56px : 0px;
+                visible: !qitem.is-current;
+                clip: true;
+                border-radius: 8px;
+                background: root.selected-queue-index == qidx
+                    ? rgba(255, 255, 255, 0.09)
+                    : (row-hovered ? rgba(255, 255, 255, 0.06) : transparent);
+                animate background { duration: 150ms; }
+
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 10px;
+
+                    // Cover 40px + single-click play overlay
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 40px;
+                            height: 40px;
+                            border-radius: 8px;
+                            background: ThemeTokens.bg-artwork;
+                            clip: true;
+                            if qitem.has-artwork: Image {
+                                width: 100%;
+                                height: 100%;
+                                source: qitem.artwork;
+                                image-fit: cover;
+                                image-rendering: smooth;
+                            }
+                            if !qitem.has-artwork: VectorIcon {
+                                x: 11px;
+                                y: 11px;
+                                icon-size: 18px;
+                                path-data: IconPaths.songs;
+                                icon-color: ThemeTokens.text-secondary;
+                            }
+                            cov-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.select-queue-item(qidx); }
+                            }
+                            if row-hovered: Rectangle {
+                                width: 100%;
+                                height: 100%;
+                                background: rgba(0, 0, 0, 0.50);
+                                VectorIcon {
+                                    x: 12px;
+                                    y: 12px;
+                                    icon-size: 16px;
+                                    path-data: IconPaths.play;
+                                    icon-color: #FFFFFF;
+                                }
+                            }
+                        }
+                    }
+
+                    // Content area: single-click select, double-click play
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        background: transparent;
+                        qt := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.selected-queue-index = qidx; }
+                            double-clicked => { root.select-queue-item(qidx); }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            Text {
+                                text: qitem.title;
+                                font-size: 13px;
+                                font-weight: 600;
+                                color: #FFFFFF;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: qitem.artist;
+                                font-size: 11px;
+                                color: rgba(255, 255, 255, 0.60);
+                                overflow: elide;
+                            }
+                        }
+                    }
+
+                    if qitem.duration-text != "": Text {
+                        visible: !row-hovered;
+                        width: row-hovered ? 0px : self.preferred-width;
+                        text: qitem.duration-text;
+                        font-size: 11px;
+                        color: rgba(255, 255, 255, 0.60);
+                        vertical-alignment: center;
+                    }
+
+                    HorizontalLayout {
+                        visible: row-hovered;
+                        width: row-hovered ? self.preferred-width : 0px;
+                        spacing: 2px;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 24px;
+                                height: 24px;
+                                border-radius: 12px;
+                                background: up-ta.has-hover ? rgba(255, 255, 255, 0.12) : transparent;
+                                up-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.move-manual-queue-item(qidx, -1); }
+                                }
+                                Text {
+                                    width: 100%; height: 100%;
+                                    text: "↑";
+                                    font-size: 11px;
+                                    color: #FFFFFF;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 24px;
+                                height: 24px;
+                                border-radius: 12px;
+                                background: dn-ta.has-hover ? rgba(255, 255, 255, 0.12) : transparent;
+                                dn-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.move-manual-queue-item(qidx, 1); }
+                                }
+                                Text {
+                                    width: 100%; height: 100%;
+                                    text: "↓";
+                                    font-size: 11px;
+                                    color: #FFFFFF;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 24px;
+                                height: 24px;
+                                border-radius: 12px;
+                                background: rm-ta.has-hover ? rgba(255, 255, 255, 0.12) : transparent;
+                                rm-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.remove-manual-queue-item(qidx); }
+                                }
+                                VectorIcon {
+                                    x: 6px; y: 6px;
+                                    path-data: IconPaths.close;
+                                    icon-size: 12px;
+                                    icon-color: #FFFFFF;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Divider
+        Rectangle {
+            height: 1px;
+            background: ThemeTokens.glass-border;
+        }
+
+        // 3. Autoplay
+        VerticalLayout {
+            spacing: 8px;
+
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    text: root.autoplay-seed-title != ""
+                        ? ("Autoplay · Mirip dengan " + root.autoplay-seed-title)
+                        : "Autoplay";
+                    font-size: 13px;
+                    font-weight: 600;
+                    color: rgba(255, 255, 255, 0.70);
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if root.autoplay-enabled: Rectangle {
+                    width: 26px;
+                    height: 26px;
+                    border-radius: 13px;
+                    background: ap-ref-ta.has-hover ? rgba(255, 255, 255, 0.12) : transparent;
+                    ap-ref-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.refresh-autoplay(); }
+                    }
+                    VectorIcon {
+                        x: 5px;
+                        y: 5px;
+                        icon-size: 16px;
+                        path-data: IconPaths.refresh;
+                        icon-color: rgba(255, 255, 255, 0.80);
+                    }
+                }
+                // iOS-style switch toggle
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 36px;
+                        height: 20px;
+                        border-radius: 10px;
+                        background: root.autoplay-enabled ? ThemeTokens.accent : rgba(255, 255, 255, 0.20);
+                        animate background { duration: 180ms; easing: ThemeTokens.ease-out; }
+                        ap-sw-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.toggle-autoplay(); }
+                        }
+                        Rectangle {
+                            x: root.autoplay-enabled ? 18px : 2px;
+                            y: 2px;
+                            width: 16px;
+                            height: 16px;
+                            border-radius: 8px;
+                            background: #FFFFFF;
+                            animate x { duration: 180ms; easing: ThemeTokens.ease-out; }
+                        }
+                    }
+                }
+            }
+
+            if root.autoplay-enabled && root.autoplay-loading: VerticalLayout {
+                spacing: 6px;
+                for sk in [0, 1, 2, 3]: Rectangle {
+                    height: 56px;
+                    border-radius: 8px;
+                    background: ThemeTokens.shimmer-fill;
+                }
+            }
+
+            if root.autoplay-enabled && !root.autoplay-loading && root.autoplay-error != "": Rectangle {
+                property <bool> is-session-err: root.autoplay-error == "Autoplay belum tersedia (sesi perlu Hubungkan Ulang)";
+                min-height: 54px;
+                border-radius: 8px;
+                background: rgba(255, 255, 255, 0.05);
+                border-width: 1px;
+                border-color: ThemeTokens.glass-border;
+                HorizontalLayout {
+                    padding: 10px;
+                    spacing: 8px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: is-session-err ? "Sesi berakhir. Hubungkan ulang" : "Autoplay belum tersedia";
+                        font-size: 12px;
+                        color: rgba(255, 255, 255, 0.85);
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            min-width: 78px;
+                            height: 26px;
+                            border-radius: 13px;
+                            background: ThemeTokens.accent;
+                            rtr-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    if (is-session-err) {
+                                        root.reconnect-yt();
+                                    } else {
+                                        root.refresh-autoplay();
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                Text {
+                                    text: is-session-err ? "Hubungkan ulang" : "Coba lagi";
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    color: #FFFFFF;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.autoplay-enabled: VerticalLayout {
+                spacing: 2px;
+                for ap[apidx] in root.autoplay-items: Rectangle {
+                    property <bool> ap-hovered: ap-ta.has-hover || ap-cov-ta.has-hover || pn-ta.has-hover || aq-ta.has-hover || rm-ap-ta.has-hover;
+                    height: 56px;
+                    border-radius: 8px;
+                    background: root.selected-ap-index == apidx
+                        ? rgba(255, 255, 255, 0.09)
+                        : (ap-hovered ? rgba(255, 255, 255, 0.06) : transparent);
+                    animate background { duration: 150ms; }
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 10px;
+
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 40px;
+                                height: 40px;
+                                border-radius: 8px;
+                                background: ThemeTokens.bg-artwork;
+                                clip: true;
+                                if ap.has-artwork: Image {
+                                    width: 100%; height: 100%;
+                                    source: ap.artwork;
+                                    image-fit: cover;
+                                    image-rendering: smooth;
+                                }
+                                if !ap.has-artwork: VectorIcon {
+                                    x: 11px; y: 11px;
+                                    icon-size: 18px;
+                                    path-data: IconPaths.songs;
+                                    icon-color: ThemeTokens.text-secondary;
+                                }
+                                ap-cov-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.play-autoplay-item(apidx); }
+                                }
+                                if ap-hovered: Rectangle {
+                                    width: 100%;
+                                    height: 100%;
+                                    background: rgba(0, 0, 0, 0.50);
+                                    VectorIcon {
+                                        x: 12px;
+                                        y: 12px;
+                                        icon-size: 16px;
+                                        path-data: IconPaths.play;
+                                        icon-color: #FFFFFF;
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            background: transparent;
+                            ap-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.selected-ap-index = apidx; }
+                                double-clicked => { root.play-autoplay-item(apidx); }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 2px;
+                                Text {
+                                    text: ap.title;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    color: #FFFFFF;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: ap.artist;
+                                    font-size: 11px;
+                                    color: rgba(255, 255, 255, 0.60);
+                                    overflow: elide;
+                                }
+                            }
+                        }
+
+                        if ap.duration-text != "": Text {
+                            visible: !ap-hovered;
+                            width: ap-hovered ? 0px : self.preferred-width;
+                            text: ap.duration-text;
+                            font-size: 11px;
+                            color: rgba(255, 255, 255, 0.60);
+                            vertical-alignment: center;
+                        }
+
+                        HorizontalLayout {
+                            visible: ap-hovered;
+                            width: ap-hovered ? self.preferred-width : 0px;
+                            spacing: 2px;
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 24px; height: 24px; border-radius: 12px;
+                                    background: pn-ta.has-hover ? rgba(255, 255, 255, 0.12) : transparent;
+                                    pn-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.autoplay-play-next(apidx); }
+                                    }
+                                    VectorIcon { x: 5px; y: 5px; icon-size: 14px; path-data: IconPaths.play; icon-color: #FFFFFF; }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 24px; height: 24px; border-radius: 12px;
+                                    background: aq-ta.has-hover ? rgba(255, 255, 255, 0.12) : transparent;
+                                    aq-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.autoplay-add-to-queue(apidx); }
+                                    }
+                                    VectorIcon { x: 5px; y: 5px; icon-size: 14px; path-data: IconPaths.plus; icon-color: #FFFFFF; }
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 24px; height: 24px; border-radius: 12px;
+                                    background: rm-ap-ta.has-hover ? rgba(255, 255, 255, 0.12) : transparent;
+                                    rm-ap-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.remove-autoplay-item(apidx); }
+                                    }
+                                    VectorIcon { x: 6px; y: 6px; icon-size: 12px; path-data: IconPaths.close; icon-color: #FFFFFF; }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 export component SidePanel inherits Rectangle {
     in property <string> active-panel: "none";
     in property <string> track-title: "Tidak Memutar";
@@ -203,6 +817,7 @@ export component SidePanel inherits Rectangle {
     in property <string> playback-status: "Siap";
     in property <TrackDetailsModel> track-details;
     in property <AudioOutputUiModel> audio-output;
+    in property <EnhancedUiModel> enhanced;
     in property <[AudioDeviceUiItem]> audio-devices;
     in property <[QueueUiItem]> queue-items;
     in property <bool> autoplay-enabled: true;
@@ -245,6 +860,7 @@ export component SidePanel inherits Rectangle {
     callback remove-autoplay-item(int);
     callback refresh-autoplay();
     callback toggle-autoplay();
+    callback reconnect-yt();
     callback open-equalizer();
     callback seek-lyric(float);
     callback set-lyrics-font-size(float);
@@ -258,6 +874,9 @@ export component SidePanel inherits Rectangle {
     drop-shadow-blur: 24px;
     drop-shadow-offset-y: 8px;
     drop-shadow-color: ThemeTokens.glass-shadow-card;
+
+    // Swallow stray clicks on panel background/padding so they never bleed behind
+    TouchArea {}
 
     // Top specular highlight edge
     Rectangle {
@@ -381,405 +1000,25 @@ export component SidePanel inherits Rectangle {
             background: ThemeTokens.glass-border;
         }
 
-        if active-panel == "queue" && queue-items.length == 0 && (!autoplay-enabled || autoplay-items.length == 0) && !autoplay-loading: VerticalLayout {
+        if active-panel == "queue": QueueListView {
             vertical-stretch: 1;
-            alignment: center;
-            spacing: 8px;
-            VectorIcon {
-                x: (parent.width - self.width) / 2;
-                path-data: IconPaths.queue;
-                icon-size: 30px;
-                icon-color: ThemeTokens.text-tertiary;
-            }
-            Text {
-                text: "Antrean Kosong";
-                font-size: 14px;
-                font-weight: 600;
-                color: ThemeTokens.text-primary;
-                horizontal-alignment: center;
-            }
-            Text {
-                text: "Antrean kosong. Autoplay akan mengisi setelah lagu dimulai.";
-                font-size: 12px;
-                color: ThemeTokens.text-secondary;
-                horizontal-alignment: center;
-                wrap: word-wrap;
-            }
-        }
-
-        if active-panel == "queue" && (queue-items.length > 0 || autoplay-loading || (autoplay-enabled && (autoplay-items.length > 0 || autoplay-error != ""))): Flickable {
-            vertical-stretch: 1;
-            content-height: q-list.preferred-height + 12px;
-            q-list := VerticalLayout {
-                spacing: 10px;
-
-                // 1. SEDANG DIPUTAR
-                if queue-items.length > 0: VerticalLayout {
-                    spacing: 6px;
-                    Text {
-                        text: "SEDANG DIPUTAR";
-                        font-size: 10px;
-                        font-weight: 600;
-                        color: ThemeTokens.text-tertiary;
-                        letter-spacing: 0.7px;
-                    }
-                    for qitem[qidx] in queue-items: Rectangle {
-                        height: qitem.is-current ? 50px : 0px;
-                        visible: qitem.is-current;
-                        clip: true;
-                        border-radius: ThemeTokens.radius-sm;
-                        background: ThemeTokens.bg-active-nav;
-                        border-width: 1px;
-                        border-color: ThemeTokens.accent;
-
-                        HorizontalLayout {
-                            padding-left: 10px;
-                            padding-right: 10px;
-                            spacing: 8px;
-                            VerticalLayout {
-                                alignment: center;
-                                PlayingEqBars { is-playing: root.is-playing; }
-                            }
-                            VerticalLayout {
-                                alignment: center;
-                                horizontal-stretch: 1;
-                                Text {
-                                    text: qitem.title;
-                                    font-size: 12px;
-                                    font-weight: 600;
-                                    color: ThemeTokens.accent;
-                                    overflow: elide;
-                                }
-                                Text {
-                                    text: qitem.artist;
-                                    font-size: 10px;
-                                    color: ThemeTokens.text-secondary;
-                                    overflow: elide;
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 2. BERIKUTNYA DALAM ANTREAN (manual queue)
-                if queue-items.length > 1: VerticalLayout {
-                    spacing: 6px;
-                    Text {
-                        text: "BERIKUTNYA DALAM ANTREAN";
-                        font-size: 10px;
-                        font-weight: 600;
-                        color: ThemeTokens.text-tertiary;
-                        letter-spacing: 0.7px;
-                    }
-                    for qitem[qidx] in queue-items: Rectangle {
-                        height: !qitem.is-current ? 48px : 0px;
-                        visible: !qitem.is-current;
-                        clip: true;
-                        border-radius: ThemeTokens.radius-sm;
-                        background: qt.has-hover ? ThemeTokens.glass-bg-elevated : ThemeTokens.glass-bg;
-                        border-width: 1px;
-                        border-color: qt.has-hover ? ThemeTokens.glass-border-hover : ThemeTokens.glass-border;
-
-                        qt := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.select-queue-item(qidx); }
-                        }
-                        HorizontalLayout {
-                            padding-left: 10px;
-                            padding-right: 8px;
-                            spacing: 8px;
-
-                            VerticalLayout {
-                                alignment: center;
-                                horizontal-stretch: 1;
-                                Text {
-                                    text: qitem.title;
-                                    font-size: 12px;
-                                    font-weight: 500;
-                                    color: ThemeTokens.text-primary;
-                                    overflow: elide;
-                                }
-                                Text {
-                                    text: qitem.artist;
-                                    font-size: 10px;
-                                    color: ThemeTokens.text-secondary;
-                                    overflow: elide;
-                                }
-                            }
-
-                            if qt.has-hover: HorizontalLayout {
-                                spacing: 2px;
-                                VerticalLayout {
-                                    alignment: center;
-                                    Rectangle {
-                                        width: 22px;
-                                        height: 22px;
-                                        border-radius: 11px;
-                                        background: up-ta.has-hover ? ThemeTokens.glass-bg-hover : transparent;
-                                        up-ta := TouchArea {
-                                            mouse-cursor: pointer;
-                                            clicked => { root.move-manual-queue-item(qidx, -1); }
-                                        }
-                                        Text {
-                                            width: 100%; height: 100%;
-                                            text: "↑";
-                                            font-size: 11px;
-                                            color: ThemeTokens.text-secondary;
-                                            horizontal-alignment: center;
-                                            vertical-alignment: center;
-                                        }
-                                    }
-                                }
-                                VerticalLayout {
-                                    alignment: center;
-                                    Rectangle {
-                                        width: 22px;
-                                        height: 22px;
-                                        border-radius: 11px;
-                                        background: dn-ta.has-hover ? ThemeTokens.glass-bg-hover : transparent;
-                                        dn-ta := TouchArea {
-                                            mouse-cursor: pointer;
-                                            clicked => { root.move-manual-queue-item(qidx, 1); }
-                                        }
-                                        Text {
-                                            width: 100%; height: 100%;
-                                            text: "↓";
-                                            font-size: 11px;
-                                            color: ThemeTokens.text-secondary;
-                                            horizontal-alignment: center;
-                                            vertical-alignment: center;
-                                        }
-                                    }
-                                }
-                                VerticalLayout {
-                                    alignment: center;
-                                    Rectangle {
-                                        width: 22px;
-                                        height: 22px;
-                                        border-radius: 11px;
-                                        background: rm-ta.has-hover ? ThemeTokens.glass-bg-hover : transparent;
-                                        rm-ta := TouchArea {
-                                            mouse-cursor: pointer;
-                                            clicked => { root.remove-manual-queue-item(qidx); }
-                                        }
-                                        VectorIcon {
-                                            x: 5px; y: 5px;
-                                            path-data: IconPaths.close;
-                                            icon-size: 12px;
-                                            icon-color: ThemeTokens.text-secondary;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 3. AUTOPLAY · MIRIP DENGAN <JUDUL>
-                if root.autoplay-enabled: VerticalLayout {
-                    spacing: 8px;
-                    padding-top: 4px;
-
-                    Rectangle {
-                        height: 1px;
-                        background: ThemeTokens.glass-border;
-                    }
-
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Text {
-                            horizontal-stretch: 1;
-                            text: root.autoplay-seed-title != ""
-                                ? ("Autoplay · Mirip dengan " + root.autoplay-seed-title)
-                                : "Autoplay";
-                            font-size: 11px;
-                            font-weight: 600;
-                            color: ThemeTokens.text-secondary;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                        Rectangle {
-                            width: 66px;
-                            height: 22px;
-                            border-radius: ThemeTokens.radius-pill;
-                            background: ap-ref-ta.has-hover ? ThemeTokens.glass-bg-elevated : ThemeTokens.glass-bg;
-                            border-width: 1px;
-                            border-color: ThemeTokens.glass-border;
-                            ap-ref-ta := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.refresh-autoplay(); }
-                            }
-                            Text {
-                                width: 100%; height: 100%;
-                                text: "Segarkan";
-                                font-size: 10px;
-                                font-weight: 600;
-                                color: ThemeTokens.text-primary;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                        }
-                    }
-
-                    if root.autoplay-loading: VerticalLayout {
-                        spacing: 6px;
-                        for sk in [0, 1, 2, 3]: Rectangle {
-                            height: 48px;
-                            border-radius: ThemeTokens.radius-sm;
-                            background: ThemeTokens.shimmer-fill;
-                        }
-                    }
-
-                    if !root.autoplay-loading && root.autoplay-error != "": Rectangle {
-                        min-height: 54px;
-                        border-radius: ThemeTokens.radius-sm;
-                        background: ThemeTokens.glass-bg;
-                        border-width: 1px;
-                        border-color: ThemeTokens.glass-border;
-                        HorizontalLayout {
-                            padding: 10px;
-                            spacing: 8px;
-                            Text {
-                                horizontal-stretch: 1;
-                                text: root.autoplay-error;
-                                font-size: 11px;
-                                color: ThemeTokens.text-secondary;
-                                vertical-alignment: center;
-                                wrap: word-wrap;
-                            }
-                            VerticalLayout {
-                                alignment: center;
-                                Rectangle {
-                                    width: 66px;
-                                    height: 24px;
-                                    border-radius: ThemeTokens.radius-pill;
-                                    background: ThemeTokens.accent;
-                                    rtr-ta := TouchArea {
-                                        mouse-cursor: pointer;
-                                        clicked => { root.refresh-autoplay(); }
-                                    }
-                                    Text {
-                                        width: 100%; height: 100%;
-                                        text: "Coba lagi";
-                                        font-size: 10px;
-                                        font-weight: 600;
-                                        color: #FFFFFF;
-                                        horizontal-alignment: center;
-                                        vertical-alignment: center;
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    for ap[apidx] in root.autoplay-items: Rectangle {
-                        height: 52px;
-                        border-radius: ThemeTokens.radius-sm;
-                        background: ap-ta.has-hover ? ThemeTokens.glass-bg-elevated : ThemeTokens.glass-bg;
-                        border-width: 1px;
-                        border-color: ap-ta.has-hover ? ThemeTokens.glass-border-hover : ThemeTokens.glass-border;
-
-                        ap-ta := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => { root.play-autoplay-item(apidx); }
-                        }
-
-                        HorizontalLayout {
-                            padding-left: 8px;
-                            padding-right: 8px;
-                            spacing: 8px;
-
-                            VerticalLayout {
-                                alignment: center;
-                                Rectangle {
-                                    width: 36px;
-                                    height: 36px;
-                                    border-radius: ThemeTokens.radius-xs;
-                                    background: ThemeTokens.bg-artwork;
-                                    clip: true;
-                                    if ap.has-artwork: Image {
-                                        width: 100%; height: 100%;
-                                        source: ap.artwork;
-                                        image-fit: cover;
-                                    }
-                                    if !ap.has-artwork: VectorIcon {
-                                        x: 10px; y: 10px;
-                                        icon-size: 16px;
-                                        path-data: IconPaths.songs;
-                                        icon-color: ThemeTokens.text-tertiary;
-                                    }
-                                }
-                            }
-
-                            VerticalLayout {
-                                alignment: center;
-                                horizontal-stretch: 1;
-                                spacing: 2px;
-                                Text {
-                                    text: ap.title;
-                                    font-size: 12px;
-                                    font-weight: 500;
-                                    color: ThemeTokens.text-primary;
-                                    overflow: elide;
-                                }
-                                Text {
-                                    text: ap.artist;
-                                    font-size: 10px;
-                                    color: ThemeTokens.text-secondary;
-                                    overflow: elide;
-                                }
-                            }
-
-                            if !ap-ta.has-hover && ap.duration-text != "": Text {
-                                text: ap.duration-text;
-                                font-size: 10px;
-                                color: ThemeTokens.text-tertiary;
-                                vertical-alignment: center;
-                            }
-
-                            if ap-ta.has-hover: HorizontalLayout {
-                                spacing: 3px;
-                                VerticalLayout {
-                                    alignment: center;
-                                    Rectangle {
-                                        width: 22px; height: 22px; border-radius: 11px;
-                                        background: pn-ta.has-hover ? ThemeTokens.glass-bg-hover : transparent;
-                                        pn-ta := TouchArea {
-                                            mouse-cursor: pointer;
-                                            clicked => { root.autoplay-play-next(apidx); }
-                                        }
-                                        VectorIcon { x: 4px; y: 4px; icon-size: 14px; path-data: IconPaths.play; icon-color: ThemeTokens.text-primary; }
-                                    }
-                                }
-                                VerticalLayout {
-                                    alignment: center;
-                                    Rectangle {
-                                        width: 22px; height: 22px; border-radius: 11px;
-                                        background: aq-ta.has-hover ? ThemeTokens.glass-bg-hover : transparent;
-                                        aq-ta := TouchArea {
-                                            mouse-cursor: pointer;
-                                            clicked => { root.autoplay-add-to-queue(apidx); }
-                                        }
-                                        VectorIcon { x: 4px; y: 4px; icon-size: 14px; path-data: IconPaths.plus; icon-color: ThemeTokens.text-primary; }
-                                    }
-                                }
-                                VerticalLayout {
-                                    alignment: center;
-                                    Rectangle {
-                                        width: 22px; height: 22px; border-radius: 11px;
-                                        background: rm-ap-ta.has-hover ? ThemeTokens.glass-bg-hover : transparent;
-                                        rm-ap-ta := TouchArea {
-                                            mouse-cursor: pointer;
-                                            clicked => { root.remove-autoplay-item(apidx); }
-                                        }
-                                        VectorIcon { x: 5px; y: 5px; icon-size: 12px; path-data: IconPaths.close; icon-color: ThemeTokens.text-secondary; }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            queue-items: root.queue-items;
+            autoplay-items: root.autoplay-items;
+            autoplay-seed-title: root.autoplay-seed-title;
+            autoplay-enabled: root.autoplay-enabled;
+            autoplay-loading: root.autoplay-loading;
+            autoplay-error: root.autoplay-error;
+            is-playing: root.is-playing;
+            select-queue-item(i) => { root.select-queue-item(i); }
+            remove-manual-queue-item(i) => { root.remove-manual-queue-item(i); }
+            move-manual-queue-item(i, d) => { root.move-manual-queue-item(i, d); }
+            play-autoplay-item(i) => { root.play-autoplay-item(i); }
+            autoplay-play-next(i) => { root.autoplay-play-next(i); }
+            autoplay-add-to-queue(i) => { root.autoplay-add-to-queue(i); }
+            remove-autoplay-item(i) => { root.remove-autoplay-item(i); }
+            refresh-autoplay => { root.refresh-autoplay(); }
+            toggle-autoplay => { root.toggle-autoplay(); }
+            reconnect-yt => { root.reconnect-yt(); }
         }
 
         if active-panel == "lyrics": VerticalLayout {
@@ -1206,6 +1445,7 @@ export component SidePanel inherits Rectangle {
             InfoRow { label: "Kanal"; value: audio-output.channels; }
             InfoRow { label: "Underrun"; value: audio-output.underrun-count; }
             InfoRow { label: "Bit-Perfect"; value: audio-output.bit-perfect-status; }
+            InfoRow { label: "DSP / Efek"; value: root.enhanced.status-summary; }
             InfoRow { label: "Konversi"; value: audio-output.conversion-status; }
             InfoRow { label: "Volume Utama"; value: Math.round(volume * 100) + "%"; }
 
