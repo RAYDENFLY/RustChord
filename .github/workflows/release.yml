@@ -49,32 +49,57 @@ jobs:
           RUSTFLAGS: "-C target-feature=+crt-static"
         run: |
           cargo build --release -p bitchord-app
+          if ($LASTEXITCODE -ne 0) {
+            throw "cargo build --release failed with exit code $LASTEXITCODE"
+          }
 
       - name: Install Inno Setup
         shell: pwsh
         run: |
-          choco install innosetup -y
+          choco install innosetup -y --no-progress
 
       - name: Build Installer & Portable ZIP
         shell: pwsh
         run: |
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          $ErrorActionPreference = "Stop"
+          $iscc = Get-Command "ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+          if (-not $iscc) {
+            $candidates = @(
+              "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+              "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
+            )
+            $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) {
+            throw "Inno Setup 6 (ISCC.exe) not found."
+          }
+
           & $iscc "/DAppVersion=$env:APP_VERSION" "installer\rustcord.iss"
+          if ($LASTEXITCODE -ne 0) {
+            throw "ISCC.exe failed with exit code $LASTEXITCODE"
+          }
+
           New-Item -ItemType Directory -Force -Path "dist" | Out-Null
-          Copy-Item "Output\RustCord-Setup-$env:APP_VERSION.exe" "dist\RustCord-Setup-$env:APP_VERSION.exe"
+          Copy-Item "Output\RustCord-Setup-$env:APP_VERSION.exe" "dist\RustCord-Setup-$env:APP_VERSION.exe" -Force
 
           $staging = "dist\portable-staging"
+          if (Test-Path $staging) {
+            Remove-Item -Recurse -Force $staging
+          }
           New-Item -ItemType Directory -Force -Path $staging | Out-Null
           Copy-Item "target\release\rustcord.exe" "$staging\rustcord.exe"
           Copy-Item "LICENSE" "$staging\LICENSE"
           Copy-Item "README.md" "$staging\README.md"
-          @"
-          RustCord Portable v$env:APP_VERSION
-          ====================================
-          Jalankan rustcord.exe langsung. Konfigurasi & sesi tersimpan di %APPDATA%\BitChord.
-          "@ | Set-Content "$staging\README-PORTABLE.txt" -Encoding UTF8
+          Copy-Item "CHANGELOG.md" "$staging\CHANGELOG.md"
 
-          Compress-Archive -Path "$staging\*" -DestinationPath "dist\RustCord-$env:APP_VERSION-portable.zip" -CompressionLevel Optimal
+          $portableReadme = @(
+            "RustCord Portable v$env:APP_VERSION"
+            "===================================="
+            "Run rustcord.exe directly. Settings, database, and DPAPI session are stored in %APPDATA%\RustCord."
+          ) -join "`r`n"
+          Set-Content -Path "$staging\README-PORTABLE.txt" -Value $portableReadme -Encoding UTF8
+
+          Compress-Archive -Path "$staging\*" -DestinationPath "dist\RustCord-$env:APP_VERSION-portable.zip" -CompressionLevel Optimal -Force
           Remove-Item -Recurse -Force $staging
 
           $hashes = @("dist\RustCord-Setup-$env:APP_VERSION.exe", "dist\RustCord-$env:APP_VERSION-portable.zip") | ForEach-Object {
@@ -88,10 +113,11 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
+          fail_on_unmatched_files: true
           body: |
             ### Windows Installation
             - **Installer:** Download `RustCord-Setup-${{ env.APP_VERSION }}.exe` (per-user install, no admin required).
-            - **Portable:** Download `RustCord-${{ env.APP_VERSION }}-portable.zip`, extract, and run `rustcord.exe` (user data is stored in `%APPDATA%\BitChord`).
+            - **Portable:** Download `RustCord-${{ env.APP_VERSION }}-portable.zip`, extract, and run `rustcord.exe` (user data is stored in `%APPDATA%\RustCord`).
 
             > **Windows SmartScreen Notice:** The `.exe` binaries are not digitally code-signed yet. If Windows SmartScreen shows a warning, click **"More info"** and then **"Run anyway"**.
           files: |
