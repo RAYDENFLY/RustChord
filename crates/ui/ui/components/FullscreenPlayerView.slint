@@ -618,9 +618,21 @@ export component FullscreenPlayerView inherits Rectangle {
                                 property <length> active-row-y: 0px;
                                 property <length> active-row-h: 46px;
                                 property <int> active-row-gen: 0;
-                                property <bool> following-active: !root.user-scrolling;
-                                changed active-row-gen => {
-                                    if (!root.user-scrolling && root.lyrics-synced && root.active-lyric-index >= 0) {
+                                property <bool> program-scrolling: false;
+
+                                program-scroll-timer := Timer {
+                                    interval: 420ms;
+                                    running: false;
+                                    triggered => {
+                                        lyr-flick.program-scrolling = false;
+                                        self.running = false;
+                                    }
+                                }
+
+                                public function jump-to-active() {
+                                    if (root.lyrics-synced && root.active-lyric-index >= 0 && (self.active-row-y > 0px || root.active-lyric-index == 0)) {
+                                        self.program-scrolling = true;
+                                        program-scroll-timer.restart();
                                         self.content-y = clamp(
                                             -(self.active-row-y + self.active-row-h / 2 - self.height / 2),
                                             -max(0px, self.content-height - self.height),
@@ -628,13 +640,10 @@ export component FullscreenPlayerView inherits Rectangle {
                                         );
                                     }
                                 }
-                                changed following-active => {
-                                    if (self.following-active && root.lyrics-synced && root.active-lyric-index >= 0) {
-                                        self.content-y = clamp(
-                                            -(self.active-row-y + self.active-row-h / 2 - self.height / 2),
-                                            -max(0px, self.content-height - self.height),
-                                            0px
-                                        );
+
+                                changed active-row-gen => {
+                                    if (!root.user-scrolling) {
+                                        self.jump-to-active();
                                     }
                                 }
                                 x: 0px;
@@ -647,7 +656,9 @@ export component FullscreenPlayerView inherits Rectangle {
                                     easing: ThemeTokens.ease-out;
                                 }
                                 flicked => {
-                                    root.user-scrolling = true;
+                                    if (!self.program-scrolling) {
+                                        root.user-scrolling = true;
+                                    }
                                 }
 
                                 lyr-col := VerticalLayout {
@@ -752,14 +763,18 @@ export component FullscreenPlayerView inherits Rectangle {
                             height: 28px;
                             spacing: 6px;
 
-                            if root.lyrics-synced && root.user-scrolling: Rectangle {
+                            Rectangle {
                                 width: 78px;
                                 height: 28px;
                                 border-radius: 14px;
                                 background: ThemeTokens.accent;
+                                opacity: (root.lyrics-synced && root.user-scrolling) ? 1.0 : 0.0;
+                                visible: self.opacity > 0.01;
+                                animate opacity { duration: 200ms; easing: ThemeTokens.ease-out; }
                                 flw-ta := TouchArea {
                                     mouse-cursor: pointer;
                                     clicked => {
+                                        lyr-flick.jump-to-active();
                                         root.user-scrolling = false;
                                     }
                                 }

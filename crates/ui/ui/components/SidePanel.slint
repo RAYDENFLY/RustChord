@@ -221,6 +221,7 @@ export component SidePanel inherits Rectangle {
     in-out property <string> manual-lyric-artist: "";
     property <bool> lyrics-user-scrolling: false;
     property <bool> manual-lyrics-open: false;
+    property <int> lyrics-jump-req: 0;
 
     Timer {
         interval: 3s;
@@ -873,15 +874,19 @@ export component SidePanel inherits Rectangle {
                     color: ThemeTokens.text-tertiary;
                     vertical-alignment: center;
                 }
-                if root.lyrics-synced && root.lyrics-user-scrolling: Rectangle {
+                Rectangle {
                     width: 74px; height: 22px;
                     border-radius: ThemeTokens.radius-pill;
                     background: ThemeTokens.accent;
                     border-width: 1px;
                     border-color: ThemeTokens.accent;
+                    opacity: (root.lyrics-synced && root.lyrics-user-scrolling) ? 1.0 : 0.0;
+                    visible: self.opacity > 0.01;
+                    animate opacity { duration: 200ms; easing: ThemeTokens.ease-out; }
                     sp-flw-ta := TouchArea {
                         mouse-cursor: pointer;
                         clicked => {
+                            root.lyrics-jump-req += 1;
                             root.lyrics-user-scrolling = false;
                         }
                     }
@@ -938,9 +943,26 @@ export component SidePanel inherits Rectangle {
                     property <length> active-row-y: 0px;
                     property <length> active-row-h: 34px;
                     property <int> active-row-gen: 0;
-                    property <bool> following-active: !root.lyrics-user-scrolling;
-                    changed active-row-gen => {
-                        if (!root.lyrics-user-scrolling && root.lyrics-synced && root.active-lyric-index >= 0) {
+                    property <int> jump-req: root.lyrics-jump-req;
+                    property <bool> program-scrolling: false;
+
+                    changed jump-req => {
+                        self.jump-to-active();
+                    }
+
+                    sp-program-scroll-timer := Timer {
+                        interval: 420ms;
+                        running: false;
+                        triggered => {
+                            sp-lyr-flick.program-scrolling = false;
+                            self.running = false;
+                        }
+                    }
+
+                    public function jump-to-active() {
+                        if (root.lyrics-synced && root.active-lyric-index >= 0 && (self.active-row-y > 0px || root.active-lyric-index == 0)) {
+                            self.program-scrolling = true;
+                            sp-program-scroll-timer.restart();
                             self.content-y = clamp(
                                 -(self.active-row-y + self.active-row-h / 2 - self.height / 2),
                                 -max(0px, self.content-height - self.height),
@@ -948,13 +970,10 @@ export component SidePanel inherits Rectangle {
                             );
                         }
                     }
-                    changed following-active => {
-                        if (self.following-active && root.lyrics-synced && root.active-lyric-index >= 0) {
-                            self.content-y = clamp(
-                                -(self.active-row-y + self.active-row-h / 2 - self.height / 2),
-                                -max(0px, self.content-height - self.height),
-                                0px
-                            );
+
+                    changed active-row-gen => {
+                        if (!root.lyrics-user-scrolling) {
+                            self.jump-to-active();
                         }
                     }
                     width: 100%;
@@ -965,7 +984,9 @@ export component SidePanel inherits Rectangle {
                         easing: ThemeTokens.ease-out;
                     }
                     flicked => {
-                        root.lyrics-user-scrolling = true;
+                        if (!self.program-scrolling) {
+                            root.lyrics-user-scrolling = true;
+                        }
                     }
 
                     lyr-list := VerticalLayout {

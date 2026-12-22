@@ -48,10 +48,13 @@ Statuses reflect the current codebase (`v0.1.0`):
 | Feature | Status | Notes |
 |---|---|---|
 | Native Rust + Slint desktop UI (no Electron runtime) | **Implemented** | `bitchord-app` + `bitchord-ui` (`Slint 1.19`, `femtovg` / software fallback) |
-| Responsive layout, Dark/Light themes, glass styling | **Implemented** | Desktop column side panel (`>= 1100px`) and narrow overlay (`< 1100px`) |
-| Mini-player window | **Implemented** | Always-on-top toggle, live synced lyric line, seekbar, transport controls |
-| Fullscreen player | **Implemented** | Ambient blurred artwork backdrop, synced lyrics auto-scroll, output quick-switch |
-| Queue & autoplay management | **Implemented** | Manual queue reordering/removal + YouTube Music radio autoplay queue |
+| Custom macOS-style frameless title bar | **Implemented** | `no-frame: true`, traffic-light controls, Win32 native drag/resize/Aero Snap, Windows 11 rounded corners |
+| Responsive Home layout & Dark/Light themes | **Implemented** | `Terputar terakhir` responsive 4×4 grid, `150px` horizontal shelves with draggable sliders, `#000000 → #4C0909` liquid glass |
+| Shared segmented tab bar (`SegmentedTabBar`) | **Implemented** | Equal-width slots and smooth `250ms` pill slide in `SidePanel` and `Settings` |
+| Dedicated Search page & persistent history | **Implemented** | Recent search query chips and recently played items from search persisted in SQLite |
+| Mini-player window | **Implemented** | Always-on-top toggle, live synced lyric crossfade, seekbar, transport controls |
+| Fullscreen player & SidePanel lyrics | **Implemented** | Monotonic `Instant`-backed lyric sync, 16px padding → 50% auto-center, floating `A-`/`A+` controls, `"Ikuti lirik"` follow guard |
+| Queue, autoplay & resilient track switching | **Implemented** | Manual queue + YouTube Music radio autoplay, generation-guarded `Next`/`Prev`/`Play` recovery with 10s timeout & retry |
 
 ### Music Sources
 | Feature | Status | Notes |
@@ -91,7 +94,7 @@ Statuses reflect the current codebase (`v0.1.0`):
 | Feature | Status | Notes |
 |---|---|---|
 | Windows Media Controls (SMTC) | **Implemented** | System transport controls and metadata via `souvlaki` |
-| Discord Rich Presence | **Implemented** | Displays currently playing track activity via Discord IPC (`crates/integrations/src/discord.rs`) |
+| Discord Rich Presence | **Implemented** | Discord IPC (`\\.\pipe\discord-ipc-0..9` diagnostics, 17–20 digit App ID validation, auto-reconnect, live status in Settings) |
 | Last.fm & ListenBrainz scrobbling | **Implemented** | Scrobble client and persistent outbox in `bitchord-storage` |
 | Listen Together | **In Progress** | URL validation and session state scaffolding in `crates/integrations` |
 | Discord Community Support | **Available** | Community server on [Discord](https://discord.gg/ga72jZQFba) |
@@ -152,7 +155,7 @@ flowchart TD
     AudioEngine --> Streaming
 ```
 
-- [`crates/app`](crates/app) — Desktop entry point (`bitchord`), `AppController`, artwork resolution pipeline, and Windows WebView2 login helper.
+- [`crates/app`](crates/app) — Desktop entry point (`bitchord`), `AppController`, artwork resolution pipeline, Win32 frameless window integration (`frameless_win`), and Windows WebView2 login helper.
 - [`crates/ui`](crates/ui) — Native [Slint](https://slint.dev/) UI components, dark/light theme tokens, motion primitives, and `MiniPlayerWindow` / `FullscreenPlayerView`.
 - [`crates/settings`](crates/settings) — Typed settings (`settings.toml`) and device audio profiles persisted under `%APPDATA%\BitChord`.
 - [`crates/streaming`](crates/streaming) — `SourceResolver`, BitChord 3-endpoint Addon client, YouTube Music Innertube/player client (`boa_engine` cipher), and `ProxyRouter`.
