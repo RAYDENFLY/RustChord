@@ -372,20 +372,15 @@ component RecentsGridCell inherits Rectangle {
 component SpotifyShelfCard inherits Rectangle {
     in property <SearchResultItem> item;
     in property <length> card-width: 150px;
-    callback clicked();
+    in property <bool> hovered: false;
 
     width: root.card-width;
     height: root.card-width + 52px;
     background: transparent;
 
-    sc-ta := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-
     Rectangle {
         x: 0px;
-        y: sc-ta.has-hover && !ThemeTokens.reduced-motion ? -3px : 0px;
+        y: root.hovered && !ThemeTokens.reduced-motion ? -3px : 0px;
         width: parent.width;
         height: parent.height;
         border-radius: 10px;
@@ -425,11 +420,11 @@ component SpotifyShelfCard inherits Rectangle {
                 // Bottom-right play orb: slide-up + fade on hover
                 Rectangle {
                     x: parent.width - 42px;
-                    y: sc-ta.has-hover ? (parent.height - 42px) : (parent.height - 34px);
+                    y: root.hovered ? (parent.height - 42px) : (parent.height - 34px);
                     width: 34px;
                     height: 34px;
                     border-radius: 17px;
-                    opacity: sc-ta.has-hover ? 1.0 : 0.0;
+                    opacity: root.hovered ? 1.0 : 0.0;
                     background: @linear-gradient(135deg, ThemeTokens.accent-grad-start 0%, ThemeTokens.accent-grad-end 100%);
                     drop-shadow-blur: 10px;
                     drop-shadow-color: ThemeTokens.accent-glow;
@@ -477,6 +472,17 @@ component SpotifyHorizontalShelf inherits VerticalLayout {
     property <length> step-stride: root.card-w + root.card-gap;
     property <int> visible-cards: max(1, floor((root.width + root.card-gap) / root.step-stride));
     property <bool> shelf-scrolling: false;
+    property <bool> dragging: false;
+    property <bool> drag-moved: false;
+    property <bool> drag-right-btn: false;
+    property <bool> axis-locked: false;
+    property <bool> axis-is-horizontal: false;
+    property <length> press-x: 0px;
+    property <length> press-y: 0px;
+    property <length> start-content-x: 0px;
+    property <length> last-drag-x: 0px;
+    property <length> drag-vel-x: 0px;
+    property <int> hovered-card-idx: -1;
 
     spacing: 6px;
 
@@ -515,7 +521,102 @@ component SpotifyHorizontalShelf inherits VerticalLayout {
         height: root.card-w + 46px;
         background: transparent;
 
+        flick := Flickable {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+            interactive: false;
+            content-width: shelf-row.preferred-width;
+            content-height: parent.height;
+            animate content-x {
+                duration: root.dragging ? 0ms : 400ms;
+                easing: ThemeTokens.ease-out;
+            }
+
+            shelf-row := HorizontalLayout {
+                spacing: root.card-gap;
+                for card[cidx] in root.items: SpotifyShelfCard {
+                    property <float> enter-k: (ThemeTokens.reduced-motion || root.items.length > 30)
+                        ? 1.0
+                        : clamp((root.stagger-ms - min(cidx, 7) * 40.0) / 220.0, 0.0, 1.0);
+                    card-width: root.card-w;
+                    hovered: !root.dragging && root.hovered-card-idx == cidx;
+                    visible: (cidx * root.step-stride + flick.content-x + root.card-w >= -root.step-stride)
+                        && (cidx * root.step-stride + flick.content-x <= flick.width + root.step-stride);
+                    opacity: enter-k;
+                    item: card;
+                }
+            }
+        }
+
+        // Drag-to-scroll (left or right mouse button) + card click (<5px) + Shift/horizontal wheel
         hover-ta := TouchArea {
+            mouse-cursor: root.dragging ? grabbing : (root.hovered-card-idx >= 0 ? pointer : default);
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down && (event.button == PointerEventButton.left || event.button == PointerEventButton.right)) {
+                    root.press-x = self.mouse-x;
+                    root.press-y = self.mouse-y;
+                    root.last-drag-x = self.mouse-x;
+                    root.drag-vel-x = 0px;
+                    root.start-content-x = flick.content-x;
+                    root.dragging = false;
+                    root.drag-moved = false;
+                    root.axis-locked = false;
+                    root.axis-is-horizontal = false;
+                    root.drag-right-btn = (event.button == PointerEventButton.right);
+                } else if (event.kind == PointerEventKind.up) {
+                    if (root.dragging) {
+                        let max_scroll = max(0px, flick.content-width - flick.width);
+                        root.dragging = false;
+                        flick.content-x = clamp(flick.content-x + root.drag-vel-x * 6.0, -max_scroll, 0px);
+                        shelf-idle-timer.restart();
+                    } else if (!root.drag-moved && !root.drag-right-btn && event.button == PointerEventButton.left) {
+                        let rel_x = -flick.content-x + self.mouse-x;
+                        let idx = floor(rel_x / root.step-stride);
+                        let offset_in_slot = rel_x - idx * root.step-stride;
+                        if (idx >= 0 && idx < root.items.length && offset_in_slot <= root.card-w) {
+                            root.play-track(root.items[idx].track-key);
+                        }
+                    }
+                    root.drag-right-btn = false;
+                } else if (event.kind == PointerEventKind.cancel) {
+                    root.dragging = false;
+                    root.drag-right-btn = false;
+                }
+            }
+            moved => {
+                if (self.pressed) {
+                    let dx = self.mouse-x - root.press-x;
+                    let dy = self.mouse-y - root.press-y;
+                    if (abs(dx) > 5px || abs(dy) > 5px) {
+                        root.drag-moved = true;
+                    }
+                    if (!root.axis-locked && (abs(dx) >= 8px || abs(dy) >= 8px)) {
+                        root.axis-locked = true;
+                        root.axis-is-horizontal = abs(dx) >= abs(dy);
+                    }
+                    if ((root.axis-is-horizontal || (!root.axis-locked && abs(dx) > 5px)) && flick.content-width > flick.width) {
+                        let max_scroll = max(0px, flick.content-width - flick.width);
+                        root.dragging = true;
+                        root.shelf-scrolling = true;
+                        root.drag-vel-x = self.mouse-x - root.last-drag-x;
+                        root.last-drag-x = self.mouse-x;
+                        flick.content-x = clamp(root.start-content-x + dx, -max_scroll, 0px);
+                    }
+                } else if (self.has-hover) {
+                    let rel_x = -flick.content-x + self.mouse-x;
+                    let idx = floor(rel_x / root.step-stride);
+                    let offset_in_slot = rel_x - idx * root.step-stride;
+                    if (idx >= 0 && idx < root.items.length && offset_in_slot <= root.card-w) {
+                        root.hovered-card-idx = idx;
+                    } else {
+                        root.hovered-card-idx = -1;
+                    }
+                } else {
+                    root.hovered-card-idx = -1;
+                }
+            }
             scroll-event(event) => {
                 if (event.modifiers.shift || abs(event.delta-x) > abs(event.delta-y)) {
                     let delta = abs(event.delta-x) > abs(event.delta-y) ? event.delta-x : event.delta-y;
@@ -528,35 +629,6 @@ component SpotifyHorizontalShelf inherits VerticalLayout {
                     return accept;
                 }
                 reject
-            }
-        }
-
-        flick := Flickable {
-            x: 0px;
-            y: 0px;
-            width: parent.width;
-            height: parent.height;
-            interactive: false;
-            content-width: shelf-row.preferred-width;
-            content-height: parent.height;
-            animate content-x {
-                duration: 350ms;
-                easing: ThemeTokens.ease-out;
-            }
-
-            shelf-row := HorizontalLayout {
-                spacing: root.card-gap;
-                for card[cidx] in root.items: SpotifyShelfCard {
-                    property <float> enter-k: (ThemeTokens.reduced-motion || root.items.length > 30)
-                        ? 1.0
-                        : clamp((root.stagger-ms - min(cidx, 7) * 40.0) / 220.0, 0.0, 1.0);
-                    card-width: root.card-w;
-                    visible: (cidx * root.step-stride + flick.content-x + root.card-w >= -root.step-stride)
-                        && (cidx * root.step-stride + flick.content-x <= flick.width + root.step-stride);
-                    opacity: enter-k;
-                    item: card;
-                    clicked => { root.play-track(card.track-key); }
-                }
             }
         }
 

@@ -652,9 +652,65 @@ fn sync_playback_to_ui(window: &MainWindow, controller: &AppController) {
     window.set_audio_output(model);
 }
 
+fn best_track_cover_url(track: &SourceTrack) -> Option<String> {
+    if let Some(url) = track
+        .artwork_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+    {
+        return Some(url.to_string());
+    }
+    if track.source_kind == bitchord_streaming::SourceKind::YouTubeMusic
+        && !track.track_id.trim().is_empty()
+    {
+        return Some(format!(
+            "https://i.ytimg.com/vi/{}/hqdefault.jpg",
+            track.track_id.trim()
+        ));
+    }
+    None
+}
+
+fn spawn_queue_artwork_loads(
+    tracks: &[SourceTrack],
+    pipeline: ArtworkPipeline,
+    rt: &Runtime,
+    weak_ui: slint::Weak<MainWindow>,
+) {
+    for (idx, track) in tracks.iter().take(40).enumerate() {
+        let Some(url) = best_track_cover_url(track) else {
+            continue;
+        };
+        let pip = pipeline.clone();
+        let w = weak_ui.clone();
+        rt.spawn(async move {
+            if let Ok(decoded) = pip
+                .fetch_and_decode_sized(&url, 128, CancellationToken::new())
+                .await
+            {
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(win) = w.upgrade() {
+                        let model = win.get_queue_items();
+                        if let Some(vm) = model.as_any().downcast_ref::<VecModel<QueueUiItem>>()
+                            && let Some(mut row) = vm.row_data(idx)
+                        {
+                            row.artwork = decoded.to_slint_image();
+                            row.has_artwork = true;
+                            vm.set_row_data(idx, row);
+                        }
+                    }
+                });
+            }
+        });
+    }
+}
+
 fn sync_queue_to_ui(window: &MainWindow, controller: &AppController) {
+    let mut raw_tracks = Vec::new();
     let items: Vec<QueueUiItem> = if let Ok(q) = controller.playback_ctrl.queue().lock() {
         let cur = q.cursor();
+        raw_tracks = q.items().to_vec();
         q.items()
             .iter()
             .enumerate()
@@ -674,6 +730,12 @@ fn sync_queue_to_ui(window: &MainWindow, controller: &AppController) {
         Vec::new()
     };
     window.set_queue_items(ModelRc::new(VecModel::from(items)));
+    spawn_queue_artwork_loads(
+        &raw_tracks,
+        controller.artwork_pipeline.clone(),
+        &controller.runtime,
+        window.as_weak(),
+    );
     sync_autoplay_to_ui(window, controller);
 }
 
@@ -3260,15 +3322,177 @@ fn format_duration_opt(secs: Option<u32>) -> String {
     }
 }
 
+fn spawn_recents_artwork_loads(
+    tracks: &[SourceTrack],
+    pipeline: ArtworkPipeline,
+    rt: &Runtime,
+    weak_ui: slint::Weak<MainWindow>,
+) {
+    for (idx, track) in tracks.iter().take(16).enumerate() {
+        let Some(url) = best_track_cover_url(track) else {
+            continue;
+        };
+        let pip = pipeline.clone();
+        let w = weak_ui.clone();
+        rt.spawn(async move {
+            if let Ok(decoded) = pip
+                .fetch_and_decode_sized(&url, 128, CancellationToken::new())
+                .await
+            {
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(win) = w.upgrade() {
+                        let model = win.get_home_recents();
+                        if let Some(vm) =
+                            model.as_any().downcast_ref::<VecModel<SearchResultItem>>()
+                            && let Some(mut row) = vm.row_data(idx)
+                        {
+                            row.artwork = decoded.to_slint_image();
+                            row.has_artwork = true;
+                            vm.set_row_data(idx, row);
+                        }
+                    }
+                });
+            }
+        });
+    }
+}
+
+fn spawn_history_artwork_loads(
+    tracks: &[SourceTrack],
+    pipeline: ArtworkPipeline,
+    rt: &Runtime,
+    weak_ui: slint::Weak<MainWindow>,
+) {
+    for (idx, track) in tracks.iter().take(60).enumerate() {
+        let Some(url) = best_track_cover_url(track) else {
+            continue;
+        };
+        let pip = pipeline.clone();
+        let w = weak_ui.clone();
+        rt.spawn(async move {
+            if let Ok(decoded) = pip
+                .fetch_and_decode_sized(&url, 128, CancellationToken::new())
+                .await
+            {
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(win) = w.upgrade() {
+                        let model = win.get_history_items();
+                        if let Some(vm) = model.as_any().downcast_ref::<VecModel<HistoryUiItem>>()
+                            && let Some(mut row) = vm.row_data(idx)
+                        {
+                            row.artwork = decoded.to_slint_image();
+                            row.has_artwork = true;
+                            vm.set_row_data(idx, row);
+                        }
+                    }
+                });
+            }
+        });
+    }
+}
+
+fn spawn_playlist_detail_artwork_loads(
+    tracks: &[SourceTrack],
+    pipeline: ArtworkPipeline,
+    rt: &Runtime,
+    weak_ui: slint::Weak<MainWindow>,
+) {
+    for (idx, track) in tracks.iter().take(80).enumerate() {
+        let Some(url) = best_track_cover_url(track) else {
+            continue;
+        };
+        let pip = pipeline.clone();
+        let w = weak_ui.clone();
+        rt.spawn(async move {
+            if let Ok(decoded) = pip
+                .fetch_and_decode_sized(&url, 128, CancellationToken::new())
+                .await
+            {
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(win) = w.upgrade() {
+                        let model = win.get_selected_playlist_tracks();
+                        if let Some(vm) = model
+                            .as_any()
+                            .downcast_ref::<VecModel<PlaylistTrackUiItem>>()
+                            && let Some(mut row) = vm.row_data(idx)
+                        {
+                            row.artwork = decoded.to_slint_image();
+                            row.has_artwork = true;
+                            vm.set_row_data(idx, row);
+                        }
+                    }
+                });
+            }
+        });
+    }
+}
+
+fn spawn_user_playlists_cover_loads(
+    playlist_covers: Vec<(usize, Vec<SourceTrack>)>,
+    pipeline: ArtworkPipeline,
+    rt: &Runtime,
+    weak_ui: slint::Weak<MainWindow>,
+) {
+    for (pl_idx, tracks) in playlist_covers {
+        for (slot, track) in tracks.into_iter().take(4).enumerate() {
+            let Some(url) = best_track_cover_url(&track) else {
+                continue;
+            };
+            let pip = pipeline.clone();
+            let w = weak_ui.clone();
+            rt.spawn(async move {
+                if let Ok(decoded) = pip
+                    .fetch_and_decode_sized(&url, 160, CancellationToken::new())
+                    .await
+                {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(win) = w.upgrade() {
+                            let model = win.get_user_playlists();
+                            if let Some(vm) = model
+                                .as_any()
+                                .downcast_ref::<VecModel<UserPlaylistUiItem>>()
+                                && let Some(mut row) = vm.row_data(pl_idx)
+                            {
+                                let img = decoded.to_slint_image();
+                                match slot {
+                                    0 => {
+                                        row.cover0 = img;
+                                        row.has_cover0 = true;
+                                    }
+                                    1 => {
+                                        row.cover1 = img;
+                                        row.has_cover1 = true;
+                                    }
+                                    2 => {
+                                        row.cover2 = img;
+                                        row.has_cover2 = true;
+                                    }
+                                    _ => {
+                                        row.cover3 = img;
+                                        row.has_cover3 = true;
+                                    }
+                                }
+                                vm.set_row_data(pl_idx, row);
+                            }
+                        }
+                    });
+                }
+            });
+        }
+    }
+}
+
 fn sync_history_to_ui(window: &MainWindow, controller: &AppController) {
     let rows = controller.db.list_play_history(200).unwrap_or_default();
     let mut ui_items = Vec::with_capacity(rows.len());
+    let mut history_tracks = Vec::with_capacity(rows.len());
     let mut recents = Vec::new();
     for (id, json, played_at) in rows {
         if let Ok(trk) = serde_json::from_str::<SourceTrack>(&json) {
             if recents.len() < 16 {
                 recents.push(trk.clone());
             }
+            history_tracks.push(trk.clone());
             ui_items.push(HistoryUiItem {
                 id: id as i32,
                 track_key: SharedString::from(&trk.track_key),
@@ -3283,8 +3507,20 @@ fn sync_history_to_ui(window: &MainWindow, controller: &AppController) {
         }
     }
     window.set_history_items(ModelRc::new(VecModel::from(ui_items)));
+    spawn_history_artwork_loads(
+        &history_tracks,
+        controller.artwork_pipeline.clone(),
+        &controller.runtime,
+        window.as_weak(),
+    );
     if !recents.is_empty() {
         window.set_home_recents(source_tracks_to_ui(&recents));
+        spawn_recents_artwork_loads(
+            &recents,
+            controller.artwork_pipeline.clone(),
+            &controller.runtime,
+            window.as_weak(),
+        );
     }
 }
 
@@ -3298,13 +3534,14 @@ fn sync_playlist_detail_to_ui(window: &MainWindow, controller: &AppController, p
     }
     if playlist_id == -1 {
         let rows = controller.db.list_liked_tracks().unwrap_or_default();
+        let mut raw_tracks = Vec::new();
         let items: Vec<PlaylistTrackUiItem> = rows
             .into_iter()
             .enumerate()
             .filter_map(|(idx, (json, _))| {
-                serde_json::from_str::<SourceTrack>(&json)
-                    .ok()
-                    .map(|trk| PlaylistTrackUiItem {
+                serde_json::from_str::<SourceTrack>(&json).ok().map(|trk| {
+                    raw_tracks.push(trk.clone());
+                    PlaylistTrackUiItem {
                         position: idx as i32,
                         track_key: SharedString::from(&trk.track_key),
                         title: SharedString::from(&trk.title),
@@ -3313,7 +3550,8 @@ fn sync_playlist_detail_to_ui(window: &MainWindow, controller: &AppController, p
                         duration_text: SharedString::from(format_duration_opt(trk.duration_secs)),
                         artwork: slint::Image::default(),
                         has_artwork: false,
-                    })
+                    }
+                })
             })
             .collect();
         window.set_selected_playlist_name(SharedString::from("Lagu yang Disukai"));
@@ -3322,6 +3560,12 @@ fn sync_playlist_detail_to_ui(window: &MainWindow, controller: &AppController, p
         ));
         window.set_selected_playlist_is_system(true);
         window.set_selected_playlist_tracks(ModelRc::new(VecModel::from(items)));
+        spawn_playlist_detail_artwork_loads(
+            &raw_tracks,
+            controller.artwork_pipeline.clone(),
+            &controller.runtime,
+            window.as_weak(),
+        );
         return;
     }
     let playlists = controller.db.list_user_playlists().unwrap_or_default();
@@ -3337,12 +3581,13 @@ fn sync_playlist_detail_to_ui(window: &MainWindow, controller: &AppController, p
         .db
         .get_user_playlist_tracks(i64::from(playlist_id))
         .unwrap_or_default();
+    let mut raw_tracks = Vec::new();
     let items: Vec<PlaylistTrackUiItem> = rows
         .into_iter()
         .filter_map(|(pos, json)| {
-            serde_json::from_str::<SourceTrack>(&json)
-                .ok()
-                .map(|trk| PlaylistTrackUiItem {
+            serde_json::from_str::<SourceTrack>(&json).ok().map(|trk| {
+                raw_tracks.push(trk.clone());
+                PlaylistTrackUiItem {
                     position: pos as i32,
                     track_key: SharedString::from(&trk.track_key),
                     title: SharedString::from(&trk.title),
@@ -3351,14 +3596,28 @@ fn sync_playlist_detail_to_ui(window: &MainWindow, controller: &AppController, p
                     duration_text: SharedString::from(format_duration_opt(trk.duration_secs)),
                     artwork: slint::Image::default(),
                     has_artwork: false,
-                })
+                }
+            })
         })
         .collect();
     window.set_selected_playlist_tracks(ModelRc::new(VecModel::from(items)));
+    spawn_playlist_detail_artwork_loads(
+        &raw_tracks,
+        controller.artwork_pipeline.clone(),
+        &controller.runtime,
+        window.as_weak(),
+    );
 }
 
 fn sync_user_playlists_to_ui(window: &MainWindow, controller: &AppController) {
     let liked_rows = controller.db.list_liked_tracks().unwrap_or_default();
+    let mut cover_targets: Vec<(usize, Vec<SourceTrack>)> = Vec::new();
+    let liked_tracks: Vec<SourceTrack> = liked_rows
+        .iter()
+        .take(4)
+        .filter_map(|(json, _)| serde_json::from_str::<SourceTrack>(json).ok())
+        .collect();
+    cover_targets.push((0, liked_tracks));
     let mut playlists_ui = Vec::new();
     playlists_ui.push(UserPlaylistUiItem {
         id: -1,
@@ -3376,6 +3635,16 @@ fn sync_user_playlists_to_ui(window: &MainWindow, controller: &AppController) {
         has_cover3: false,
     });
     for (id, name, desc, count) in controller.db.list_user_playlists().unwrap_or_default() {
+        let pl_tracks: Vec<SourceTrack> = controller
+            .db
+            .get_user_playlist_tracks(id)
+            .unwrap_or_default()
+            .into_iter()
+            .take(4)
+            .filter_map(|(_, json)| serde_json::from_str::<SourceTrack>(&json).ok())
+            .collect();
+        let pl_idx = playlists_ui.len();
+        cover_targets.push((pl_idx, pl_tracks));
         playlists_ui.push(UserPlaylistUiItem {
             id: id as i32,
             name: SharedString::from(name),
@@ -3393,6 +3662,12 @@ fn sync_user_playlists_to_ui(window: &MainWindow, controller: &AppController) {
         });
     }
     window.set_user_playlists(ModelRc::new(VecModel::from(playlists_ui)));
+    spawn_user_playlists_cover_loads(
+        cover_targets,
+        controller.artwork_pipeline.clone(),
+        &controller.runtime,
+        window.as_weak(),
+    );
     let cur_pid = window.get_selected_playlist_id();
     if cur_pid != 0 {
         sync_playlist_detail_to_ui(window, controller, cur_pid);
