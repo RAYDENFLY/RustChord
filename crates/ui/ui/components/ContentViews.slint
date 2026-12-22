@@ -132,10 +132,8 @@ component ActionButton inherits Rectangle {
         border-color: accent-style
             ? #FFFFFF2E
             : (ta.has-hover ? ThemeTokens.glass-border-hover : ThemeTokens.glass-border);
-        drop-shadow-blur: accent-style ? (ta.has-hover ? 16px : 10px) : 0px;
-        drop-shadow-color: accent-style ? ThemeTokens.accent-glow : transparent;
 
-        animate y, width, height, background, border-color, drop-shadow-blur {
+        animate y, width, height, background, border-color {
             duration: ThemeTokens.dur-fast;
             easing: ThemeTokens.ease-out;
         }
@@ -231,8 +229,6 @@ component SpotifyQuickCard inherits Rectangle {
                 border-radius: 17px;
                 opacity: qa-ta.has-hover ? 1.0 : 0.0;
                 background: @linear-gradient(135deg, ThemeTokens.accent-grad-start 0%, ThemeTokens.accent-grad-end 100%);
-                drop-shadow-blur: 10px;
-                drop-shadow-color: ThemeTokens.accent-glow;
                 animate opacity { duration: ThemeTokens.dur-ui; easing: ThemeTokens.ease-out; }
 
                 VectorIcon {
@@ -426,8 +422,6 @@ component SpotifyShelfCard inherits Rectangle {
                     border-radius: 17px;
                     opacity: root.hovered ? 1.0 : 0.0;
                     background: @linear-gradient(135deg, ThemeTokens.accent-grad-start 0%, ThemeTokens.accent-grad-end 100%);
-                    drop-shadow-blur: 10px;
-                    drop-shadow-color: ThemeTokens.accent-glow;
                     animate y, opacity { duration: ThemeTokens.dur-ui; easing: ThemeTokens.ease-out; }
 
                     VectorIcon {
@@ -1113,6 +1107,10 @@ export component ContentArea inherits Rectangle {
     in property <bool> is-dark: true;
     in property <bool> bit-perfect-exclusive: false;
     in property <string> settings-path: "%APPDATA%\\RustCord\\settings.toml";
+    in-out property <bool> power-saver-mode: false;
+    in-out property <bool> reduced-motion-enabled: false;
+    in-out property <bool> auto-power-saver-on-battery: true;
+    in property <string> renderer-backend: "auto";
 
     // Source & Addon Management state
     in property <bool> yt-enabled: true;
@@ -1226,6 +1224,10 @@ export component ContentArea inherits Rectangle {
     callback move-lyrics-source(string, int);
     callback toggle-lyrics-prefer-synced();
     callback clear-lyrics-cache();
+    callback toggle-power-saver();
+    callback toggle-reduced-motion();
+    callback toggle-auto-power-saver-battery();
+    callback cycle-renderer-backend();
     callback search-changed(string);
     callback focus-search();
     callback select-search-result(int);
@@ -2774,6 +2776,38 @@ export component ContentArea inherits Rectangle {
                                 description: "Simpan hasil dan TTL 7 hari untuk tidak ditemukan";
                                 action-label: "Hapus cache lirik";
                                 clicked => { root.clear-lyrics-cache(); }
+                            }
+
+                            Text {
+                                text: "KINERJA & HEMAT DAYA";
+                                font-size: 10px;
+                                font-weight: 600;
+                                color: ThemeTokens.text-tertiary;
+                                letter-spacing: 0.7px;
+                            }
+                            SettingActionRow {
+                                title: "Mode hemat daya";
+                                description: "Matikan animasi dekoratif, ambient cover, shimmer, dan bayangan blur untuk menekan GPU/CPU";
+                                action-label: root.power-saver-mode ? "Aktif" : "Nonaktif";
+                                clicked => { root.toggle-power-saver(); }
+                            }
+                            SettingActionRow {
+                                title: "Kurangi animasi";
+                                description: "Ganti animasi gerak menjadi transisi cepat yang ringan";
+                                action-label: root.reduced-motion-enabled ? "Aktif" : "Nonaktif";
+                                clicked => { root.toggle-reduced-motion(); }
+                            }
+                            SettingActionRow {
+                                title: "Hemat daya otomatis saat baterai";
+                                description: "Aktifkan Mode hemat daya otomatis ketika laptop memakai baterai";
+                                action-label: root.auto-power-saver-on-battery ? "Ya" : "Tidak";
+                                clicked => { root.toggle-auto-power-saver-battery(); }
+                            }
+                            SettingActionRow {
+                                title: "Renderer UI (berlaku setelah restart)";
+                                description: "Pilih backend grafis: Auto, FemtoVG (GPU), Skia, atau Software (CPU)";
+                                action-label: root.renderer-backend;
+                                clicked => { root.cycle-renderer-backend(); }
                             }
 
                             Text {

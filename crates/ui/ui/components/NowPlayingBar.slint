@@ -24,10 +24,8 @@ component DockIconButton inherits Rectangle {
             : (touch.has-hover ? ThemeTokens.glass-bg-elevated : transparent));
     border-width: primary ? 1px : (active ? 1px : 0px);
     border-color: primary ? #FFFFFF26 : (active ? ThemeTokens.accent : transparent);
-    drop-shadow-blur: primary ? (touch.has-hover ? 18px : 12px) : 0px;
-    drop-shadow-color: primary ? ThemeTokens.accent-glow : transparent;
 
-    animate background, drop-shadow-blur { duration: ThemeTokens.dur-fast; easing: ThemeTokens.ease-out; }
+    animate background { duration: ThemeTokens.dur-fast; easing: ThemeTokens.ease-out; }
 
     touch := TouchArea {
         mouse-cursor: pointer;
@@ -121,13 +119,13 @@ export component NowPlayingBar inherits Rectangle {
     background: ThemeTokens.is-dark ? #FFFFFF0F : #FFFFFFC8;
     border-width: 1px;
     border-color: ThemeTokens.is-dark ? #FFFFFF1F : #00000018;
-    drop-shadow-blur: 28px;
-    drop-shadow-offset-y: 10px;
+    drop-shadow-blur: ThemeTokens.power-saver-mode ? 0px : 18px;
+    drop-shadow-offset-y: 8px;
     drop-shadow-color: ThemeTokens.glass-shadow-dock;
     clip: true;
 
     // Rust-blurred 64x64 cover art backdrop + linear glass sheen
-    if root.has-track-artwork: Image {
+    if root.has-track-artwork && !ThemeTokens.power-saver-mode: Image {
         x: 0px;
         y: 0px;
         width: 100%;

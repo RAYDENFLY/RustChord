@@ -156,6 +156,10 @@ export component MainWindow inherits Window {
     in-out property <bool> quick-audio-popover-open: false;
     in-out property <bool> is-playing: false;
     in-out property <bool> is-resolving: false;
+    in-out property <bool> power-saver-mode: false;
+    in-out property <bool> reduced-motion-enabled: false;
+    in-out property <bool> auto-power-saver-on-battery: true;
+    in-out property <string> renderer-backend: "auto";
     in-out property <bool> shuffle-enabled: false;
     in-out property <int> repeat-mode: 0;
     in-out property <float> progress: 0.0;
@@ -282,6 +286,10 @@ export component MainWindow inherits Window {
     callback toggle-limiter();
     callback toggle-crossfade();
     callback import-autoeq(string);
+    callback toggle-power-saver();
+    callback toggle-reduced-motion();
+    callback toggle-auto-power-saver-battery();
+    callback cycle-renderer-backend();
 
     property <bool> compact-layout: root.width < 1020px;
     property <bool> narrow-window: root.width < 1100px;
@@ -923,6 +931,14 @@ export component MainWindow inherits Window {
                         toggle-limiter => { root.toggle-limiter(); }
                         toggle-crossfade => { root.toggle-crossfade(); }
                         import-autoeq(t) => { root.import-autoeq(t); }
+                        power-saver-mode: root.power-saver-mode;
+                        reduced-motion-enabled: root.reduced-motion-enabled;
+                        auto-power-saver-on-battery: root.auto-power-saver-on-battery;
+                        renderer-backend: root.renderer-backend;
+                        toggle-power-saver => { root.toggle-power-saver(); }
+                        toggle-reduced-motion => { root.toggle-reduced-motion(); }
+                        toggle-auto-power-saver-battery => { root.toggle-auto-power-saver-battery(); }
+                        cycle-renderer-backend => { root.cycle-renderer-backend(); }
                         }
 
                         // Desktop SidePanel column (>= 1100px): shrinks ContentArea smoothly, never covers it

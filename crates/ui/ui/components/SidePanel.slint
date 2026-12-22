@@ -875,8 +875,8 @@ export component SidePanel inherits Rectangle {
     background: ThemeTokens.bg-panel;
     border-width: 1px;
     border-color: ThemeTokens.glass-border;
-    drop-shadow-blur: 24px;
-    drop-shadow-offset-y: 8px;
+    drop-shadow-blur: ThemeTokens.power-saver-mode ? 0px : 18px;
+    drop-shadow-offset-y: 6px;
     drop-shadow-color: ThemeTokens.glass-shadow-card;
 
     // Swallow stray clicks on panel background/padding so they never bleed behind

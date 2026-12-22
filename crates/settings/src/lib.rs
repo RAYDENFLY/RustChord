@@ -466,6 +466,28 @@ fn default_data_version() -> u32 {
     CURRENT_DATA_VERSION
 }
 
+/// Performance, GPU/CPU power-saving, and renderer preferences.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PerformanceSettings {
+    pub power_saver_mode: bool,
+    pub reduced_motion: bool,
+    pub auto_power_saver_on_battery: bool,
+    /// `"auto"`, `"femtovg"`, `"skia"`, or `"software"` (applied on next launch).
+    pub renderer_backend: String,
+}
+
+impl Default for PerformanceSettings {
+    fn default() -> Self {
+        Self {
+            power_saver_mode: false,
+            reduced_motion: false,
+            auto_power_saver_on_battery: true,
+            renderer_backend: "auto".to_string(),
+        }
+    }
+}
+
 /// Root typed application configuration persisted to `%APPDATA%\RustCord\settings.toml`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -481,6 +503,7 @@ pub struct AppSettings {
     pub proxy: ProxySettings,
     pub sources: SourceSettings,
     pub lyrics: LyricsSettings,
+    pub performance: PerformanceSettings,
 }
 
 impl Default for AppSettings {
@@ -496,6 +519,7 @@ impl Default for AppSettings {
             proxy: ProxySettings::default(),
             sources: SourceSettings::default(),
             lyrics: LyricsSettings::default(),
+            performance: PerformanceSettings::default(),
         }
     }
 }

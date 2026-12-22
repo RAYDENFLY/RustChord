@@ -546,15 +546,31 @@ fn sync_playback_to_ui(window: &MainWindow, controller: &AppController) {
         snap.is_playing,
         snap.status_label == "Mencari posisi...",
     );
-    window.set_track_title(SharedString::from(snap.title));
-    window.set_track_subtitle(SharedString::from(snap.subtitle));
-    window.set_playback_status(SharedString::from(snap.status_label));
-    window.set_is_playing(snap.is_playing);
-    if !snap.is_playing || snap.duration_seconds == 0 {
+    if window.get_track_title().as_str() != snap.title {
+        window.set_track_title(SharedString::from(&snap.title));
+    }
+    if window.get_track_subtitle().as_str() != snap.subtitle {
+        window.set_track_subtitle(SharedString::from(&snap.subtitle));
+    }
+    if window.get_playback_status().as_str() != snap.status_label {
+        window.set_playback_status(SharedString::from(&snap.status_label));
+    }
+    if window.get_is_playing() != snap.is_playing {
+        window.set_is_playing(snap.is_playing);
+    }
+    if (!snap.is_playing || snap.duration_seconds == 0)
+        && (window.get_progress() - safe_progress).abs() >= 0.0015
+    {
         window.set_progress(safe_progress);
     }
-    window.set_elapsed_text(SharedString::from(format_mm_ss(snap.elapsed_seconds)));
-    window.set_duration_text(SharedString::from(format_mm_ss(snap.duration_seconds)));
+    let elapsed_str = format_mm_ss(snap.elapsed_seconds);
+    if window.get_elapsed_text().as_str() != elapsed_str {
+        window.set_elapsed_text(SharedString::from(elapsed_str));
+    }
+    let duration_str = format_mm_ss(snap.duration_seconds);
+    if window.get_duration_text().as_str() != duration_str {
+        window.set_duration_text(SharedString::from(duration_str));
+    }
     if snap.is_playing {
         // Lyrics are synced exclusively from the single monotonic clock in the UI timer.
     } else if window.get_active_lyric_index() < 0 && window.get_lyrics_synced() {
@@ -1235,8 +1251,7 @@ fn ensure_motion_timer_running() {
             || guard.track_tween.active
             || guard.fav_burst_tween.active
             || guard.toast_tween.active
-            || guard.toast_hold_secs > 0.0
-            || guard.progress_interp.is_playing;
+            || guard.toast_hold_secs > 0.0;
         if !active || guard.timer.running() {
             return false;
         }
@@ -1250,7 +1265,7 @@ fn ensure_motion_timer_running() {
         let guard = m.borrow();
         guard.timer.start(
             slint::TimerMode::Repeated,
-            Duration::from_millis(12),
+            Duration::from_millis(16),
             || {
                 UI_MOTION.with(|m_inner| {
                     let mut st = m_inner.borrow_mut();
@@ -1260,7 +1275,6 @@ fn ensure_motion_timer_running() {
                         .map(|t| now.saturating_duration_since(t).as_secs_f32())
                         .unwrap_or(1.0 / 60.0);
                     st.last_tick = Some(now);
-                    st.mesh_phase += dt;
 
                     let fs_active = st.fullscreen_spring.step(dt);
                     let amb_active = st.ambient.step(dt);
@@ -1288,49 +1302,55 @@ fn ensure_motion_timer_running() {
                         }
                     }
 
-                    let playing = st.progress_interp.is_playing;
-                    if playing {
-                        st.eq_phase = (st.eq_phase + dt * 1.65).fract();
-                    }
-                    let next_progress = st.progress_interp.step(dt);
-
                     if let Some(weak) = st.weak_ui.clone()
                         && let Some(win) = weak.upgrade()
                     {
-                        win.set_fullscreen_morph(st.fullscreen_spring.value.clamp(0.0, 1.0));
-                        win.set_page_motion(st.page_tween.eased());
-                        win.set_page_stagger_ms(st.page_stagger_ms);
+                        let fs_val = st.fullscreen_spring.value.clamp(0.0, 1.0);
+                        if (win.get_fullscreen_morph() - fs_val).abs() > 0.0005 {
+                            win.set_fullscreen_morph(fs_val);
+                        }
+                        let pm = st.page_tween.eased();
+                        if (win.get_page_motion() - pm).abs() > 0.0005 {
+                            win.set_page_motion(pm);
+                        }
+                        if (win.get_page_stagger_ms() - st.page_stagger_ms).abs() > 0.1 {
+                            win.set_page_stagger_ms(st.page_stagger_ms);
+                        }
                         let sm = if st.search_open {
                             st.search_tween.eased()
                         } else {
                             1.0 - st.search_tween.eased()
-                        };
-                        win.set_search_motion(sm.clamp(0.0, 1.0));
-                        win.set_search_stagger_ms(st.search_stagger_ms);
-                        win.set_track_transition(st.track_tween.eased());
-                        win.set_fav_burst_progress(if st.fav_burst_tween.active {
+                        }
+                        .clamp(0.0, 1.0);
+                        if (win.get_search_motion() - sm).abs() > 0.0005 {
+                            win.set_search_motion(sm);
+                        }
+                        if (win.get_search_stagger_ms() - st.search_stagger_ms).abs() > 0.1 {
+                            win.set_search_stagger_ms(st.search_stagger_ms);
+                        }
+                        let tt = st.track_tween.eased();
+                        if (win.get_track_transition() - tt).abs() > 0.0005 {
+                            win.set_track_transition(tt);
+                        }
+                        let fb = if st.fav_burst_tween.active {
                             st.fav_burst_tween.linear()
                         } else {
                             0.0
-                        });
+                        };
+                        if (win.get_fav_burst_progress() - fb).abs() > 0.0005 {
+                            win.set_fav_burst_progress(fb);
+                        }
                         let toast_p = if st.toast_dismissing {
                             1.0 - st.toast_tween.eased()
                         } else if st.toast_hold_secs > 0.0 || st.toast_tween.active {
                             st.toast_tween.eased()
                         } else {
                             0.0
-                        };
-                        win.set_toast_progress(toast_p.clamp(0.0, 1.0));
-                        let lyric_sync_args = if playing {
-                            win.set_progress(next_progress);
-                            win.global::<ThemeTokens>().set_eq_bar_phase(st.eq_phase);
-                            Some((
-                                st.progress_interp.elapsed_secs,
-                                st.mini_ui.as_ref().and_then(|w| w.upgrade()),
-                            ))
-                        } else {
-                            None
-                        };
+                        }
+                        .clamp(0.0, 1.0);
+                        if (win.get_toast_progress() - toast_p).abs() > 0.0005 {
+                            win.set_toast_progress(toast_p);
+                        }
                         if amb_active || fs_active {
                             push_mesh_frame(&mut st, &win);
                         }
@@ -1343,20 +1363,9 @@ fn ensure_motion_timer_running() {
                             && !track_active
                             && !fav_active
                             && !toast_active
-                            && !playing
                         {
                             st.timer.stop();
                             st.last_tick = None;
-                        }
-                        drop(st);
-                        if let Some((elapsed_est, mini_opt)) = lyric_sync_args {
-                            sync_active_lyric(
-                                &win,
-                                mini_opt.as_ref(),
-                                elapsed_est,
-                                false,
-                                "ui_timer",
-                            );
                         }
                         return;
                     }
@@ -1370,7 +1379,6 @@ fn ensure_motion_timer_running() {
                         && !track_active
                         && !fav_active
                         && !toast_active
-                        && !playing
                     {
                         st.timer.stop();
                         st.last_tick = None;
@@ -3776,10 +3784,63 @@ fn spawn_account_profile_fetch(ctrl: Arc<Mutex<AppController>>, weak: slint::Wea
     });
 }
 
+fn is_windows_on_battery() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        #[repr(C)]
+        #[derive(Default)]
+        struct SystemPowerStatus {
+            ac_line_status: u8,
+            battery_flag: u8,
+            battery_life_percent: u8,
+            system_status_flag: u8,
+            battery_life_time: u32,
+            battery_full_life_time: u32,
+        }
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetSystemPowerStatus(lp_system_power_status: *mut SystemPowerStatus) -> i32;
+        }
+        let mut status = SystemPowerStatus::default();
+        if unsafe { GetSystemPowerStatus(&mut status) } != 0 {
+            // ACLineStatus == 0 means Offline (running on battery)
+            return status.ac_line_status == 0;
+        }
+    }
+    false
+}
+
+fn sync_performance_settings_to_ui(window: &MainWindow, controller: &AppController) {
+    let battery_saver =
+        controller.settings.performance.auto_power_saver_on_battery && is_windows_on_battery();
+    let effective_power_saver = controller.settings.performance.power_saver_mode || battery_saver;
+    let effective_reduced = controller.settings.performance.reduced_motion || effective_power_saver;
+    window.set_power_saver_mode(effective_power_saver);
+    window.set_reduced_motion_enabled(controller.settings.performance.reduced_motion);
+    window.set_auto_power_saver_on_battery(
+        controller.settings.performance.auto_power_saver_on_battery,
+    );
+    window.set_renderer_backend(SharedString::from(
+        match controller.settings.performance.renderer_backend.as_str() {
+            "femtovg" => "FemtoVG (GPU)",
+            "skia" => "Skia",
+            "software" => "Software (CPU)",
+            _ => "Auto",
+        },
+    ));
+    let tokens = window.global::<ThemeTokens>();
+    tokens.set_power_saver_mode(effective_power_saver);
+    tokens.set_reduced_motion(effective_reduced);
+    UI_MOTION.with(|m| {
+        m.borrow_mut().reduced_motion = effective_reduced;
+    });
+}
+
 fn apply_initial_state(window: &MainWindow, controller: &AppController) {
     window
         .global::<ThemeTokens>()
         .set_is_dark(controller.is_dark());
+    sync_performance_settings_to_ui(window, controller);
     window.set_active_panel(SharedString::from(side_panel_to_str(
         controller.settings.ui.active_panel,
     )));
@@ -3839,6 +3900,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .as_deref()
         .map(load_settings)
         .unwrap_or_default();
+
+    if std::env::var_os("SLINT_BACKEND").is_none() {
+        match settings.performance.renderer_backend.as_str() {
+            "software" => unsafe { std::env::set_var("SLINT_BACKEND", "software") },
+            "skia" => unsafe { std::env::set_var("SLINT_BACKEND", "winit-skia") },
+            "femtovg" => unsafe { std::env::set_var("SLINT_BACKEND", "winit-femtovg") },
+            _ => {}
+        }
+    }
 
     let initial_width = settings.window.width.round().max(840.0) as u32;
     let initial_height = settings.window.height.round().max(560.0) as u32;
@@ -4143,6 +4213,67 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let weak = window.as_weak();
         let ctrl = Arc::clone(&controller);
+        window.on_toggle_power_saver(move || {
+            let mut state = ctrl.lock().unwrap();
+            state.settings.performance.power_saver_mode =
+                !state.settings.performance.power_saver_mode;
+            state.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                sync_performance_settings_to_ui(&win, &state);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_reduced_motion(move || {
+            let mut state = ctrl.lock().unwrap();
+            state.settings.performance.reduced_motion = !state.settings.performance.reduced_motion;
+            state.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                sync_performance_settings_to_ui(&win, &state);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_auto_power_saver_battery(move || {
+            let mut state = ctrl.lock().unwrap();
+            state.settings.performance.auto_power_saver_on_battery =
+                !state.settings.performance.auto_power_saver_on_battery;
+            state.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                sync_performance_settings_to_ui(&win, &state);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_cycle_renderer_backend(move || {
+            let mut state = ctrl.lock().unwrap();
+            state.settings.performance.renderer_backend =
+                match state.settings.performance.renderer_backend.as_str() {
+                    "auto" => "femtovg",
+                    "femtovg" => "skia",
+                    "skia" => "software",
+                    _ => "auto",
+                }
+                .to_string();
+            state.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                sync_performance_settings_to_ui(&win, &state);
+                trigger_toast(
+                    &win,
+                    "Renderer diperbarui — restart aplikasi untuk menerapkan",
+                );
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
         window.on_toggle_discord_show_cover(move || {
             let mut state = ctrl.lock().unwrap();
             state.settings.integrations.discord_show_cover =
@@ -4169,6 +4300,67 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let weak = window.as_weak();
         let ctrl = Arc::clone(&controller);
+        window.on_toggle_power_saver(move || {
+            let mut state = ctrl.lock().unwrap();
+            state.settings.performance.power_saver_mode =
+                !state.settings.performance.power_saver_mode;
+            state.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                sync_performance_settings_to_ui(&win, &state);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_reduced_motion(move || {
+            let mut state = ctrl.lock().unwrap();
+            state.settings.performance.reduced_motion = !state.settings.performance.reduced_motion;
+            state.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                sync_performance_settings_to_ui(&win, &state);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_auto_power_saver_battery(move || {
+            let mut state = ctrl.lock().unwrap();
+            state.settings.performance.auto_power_saver_on_battery =
+                !state.settings.performance.auto_power_saver_on_battery;
+            state.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                sync_performance_settings_to_ui(&win, &state);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_cycle_renderer_backend(move || {
+            let mut state = ctrl.lock().unwrap();
+            state.settings.performance.renderer_backend =
+                match state.settings.performance.renderer_backend.as_str() {
+                    "auto" => "femtovg",
+                    "femtovg" => "skia",
+                    "skia" => "software",
+                    _ => "auto",
+                }
+                .to_string();
+            state.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                sync_performance_settings_to_ui(&win, &state);
+                trigger_toast(
+                    &win,
+                    "Renderer diperbarui — restart aplikasi untuk menerapkan",
+                );
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
         window.on_toggle_discord_hide_when_paused(move || {
             let mut state = ctrl.lock().unwrap();
             state.settings.integrations.discord_hide_when_paused =
@@ -4189,6 +4381,67 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             sync_discord_presence(&state, &pb_snap);
             if let Some(win) = weak.upgrade() {
                 sync_discord_settings_to_ui(&win, &state);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_power_saver(move || {
+            let mut state = ctrl.lock().unwrap();
+            state.settings.performance.power_saver_mode =
+                !state.settings.performance.power_saver_mode;
+            state.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                sync_performance_settings_to_ui(&win, &state);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_reduced_motion(move || {
+            let mut state = ctrl.lock().unwrap();
+            state.settings.performance.reduced_motion = !state.settings.performance.reduced_motion;
+            state.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                sync_performance_settings_to_ui(&win, &state);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_auto_power_saver_battery(move || {
+            let mut state = ctrl.lock().unwrap();
+            state.settings.performance.auto_power_saver_on_battery =
+                !state.settings.performance.auto_power_saver_on_battery;
+            state.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                sync_performance_settings_to_ui(&win, &state);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_cycle_renderer_backend(move || {
+            let mut state = ctrl.lock().unwrap();
+            state.settings.performance.renderer_backend =
+                match state.settings.performance.renderer_backend.as_str() {
+                    "auto" => "femtovg",
+                    "femtovg" => "skia",
+                    "skia" => "software",
+                    _ => "auto",
+                }
+                .to_string();
+            state.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                sync_performance_settings_to_ui(&win, &state);
+                trigger_toast(
+                    &win,
+                    "Renderer diperbarui — restart aplikasi untuk menerapkan",
+                );
             }
         });
     }
@@ -6030,12 +6283,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let ctrl = Arc::clone(&controller);
         lyric_sync_timer.start(
             slint::TimerMode::Repeated,
-            Duration::from_millis(80),
+            Duration::from_millis(125),
             move || {
                 let Some(win) = weak.upgrade() else {
                     return;
                 };
-                if !win.get_lyrics_synced() || win.get_lyrics_lines().row_count() == 0 {
+                if win.window().is_minimized() || !win.window().is_visible() {
+                    return;
+                }
+                if !win.get_is_playing()
+                    || !win.get_lyrics_synced()
+                    || win.get_lyrics_lines().row_count() == 0
+                {
+                    return;
+                }
+                let mini_open = UI_MOTION.with(|m| m.borrow().mini_ui.is_some());
+                let lyrics_visible = win.get_active_panel().as_str() == "lyrics"
+                    || win.get_fullscreen_open()
+                    || mini_open;
+                if !lyrics_visible {
                     return;
                 }
                 let snap = {
@@ -6068,27 +6334,56 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let ctrl = Arc::clone(&controller);
         playback_timer.start(
             slint::TimerMode::Repeated,
-            Duration::from_millis(200),
+            Duration::from_millis(250),
             move || {
                 let Some(win) = weak.upgrade() else {
                     return;
                 };
+                let ui_hidden = win.window().is_minimized() || !win.window().is_visible();
                 let maybe_next = {
                     let Ok(mut state) = ctrl.try_lock() else {
                         return;
                     };
-                    #[cfg(windows)]
-                    {
-                        let focused = frameless_win::is_window_focused();
-                        if win.get_window_focused() != focused {
-                            win.set_window_focused(focused);
+                    if !ui_hidden {
+                        #[cfg(windows)]
+                        {
+                            let focused = frameless_win::is_window_focused();
+                            if win.get_window_focused() != focused {
+                                win.set_window_focused(focused);
+                            }
                         }
+                        let maximized = win.window().is_maximized();
+                        if win.get_window_maximized() != maximized {
+                            win.set_window_maximized(maximized);
+                        }
+                        sync_playback_to_ui(&win, &state);
+                        if win.get_is_playing() {
+                            let (next_progress, eq_phase) = UI_MOTION.with(|m| {
+                                let mut st = m.borrow_mut();
+                                st.eq_phase = (st.eq_phase + 0.25 * 1.65).fract();
+                                let p = st.progress_interp.step(0.25);
+                                (p, st.eq_phase)
+                            });
+                            if (win.get_progress() - next_progress).abs() >= 0.0015 {
+                                win.set_progress(next_progress);
+                            }
+                            let queue_visible = win.get_active_panel().as_str() == "queue"
+                                || (win.get_fullscreen_open()
+                                    && win.get_fullscreen_right_tab().as_str() == "queue");
+                            if queue_visible
+                                && win.get_window_focused()
+                                && !win.get_power_saver_mode()
+                                && !win.get_reduced_motion_enabled()
+                            {
+                                win.global::<ThemeTokens>().set_eq_bar_phase(eq_phase);
+                            }
+                        }
+                    } else {
+                        let snap = state.playback.snapshot();
+                        let pb_snap = state.playback_ctrl.snapshot();
+                        sync_discord_presence(&state, &pb_snap);
+                        let _ = snap;
                     }
-                    let maximized = win.window().is_maximized();
-                    if win.get_window_maximized() != maximized {
-                        win.set_window_maximized(maximized);
-                    }
-                    sync_playback_to_ui(&win, &state);
                     let snap = state.playback_ctrl.snapshot();
                     if let Some(ref trk) = snap.current_track {
                         let liked_now = state

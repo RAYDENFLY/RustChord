@@ -176,7 +176,7 @@ export component FullscreenPlayerView inherits Rectangle {
     }
 
     // Layer 2: Rust-blurred 64x64 cover art backdrop behind glass panel (zero per-frame blur cost)
-    if root.has-track-artwork: Image {
+    if root.has-track-artwork && !ThemeTokens.power-saver-mode: Image {
         width: 100%;
         height: 100%;
         source: root.ambient-artwork;
@@ -186,7 +186,7 @@ export component FullscreenPlayerView inherits Rectangle {
     }
 
     // Layer 3: Subtle dimmed dominant cover-art tint
-    Rectangle {
+    if !ThemeTokens.power-saver-mode: Rectangle {
         width: 100%;
         height: 100%;
         background: ThemeTokens.ambient-tint;
@@ -204,8 +204,8 @@ export component FullscreenPlayerView inherits Rectangle {
         background: ThemeTokens.glass-bg;
         border-width: 1px;
         border-color: ThemeTokens.glass-border;
-        drop-shadow-blur: 32px;
-        drop-shadow-offset-y: 12px;
+        drop-shadow-blur: ThemeTokens.power-saver-mode ? 0px : 18px;
+        drop-shadow-offset-y: 8px;
         drop-shadow-color: ThemeTokens.glass-shadow-dock;
         clip: true;
 

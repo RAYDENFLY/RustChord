@@ -2,6 +2,19 @@
 
 All notable changes to **RustCord** will be documented in this file.
 
+## [0.1.6] - 2026-12-22
+
+### Added
+- **Pengaturan Kinerja & Hemat Daya (`Pengaturan > Umum > Kinerja & Hemat Daya`):** Opsi `Mode hemat daya`, `Kurangi animasi`, `Hemat daya otomatis saat baterai` (deteksi status baterai Windows via `GetSystemPowerStatus`), serta pemilih `Renderer UI` (`Auto`, `FemtoVG (GPU)`, `Skia`, `Software (CPU)`).
+
+### Changed
+- **Optimasi GPU/CPU Idle & Pemutaran:**
+  - Memisahkan animasi transisi 60 FPS (`UI_MOTION.timer`) dari kondisi pemutaran biasa sehingga timer animasi berhenti (`0 FPS`) saat UI diam; pembaruan progress dipindahkan ke timer `250 ms` (4 Hz) dengan ambang perubahan `>= 0.0015`.
+  - Menambahkan `compare-before-set` pada `sync_playback_to_ui` (`track_title`, `track_subtitle`, `playback_status`, `is_playing`, `elapsed_text`, `duration_text`, `progress`) serta pada seluruh setter properti `UI_MOTION` agar tidak memicu invalidasi Slint berulang.
+  - Membatasi pembaruan `ThemeTokens.eq_bar_phase` hanya ketika tab `Antrean` terlihat, jendela fokus, dan mode hemat daya tidak aktif; membatasi `lyric_sync_timer` (`125 ms`) hanya saat memutar, lirik terlihat, dan jendela tidak diminimalkan/tersembunyi.
+  - Menghentikan pembaruan UI ketika jendela diminimalkan atau tersembunyi (audio, SMTC, dan Discord RPC tetap berjalan).
+  - Menghapus `drop-shadow-blur` pada tombol kecil dan kartu (`ActionButton`, `SpotifyQuickCard`, `SpotifyShelfCard`, `NowPlayingDockButton`) serta menonaktifkan shadow panel dan ambient cover saat `power-saver-mode` aktif.
+
 ## [0.1.5] - 2026-12-22
 
 ### Added
