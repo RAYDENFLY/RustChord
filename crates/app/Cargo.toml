@@ -49,3 +49,6 @@ optional = true
 
 [build-dependencies]
 winres = "0.1"
+
+[dev-dependencies]
+wiremock = "0.6"

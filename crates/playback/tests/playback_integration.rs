@@ -188,6 +188,7 @@ fn sample_track(id: &str) -> SourceTrack {
         is_atmos: false,
         is_hi_res: false,
         fallback_stream_url: None,
+        artist_id: None,
     }
 }
 

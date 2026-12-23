@@ -57,6 +57,7 @@ pub struct IntegrationSettings {
     pub discord_privacy_hide_details: bool,
     pub discord_show_cover: bool,
     pub discord_hide_when_paused: bool,
+    pub discord_status_display: String,
     pub listen_together_server_url: Option<String>,
     pub check_updates_on_startup: bool,
 }
@@ -73,6 +74,7 @@ impl Default for IntegrationSettings {
             discord_privacy_hide_details: false,
             discord_show_cover: true,
             discord_hide_when_paused: false,
+            discord_status_display: "track".to_string(),
             listen_together_server_url: None,
             check_updates_on_startup: false,
         }
@@ -460,7 +462,62 @@ impl Default for LyricsSettings {
     }
 }
 
+/// Auto-update preferences (GitHub Releases, no custom server).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateSettings {
+    pub auto_check: bool,
+    pub accept_beta: bool,
+    pub skipped_version: String,
+    pub last_checked_unix: i64,
+    pub etag: String,
+    pub repo_slug: String,
+}
+
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        Self {
+            auto_check: true,
+            accept_beta: false,
+            skipped_version: String::new(),
+            last_checked_unix: 0,
+            etag: String::new(),
+            repo_slug: "RayExtended/RustCord".to_string(),
+        }
+    }
+}
+
 pub const CURRENT_DATA_VERSION: u32 = 1;
+
+/// Offline download preferences.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DownloadSettings {
+    pub download_dir: String,
+    pub prefer_offline_playback: bool,
+}
+
+impl Default for DownloadSettings {
+    fn default() -> Self {
+        Self {
+            download_dir: default_download_dir().to_string_lossy().into_owned(),
+            prefer_offline_playback: true,
+        }
+    }
+}
+
+pub fn default_download_dir() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(user_profile) = std::env::var_os("USERPROFILE") {
+            return PathBuf::from(user_profile).join("Music").join("RustCord");
+        }
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home).join("Music").join("RustCord");
+    }
+    PathBuf::from("Music").join("RustCord")
+}
 
 fn default_data_version() -> u32 {
     CURRENT_DATA_VERSION
@@ -504,6 +561,8 @@ pub struct AppSettings {
     pub sources: SourceSettings,
     pub lyrics: LyricsSettings,
     pub performance: PerformanceSettings,
+    pub downloads: DownloadSettings,
+    pub updates: UpdateSettings,
 }
 
 impl Default for AppSettings {
@@ -520,11 +579,22 @@ impl Default for AppSettings {
             sources: SourceSettings::default(),
             lyrics: LyricsSettings::default(),
             performance: PerformanceSettings::default(),
+            downloads: DownloadSettings::default(),
+            updates: UpdateSettings::default(),
         }
     }
 }
 
 impl AppSettings {
+    /// Returns the effective directory for offline downloaded tracks.
+    pub fn effective_download_dir(&self) -> PathBuf {
+        let trimmed = self.downloads.download_dir.trim();
+        if trimmed.is_empty() {
+            default_download_dir()
+        } else {
+            PathBuf::from(trimmed)
+        }
+    }
     /// Clamps numeric fields to safe ranges after deserialization or mutation.
     pub fn sanitize(&mut self) {
         self.audio.volume = self.audio.volume.clamp(0.0, 1.0);

@@ -169,7 +169,30 @@ pub fn run_migrations(conn: &Connection) -> Result<(), StorageError> {
             FOREIGN KEY(playlist_id) REFERENCES user_playlists(id) ON DELETE CASCADE
         );
         CREATE INDEX IF NOT EXISTS idx_user_playlist_items_pid
-            ON user_playlist_items(playlist_id, position);",
+            ON user_playlist_items(playlist_id, position);
+
+        CREATE TABLE IF NOT EXISTS downloaded_tracks (
+            track_key TEXT PRIMARY KEY,
+            track_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            artist TEXT NOT NULL,
+            album TEXT NOT NULL,
+            duration_secs INTEGER,
+            artwork_url TEXT,
+            file_path TEXT NOT NULL,
+            format_ext TEXT NOT NULL,
+            codec TEXT,
+            bitrate_kbps INTEGER,
+            file_size_bytes INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'completed',
+            error_message TEXT,
+            track_json TEXT NOT NULL,
+            downloaded_at_secs INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_downloaded_tracks_at
+            ON downloaded_tracks(downloaded_at_secs DESC);
+        CREATE INDEX IF NOT EXISTS idx_downloaded_tracks_tid
+            ON downloaded_tracks(track_id);",
     )?;
 
     Ok(())

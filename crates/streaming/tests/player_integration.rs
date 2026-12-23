@@ -378,6 +378,7 @@ async fn unified_resolver_direct_cipher_sabr_proxy_and_cancellation() {
         is_atmos: false,
         is_hi_res: false,
         fallback_stream_url: None,
+        artist_id: None,
     };
 
     let resolved = provider

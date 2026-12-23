@@ -2,6 +2,7 @@ import { ThemeTokens } from "../tokens.slint";
 import { VectorIcon, IconPaths } from "../icons.slint";
 import { AudioDeviceUiItem, LyricLineUiItem, QueueUiItem, AutoplayUiItem, SegmentedTabBar, QueueListView } from "SidePanel.slint";
 import { VolumeSlider, ProgressSeekBar } from "VolumeSlider.slint";
+import { ArtistLink } from "ArtistLink.slint";
 
 component FullscreenTransportButton inherits Rectangle {
     in property <string> icon-path;
@@ -81,6 +82,10 @@ export component FullscreenPlayerView inherits Rectangle {
     in property <image> ambient-artwork;
     in property <string> track-title: "Tidak Memutar";
     in property <string> track-subtitle: "";
+    in property <string> track-artist: "";
+    in property <string> track-artist-id: "";
+    in property <[string]> track-artists: [];
+    in property <string> download-status: "none";
     in property <image> track-artwork;
     in property <image> prev-track-artwork;
     in property <bool> has-track-artwork: false;
@@ -138,6 +143,8 @@ export component FullscreenPlayerView inherits Rectangle {
     callback toggle-shuffle();
     callback cycle-repeat();
     callback toggle-favorite();
+    callback download-current-track();
+    callback artist-clicked(string, string);
     callback seek-requested(float);
     callback seek-lyric(float);
     callback set-lyrics-font-size(float);
@@ -353,7 +360,16 @@ export component FullscreenPlayerView inherits Rectangle {
                                 color: ThemeTokens.text-primary;
                                 overflow: elide;
                             }
-                            Text {
+                            if root.track-artist != "": ArtistLink {
+                                artist-text: root.track-artist;
+                                primary-artist-id: root.track-artist-id;
+                                artist-parts: root.track-artists;
+                                font-size: 13px;
+                                font-weight: 500;
+                                clickable: true;
+                                artist-clicked(name, id) => { root.artist-clicked(name, id); }
+                            }
+                            if root.track-artist == "": Text {
                                 text: root.track-subtitle;
                                 font-size: 13px;
                                 font-weight: 500;
@@ -362,10 +378,35 @@ export component FullscreenPlayerView inherits Rectangle {
                             }
                         }
 
-                        // Circular Favorite & More (...) buttons
+                        // Circular Download, Favorite & More (...) buttons
                         HorizontalLayout {
                             alignment: end;
                             spacing: 8px;
+
+                            if root.track-artist != "": VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 36px;
+                                    height: 36px;
+                                    border-radius: 18px;
+                                    background: root.download-status == "completed" || root.download-status == "downloading"
+                                        ? ThemeTokens.bg-active-nav
+                                        : (fs-dl-ta.has-hover ? ThemeTokens.glass-bg-elevated : ThemeTokens.glass-bg);
+                                    border-width: 1px;
+                                    border-color: root.download-status == "completed" ? #30D158 : (root.download-status == "downloading" ? ThemeTokens.accent : ThemeTokens.glass-border);
+                                    fs-dl-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.download-current-track(); }
+                                    }
+                                    VectorIcon {
+                                        x: 10px;
+                                        y: 10px;
+                                        icon-size: 16px;
+                                        path-data: root.download-status == "completed" ? IconPaths.check : (root.download-status == "downloading" || root.download-status == "queued" ? IconPaths.pause : IconPaths.downloads);
+                                        icon-color: root.download-status == "completed" ? #30D158 : (root.download-status == "downloading" ? ThemeTokens.accent : ThemeTokens.text-primary);
+                                    }
+                                }
+                            }
 
                             VerticalLayout {
                                 alignment: center;
@@ -978,6 +1019,7 @@ export component FullscreenPlayerView inherits Rectangle {
                                 autoplay-loading: root.autoplay-loading;
                                 autoplay-error: root.autoplay-error;
                                 is-playing: root.is-playing;
+                                artist-clicked(name, id) => { root.artist-clicked(name, id); }
                                 select-queue-item(i) => { root.play-queue-index(i); }
                                 remove-manual-queue-item(i) => { root.remove-queue-index(i); }
                                 move-manual-queue-item(i, d) => { root.move-manual-queue-item(i, d); }
@@ -1048,6 +1090,7 @@ export component FullscreenPlayerView inherits Rectangle {
                 autoplay-loading: root.autoplay-loading;
                 autoplay-error: root.autoplay-error;
                 is-playing: root.is-playing;
+                artist-clicked(name, id) => { root.artist-clicked(name, id); }
                 select-queue-item(i) => { root.play-queue-index(i); }
                 remove-manual-queue-item(i) => { root.remove-queue-index(i); }
                 move-manual-queue-item(i, d) => { root.move-manual-queue-item(i, d); }

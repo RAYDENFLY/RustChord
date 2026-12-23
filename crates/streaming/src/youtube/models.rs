@@ -85,6 +85,7 @@ pub struct InnertubeTrack {
     pub explicit: bool,
     pub track_type: InnertubeTrackType,
     pub set_video_id: Option<String>,
+    pub artist_id: Option<String>,
 }
 
 impl InnertubeTrack {
@@ -110,6 +111,7 @@ impl InnertubeTrack {
             is_atmos: false,
             is_hi_res: false,
             fallback_stream_url: None,
+            artist_id: self.artist_id,
         }
     }
 }

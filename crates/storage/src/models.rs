@@ -85,3 +85,23 @@ pub struct PlaybackSessionState {
     pub queue_cursor: Option<usize>,
     pub updated_at_secs: i64,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DownloadedTrackRecord {
+    pub track_key: String,
+    pub track_id: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub duration_secs: Option<u32>,
+    pub artwork_url: Option<String>,
+    pub file_path: String,
+    pub format_ext: String,
+    pub codec: Option<String>,
+    pub bitrate_kbps: Option<u32>,
+    pub file_size_bytes: u64,
+    pub status: String,
+    pub error_message: Option<String>,
+    pub track_json: String,
+    pub downloaded_at_secs: i64,
+}

@@ -82,6 +82,8 @@ pub enum NavRoute {
     Playlists,
     Equalizer,
     Settings,
+    Artist,
+    Collection,
 }
 
 impl NavRoute {
@@ -97,6 +99,8 @@ impl NavRoute {
             Self::Playlists => "playlists",
             Self::Equalizer => "equalizer",
             Self::Settings => "settings",
+            Self::Artist => "artist",
+            Self::Collection => "collection",
         }
     }
 
@@ -112,6 +116,8 @@ impl NavRoute {
             Self::Playlists => "Playlists",
             Self::Equalizer => "Equalizer",
             Self::Settings => "Settings",
+            Self::Artist => "Artis",
+            Self::Collection => "Koleksi",
         }
     }
 
@@ -127,6 +133,8 @@ impl NavRoute {
             "playlists" => Some(Self::Playlists),
             "equalizer" => Some(Self::Equalizer),
             "settings" => Some(Self::Settings),
+            "artist" => Some(Self::Artist),
+            "collection" => Some(Self::Collection),
             _ => None,
         }
     }

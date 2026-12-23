@@ -7,8 +7,8 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use crate::StorageError;
 use crate::migrations::run_migrations;
 use crate::models::{
-    AlbumSummary, ArtistSummary, PlaybackSessionState, PlaylistRecord, ScrobbleOutboxItem,
-    StoredTrack, TrackSort,
+    AlbumSummary, ArtistSummary, DownloadedTrackRecord, PlaybackSessionState, PlaylistRecord,
+    ScrobbleOutboxItem, StoredTrack, TrackSort,
 };
 
 fn now_secs() -> i64 {
@@ -991,6 +991,139 @@ impl LibraryDatabase {
         }
         Ok(out)
     }
+
+    pub fn upsert_downloaded_track(&self, rec: &DownloadedTrackRecord) -> Result<(), StorageError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "INSERT INTO downloaded_tracks (
+                track_key, track_id, title, artist, album, duration_secs, artwork_url,
+                file_path, format_ext, codec, bitrate_kbps, file_size_bytes,
+                status, error_message, track_json, downloaded_at_secs
+             ) VALUES (
+                ?1, ?2, ?3, ?4, ?5, ?6, ?7,
+                ?8, ?9, ?10, ?11, ?12,
+                ?13, ?14, ?15, ?16
+             )
+             ON CONFLICT(track_key) DO UPDATE SET
+                track_id = excluded.track_id,
+                title = excluded.title,
+                artist = excluded.artist,
+                album = excluded.album,
+                duration_secs = excluded.duration_secs,
+                artwork_url = COALESCE(excluded.artwork_url, downloaded_tracks.artwork_url),
+                file_path = excluded.file_path,
+                format_ext = excluded.format_ext,
+                codec = COALESCE(excluded.codec, downloaded_tracks.codec),
+                bitrate_kbps = COALESCE(excluded.bitrate_kbps, downloaded_tracks.bitrate_kbps),
+                file_size_bytes = excluded.file_size_bytes,
+                status = excluded.status,
+                error_message = excluded.error_message,
+                track_json = excluded.track_json,
+                downloaded_at_secs = excluded.downloaded_at_secs",
+            params![
+                rec.track_key,
+                rec.track_id,
+                rec.title,
+                rec.artist,
+                rec.album,
+                rec.duration_secs,
+                rec.artwork_url,
+                rec.file_path,
+                rec.format_ext,
+                rec.codec,
+                rec.bitrate_kbps,
+                rec.file_size_bytes as i64,
+                rec.status,
+                rec.error_message,
+                rec.track_json,
+                rec.downloaded_at_secs,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_downloaded_tracks(&self) -> Result<Vec<DownloadedTrackRecord>, StorageError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT track_key, track_id, title, artist, album, duration_secs, artwork_url,
+                    file_path, format_ext, codec, bitrate_kbps, file_size_bytes,
+                    status, error_message, track_json, downloaded_at_secs
+             FROM downloaded_tracks
+             ORDER BY downloaded_at_secs DESC",
+        )?;
+        let rows = stmt.query_map([], map_downloaded_track)?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r?);
+        }
+        Ok(out)
+    }
+
+    pub fn get_downloaded_track_by_key(
+        &self,
+        track_key: &str,
+    ) -> Result<Option<DownloadedTrackRecord>, StorageError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT track_key, track_id, title, artist, album, duration_secs, artwork_url,
+                    file_path, format_ext, codec, bitrate_kbps, file_size_bytes,
+                    status, error_message, track_json, downloaded_at_secs
+             FROM downloaded_tracks
+             WHERE track_key = ?1
+             LIMIT 1",
+        )?;
+        stmt.query_row(params![track_key], map_downloaded_track)
+            .optional()
+            .map_err(Into::into)
+    }
+
+    pub fn get_downloaded_track_by_id(
+        &self,
+        track_id: &str,
+    ) -> Result<Option<DownloadedTrackRecord>, StorageError> {
+        let conn = self.lock()?;
+        let mut stmt = conn.prepare(
+            "SELECT track_key, track_id, title, artist, album, duration_secs, artwork_url,
+                    file_path, format_ext, codec, bitrate_kbps, file_size_bytes,
+                    status, error_message, track_json, downloaded_at_secs
+             FROM downloaded_tracks
+             WHERE track_id = ?1 AND status = 'completed'
+             LIMIT 1",
+        )?;
+        stmt.query_row(params![track_id], map_downloaded_track)
+            .optional()
+            .map_err(Into::into)
+    }
+
+    pub fn delete_downloaded_track(&self, track_key: &str) -> Result<(), StorageError> {
+        let conn = self.lock()?;
+        conn.execute(
+            "DELETE FROM downloaded_tracks WHERE track_key = ?1",
+            params![track_key],
+        )?;
+        Ok(())
+    }
+}
+
+fn map_downloaded_track(r: &Row<'_>) -> rusqlite::Result<DownloadedTrackRecord> {
+    Ok(DownloadedTrackRecord {
+        track_key: r.get(0)?,
+        track_id: r.get(1)?,
+        title: r.get(2)?,
+        artist: r.get(3)?,
+        album: r.get(4)?,
+        duration_secs: r.get(5)?,
+        artwork_url: r.get(6)?,
+        file_path: r.get(7)?,
+        format_ext: r.get(8)?,
+        codec: r.get(9)?,
+        bitrate_kbps: r.get(10)?,
+        file_size_bytes: r.get::<_, i64>(11)?.max(0) as u64,
+        status: r.get(12)?,
+        error_message: r.get(13)?,
+        track_json: r.get(14)?,
+        downloaded_at_secs: r.get(15)?,
+    })
 }
 
 fn map_track(r: &Row<'_>) -> rusqlite::Result<StoredTrack> {

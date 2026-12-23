@@ -2,12 +2,12 @@ import { ThemeTokens } from "tokens.slint";
 import { VectorIcon, IconPaths } from "icons.slint";
 import { SidePanel, TrackDetailsModel, AudioOutputUiModel, AudioDeviceUiItem, QueueUiItem, AutoplayUiItem, LyricLineUiItem } from "components/SidePanel.slint";
 import { IconSidebar } from "components/IconSidebar.slint";
-import { ContentArea, SearchResultItem, AddonUiItem, EqUiModel, EqBandUiItem, HomeShelfUiItem, EnhancedUiModel, HistoryUiItem, UserPlaylistUiItem, PlaylistTrackUiItem } from "components/ContentViews.slint";
+import { ContentArea, SearchResultItem, AddonUiItem, EqUiModel, EqBandUiItem, HomeShelfUiItem, EnhancedUiModel, HistoryUiItem, UserPlaylistUiItem, PlaylistTrackUiItem, DownloadUiItem, ArtistShelfUiItem, ArtistPageUiModel, CollectionPageUiModel } from "components/ContentViews.slint";
 import { FullscreenPlayerView } from "components/FullscreenPlayerView.slint";
 import { NowPlayingBar } from "components/NowPlayingBar.slint";
 import { MiniPlayerWindow } from "MiniPlayerWindow.slint";
 
-export { ThemeTokens, SearchResultItem, AddonUiItem, HomeShelfUiItem, TrackDetailsModel, AudioOutputUiModel, AudioDeviceUiItem, QueueUiItem, AutoplayUiItem, LyricLineUiItem, EqUiModel, EqBandUiItem, EnhancedUiModel, HistoryUiItem, UserPlaylistUiItem, PlaylistTrackUiItem, MiniPlayerWindow }
+export { ThemeTokens, SearchResultItem, AddonUiItem, HomeShelfUiItem, TrackDetailsModel, AudioOutputUiModel, AudioDeviceUiItem, QueueUiItem, AutoplayUiItem, LyricLineUiItem, EqUiModel, EqBandUiItem, EnhancedUiModel, HistoryUiItem, UserPlaylistUiItem, PlaylistTrackUiItem, DownloadUiItem, ArtistShelfUiItem, ArtistPageUiModel, CollectionPageUiModel, MiniPlayerWindow }
 
 export component MainWindow inherits Window {
     title: "RustCord";
@@ -36,8 +36,23 @@ export component MainWindow inherits Window {
     in-out property <bool> discord-rpc-enabled: true;
     in-out property <bool> discord-show-cover: true;
     in-out property <bool> discord-hide-when-paused: false;
+    in-out property <string> discord-status-display: "track";
     in-out property <string> discord-status-text: "Menunggu Discord desktop";
+    in-out property <string> discord-diagnostics-text: "";
     in-out property <string> discord-app-id: "";
+    in-out property <bool> update-banner-visible: false;
+    in-out property <string> update-version: "";
+    in-out property <string> update-notes: "";
+    in-out property <bool> update-notes-open: false;
+    in-out property <bool> update-downloading: false;
+    in-out property <float> update-progress: 0.0;
+    in-out property <string> update-error: "";
+    in-out property <bool> update-is-portable: false;
+    in-out property <string> update-status-text: "Siap";
+    in-out property <bool> update-auto-check: true;
+    in-out property <bool> update-accept-beta: false;
+    in-out property <string> update-skipped-version: "";
+    in-out property <bool> update-checking: false;
     in-out property <string> active-panel: "none";
     in-out property <bool> bit-perfect-exclusive: false;
     in-out property <string> settings-path: "%APPDATA%\\BitChord\\settings.toml";
@@ -78,6 +93,15 @@ export component MainWindow inherits Window {
     // Playback & Track Details properties
     in-out property <string> track-title: "Tidak Memutar";
     in-out property <string> track-subtitle: "Pilih lagu untuk diputar";
+    in-out property <string> track-artist: "";
+    in-out property <string> track-artist-id: "";
+    in-out property <[string]> track-artists: [];
+    in-out property <string> current-track-download-status: "none";
+    in-out property <[DownloadUiItem]> download-items;
+    in-out property <string> download-dir: "";
+    in-out property <bool> prefer-offline-playback: true;
+    in-out property <ArtistPageUiModel> artist-page;
+    in-out property <CollectionPageUiModel> collection-page;
     in-out property <string> playback-status: "Siap";
     in-out property <TrackDetailsModel> track-details;
     in-out property <AudioOutputUiModel> audio-output;
@@ -189,6 +213,7 @@ export component MainWindow inherits Window {
     callback toggle-discord-rpc();
     callback toggle-discord-show-cover();
     callback toggle-discord-hide-when-paused();
+    callback set-discord-status-display(string);
     callback reconnect-discord();
     callback save-discord-app-id(string);
     callback toggle-theme();
@@ -306,6 +331,33 @@ export component MainWindow inherits Window {
     callback toggle-crossfade();
     callback import-autoeq(string);
     callback toggle-power-saver();
+    callback download-current-track();
+    callback download-track(string);
+    callback download-playlist-all(int);
+    callback pause-download(string);
+    callback resume-download(string);
+    callback cancel-download(string);
+    callback remove-download(string, bool);
+    callback play-download(string);
+    callback browse-download-dir();
+    callback open-download-dir();
+    callback toggle-prefer-offline();
+    callback artist-clicked(string, string);
+    callback open-collection(string, string, string);
+    callback play-artist-top(bool);
+    callback toggle-follow-artist();
+    callback play-collection(bool);
+    callback download-collection-all();
+    callback copy-discord-log();
+    callback check-for-updates();
+    callback download-and-install-update();
+    callback cancel-update-download();
+    callback dismiss-update-banner();
+    callback skip-update-version();
+    callback reset-skipped-update();
+    callback toggle-update-auto-check();
+    callback toggle-update-accept-beta();
+    callback open-update-release-page();
     callback toggle-reduced-motion();
     callback toggle-auto-power-saver-battery();
     callback cycle-renderer-backend();
@@ -774,6 +826,113 @@ export component MainWindow inherits Window {
                     }
                 }
 
+                // Non-intrusive Update Banner (never interrupts playback)
+                if root.update-banner-visible: Rectangle {
+                    height: root.update-downloading ? 52px : 40px;
+                    background: rgba(200, 40, 60, 0.16);
+                    border-width: 1px;
+                    border-color: ThemeTokens.accent;
+                    border-radius: ThemeTokens.radius-md;
+                    VerticalLayout {
+                        padding-left: 14px;
+                        padding-right: 12px;
+                        padding-top: 6px;
+                        padding-bottom: 6px;
+                        spacing: 4px;
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Text {
+                                horizontal-stretch: 1;
+                                text: root.update-error != ""
+                                    ? ("Pembaruan gagal: " + root.update-error)
+                                    : (root.update-downloading
+                                        ? ("Mengunduh RustCord v" + root.update-version + " (" + round(root.update-progress * 100) + "%)...")
+                                        : ("Versi " + root.update-version + " tersedia" + (root.update-is-portable ? " (Mode Portable)" : "")));
+                                font-size: 12px;
+                                font-weight: 600;
+                                color: ThemeTokens.text-primary;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            if !root.update-downloading: Rectangle {
+                                height: 26px;
+                                border-radius: 13px;
+                                background: u-notes-ta.has-hover ? ThemeTokens.glass-bg-hover : ThemeTokens.glass-bg-elevated;
+                                border-width: 1px; border-color: ThemeTokens.glass-border;
+                                HorizontalLayout {
+                                    padding-left: 10px; padding-right: 10px;
+                                    Text { text: "Lihat catatan"; font-size: 11px; color: ThemeTokens.text-primary; vertical-alignment: center; }
+                                }
+                                u-notes-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.update-notes-open = true; }
+                                }
+                            }
+                            if !root.update-downloading: Rectangle {
+                                height: 26px;
+                                border-radius: 13px;
+                                background: u-inst-ta.has-hover ? ThemeTokens.accent-hover : ThemeTokens.accent;
+                                HorizontalLayout {
+                                    padding-left: 12px; padding-right: 12px;
+                                    Text {
+                                        text: root.update-is-portable ? "Buka rilis" : "Unduh dan pasang";
+                                        font-size: 11px; font-weight: 600; color: #FFFFFF; vertical-alignment: center;
+                                    }
+                                }
+                                u-inst-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        if (root.update-is-portable) {
+                                            root.open-update-release-page();
+                                        } else {
+                                            root.download-and-install-update();
+                                        }
+                                    }
+                                }
+                            }
+                            if root.update-downloading: Rectangle {
+                                height: 26px;
+                                border-radius: 13px;
+                                background: u-can-ta.has-hover ? ThemeTokens.glass-bg-hover : ThemeTokens.glass-bg-elevated;
+                                border-width: 1px; border-color: ThemeTokens.glass-border;
+                                HorizontalLayout {
+                                    padding-left: 10px; padding-right: 10px;
+                                    Text { text: "Batal"; font-size: 11px; color: ThemeTokens.text-primary; vertical-alignment: center; }
+                                }
+                                u-can-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.cancel-update-download(); }
+                                }
+                            }
+                            if !root.update-downloading: Rectangle {
+                                height: 26px;
+                                border-radius: 13px;
+                                background: u-lat-ta.has-hover ? ThemeTokens.glass-bg-hover : transparent;
+                                HorizontalLayout {
+                                    padding-left: 8px; padding-right: 8px;
+                                    Text { text: "Nanti"; font-size: 11px; color: ThemeTokens.text-secondary; vertical-alignment: center; }
+                                }
+                                u-lat-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.dismiss-update-banner(); }
+                                }
+                            }
+                        }
+                        if root.update-downloading: Rectangle {
+                            height: 3px;
+                            border-radius: 1.5px;
+                            background: rgba(255, 255, 255, 0.14);
+                            Rectangle {
+                                x: 0px;
+                                width: parent.width * clamp(root.update-progress, 0.0, 1.0);
+                                height: 100%;
+                                border-radius: 1.5px;
+                                background: ThemeTokens.accent;
+                            }
+                        }
+                    }
+                }
+
                 // Body: HorizontalLayout [ContentArea | SidePanel] on desktop (>= 1100px), overlay+scrim on narrow (< 1100px)
                 Rectangle {
                     vertical-stretch: 1;
@@ -791,19 +950,53 @@ export component MainWindow inherits Window {
                             min-width: 0px;
                             height: 100%;
                             active-route: root.active-route;
+                            download-items: root.download-items;
+                            download-dir: root.download-dir;
+                            prefer-offline-playback: root.prefer-offline-playback;
+                            artist-page: root.artist-page;
+                            collection-page: root.collection-page;
+                            download-track(k) => { root.download-track(k); }
+                            download-playlist-all(pid) => { root.download-playlist-all(pid); }
+                            pause-download(k) => { root.pause-download(k); }
+                            resume-download(k) => { root.resume-download(k); }
+                            cancel-download(k) => { root.cancel-download(k); }
+                            remove-download(k, d) => { root.remove-download(k, d); }
+                            play-download(k) => { root.play-download(k); }
+                            browse-download-dir => { root.browse-download-dir(); }
+                            open-download-dir => { root.open-download-dir(); }
+                            toggle-prefer-offline => { root.toggle-prefer-offline(); }
+                            artist-clicked(name, id) => { root.artist-clicked(name, id); }
+                            open-collection(bid, title, kind) => { root.open-collection(bid, title, kind); }
+                            play-artist-top(shuf) => { root.play-artist-top(shuf); }
+                            toggle-follow-artist => { root.toggle-follow-artist(); }
+                            play-collection(shuf) => { root.play-collection(shuf); }
+                            download-collection-all => { root.download-collection-all(); }
                             recent-search-queries: root.recent-search-queries;
                             search-played-items: root.search-played-items;
                             discord-rpc-enabled: root.discord-rpc-enabled;
                             discord-show-cover: root.discord-show-cover;
                             discord-hide-when-paused: root.discord-hide-when-paused;
+                        discord-status-display: root.discord-status-display;
                             discord-status-text: root.discord-status-text;
+                            discord-diagnostics-text: root.discord-diagnostics-text;
                             discord-app-id <=> root.discord-app-id;
+                            update-status-text: root.update-status-text;
+                            update-auto-check: root.update-auto-check;
+                            update-accept-beta: root.update-accept-beta;
+                            update-skipped-version: root.update-skipped-version;
+                            update-checking: root.update-checking;
+                            copy-discord-log => { root.copy-discord-log(); }
+                            check-for-updates => { root.check-for-updates(); }
+                            toggle-update-auto-check => { root.toggle-update-auto-check(); }
+                            toggle-update-accept-beta => { root.toggle-update-accept-beta(); }
+                            reset-skipped-update => { root.reset-skipped-update(); }
                             delete-search-history-item(q) => { root.delete-search-history-item(q); }
                             clear-search-history => { root.clear-search-history(); }
                             play-search-played-item(i) => { root.play-search-played-item(i); }
                             toggle-discord-rpc => { root.toggle-discord-rpc(); }
                             toggle-discord-show-cover => { root.toggle-discord-show-cover(); }
                             toggle-discord-hide-when-paused => { root.toggle-discord-hide-when-paused(); }
+                        set-discord-status-display(m) => { root.set-discord-status-display(m); }
                             reconnect-discord => { root.reconnect-discord(); }
                             save-discord-app-id(id) => { root.save-discord-app-id(id); }
                             open-log-folder => { root.open-log-folder(); }
@@ -1029,6 +1222,7 @@ export component MainWindow inherits Window {
                                 toggle-bit-perfect => { root.toggle-bit-perfect(); }
                                 refresh-audio-devices => { root.refresh-audio-devices(); }
                                 select-audio-device(id) => { root.select-audio-device(id); }
+                                artist-clicked(name, id) => { root.artist-clicked(name, id); }
                                 select-queue-item(idx) => { root.select-queue-item(idx); }
                                 remove-manual-queue-item(idx) => { root.remove-manual-queue-item(idx); }
                                 move-manual-queue-item(idx, d) => { root.move-manual-queue-item(idx, d); }
@@ -1099,6 +1293,7 @@ export component MainWindow inherits Window {
                         set-lyrics-font-size(d) => { root.set-lyrics-font-size(d); }
                         select-panel(p) => { root.toggle-panel(p); }
                         close-panel => { root.close-panel(); }
+                        artist-clicked(name, id) => { root.artist-clicked(name, id); }
                         toggle-bit-perfect => { root.toggle-bit-perfect(); }
                         refresh-audio-devices => { root.refresh-audio-devices(); }
                         select-audio-device(id) => { root.select-audio-device(id); }
@@ -1138,6 +1333,12 @@ export component MainWindow inherits Window {
                         width: min(1160px, parent.width - 32px);
                         track-title: root.track-title;
                         track-subtitle: root.track-subtitle;
+                        track-artist: root.track-artist;
+                        track-artist-id: root.track-artist-id;
+                        track-artists: root.track-artists;
+                        download-status: root.current-track-download-status;
+                        download-current-track => { root.download-current-track(); }
+                        artist-clicked(name, id) => { root.artist-clicked(name, id); }
                         quality-badge: root.track-details.resolved-quality;
                         is-playing: root.is-playing;
                         is-resolving: root.is-resolving;
@@ -1215,6 +1416,12 @@ export component MainWindow inherits Window {
             mesh-backdrop: root.mesh-backdrop;
             track-title: root.track-title;
             track-subtitle: root.track-subtitle;
+            track-artist: root.track-artist;
+            track-artist-id: root.track-artist-id;
+            track-artists: root.track-artists;
+            download-status: root.current-track-download-status;
+            download-current-track => { root.download-current-track(); }
+            artist-clicked(name, id) => { root.artist-clicked(name, id); }
             track-artwork: root.track-artwork;
             prev-track-artwork: root.prev-track-artwork;
             ambient-artwork: root.ambient-artwork;
@@ -1505,6 +1712,91 @@ export component MainWindow inherits Window {
                             }
                         }
                         Text { width: 100%; height: 100%; text: "Buat"; font-size: 11px; font-weight: 600; color: #FFFFFF; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+            }
+        }
+
+        if root.update-notes-open: Rectangle {
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.62);
+            TouchArea { clicked => { root.update-notes-open = false; } }
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: min(520px, parent.width - 48px);
+                height: min(440px, parent.height - 64px);
+                border-radius: ThemeTokens.radius-lg;
+                background: #1B090C;
+                border-width: 1px;
+                border-color: ThemeTokens.glass-border;
+                TouchArea {}
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+                    HorizontalLayout {
+                        Text {
+                            horizontal-stretch: 1;
+                            text: "Catatan Rilis RustCord v" + root.update-version;
+                            font-size: 18px;
+                            font-weight: 700;
+                            color: ThemeTokens.text-primary;
+                            vertical-alignment: center;
+                        }
+                        Rectangle {
+                            width: 28px; height: 28px; border-radius: 14px;
+                            background: unm-cls.has-hover ? ThemeTokens.glass-bg-elevated : transparent;
+                            unm-cls := TouchArea { mouse-cursor: pointer; clicked => { root.update-notes-open = false; } }
+                            VectorIcon { x: 8px; y: 8px; icon-size: 12px; path-data: IconPaths.close; icon-color: ThemeTokens.text-secondary; }
+                        }
+                    }
+                    Flickable {
+                        vertical-stretch: 1;
+                        content-height: notes-txt.preferred-height + 12px;
+                        notes-txt := Text {
+                            width: parent.width;
+                            text: root.update-notes != "" ? root.update-notes : "Tidak ada catatan rilis tambahan.";
+                            font-size: 12px;
+                            color: ThemeTokens.text-secondary;
+                            wrap: word-wrap;
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
+                        Rectangle {
+                            height: 32px; border-radius: 16px;
+                            background: unm-skip.has-hover ? ThemeTokens.glass-bg-hover : ThemeTokens.glass-bg-elevated;
+                            border-width: 1px; border-color: ThemeTokens.glass-border;
+                            HorizontalLayout { padding-left: 12px; padding-right: 12px; Text { text: "Lewati versi ini"; font-size: 12px; color: ThemeTokens.text-secondary; vertical-alignment: center; } }
+                            unm-skip := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.update-notes-open = false; root.skip-update-version(); }
+                            }
+                        }
+                        Rectangle {
+                            height: 32px; border-radius: 16px;
+                            background: unm-go.has-hover ? ThemeTokens.accent-hover : ThemeTokens.accent;
+                            HorizontalLayout {
+                                padding-left: 14px; padding-right: 14px;
+                                Text {
+                                    text: root.update-is-portable ? "Buka halaman rilis" : "Unduh dan pasang";
+                                    font-size: 12px; font-weight: 600; color: #FFFFFF; vertical-alignment: center;
+                                }
+                            }
+                            unm-go := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.update-notes-open = false;
+                                    if (root.update-is-portable) {
+                                        root.open-update-release-page();
+                                    } else {
+                                        root.download-and-install-update();
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

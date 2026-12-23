@@ -1,6 +1,7 @@
 import { ThemeTokens } from "../tokens.slint";
 import { VectorIcon, IconPaths } from "../icons.slint";
 import { ScrollView } from "std-widgets.slint";
+import { ArtistLink } from "ArtistLink.slint";
 
 export struct SegmentedTabItem {
     id: string,
@@ -75,6 +76,7 @@ export struct LyricLineUiItem {
 export struct QueueUiItem {
     title: string,
     artist: string,
+    artist-id: string,
     source: string,
     is-current: bool,
     duration-text: string,
@@ -85,6 +87,7 @@ export struct QueueUiItem {
 export struct AutoplayUiItem {
     title: string,
     artist: string,
+    artist-id: string,
     duration-text: string,
     artwork: image,
     has-artwork: bool,
@@ -231,6 +234,7 @@ export component QueueListView inherits Flickable {
     callback refresh-autoplay();
     callback toggle-autoplay();
     callback reconnect-yt();
+    callback artist-clicked(string, string);
 
     property <length> current-row-y: 0px;
     public function scroll-to-current() {
@@ -324,11 +328,13 @@ export component QueueListView inherits Flickable {
                             color: #FFFFFF;
                             overflow: elide;
                         }
-                        Text {
-                            text: qitem.artist;
+                        ArtistLink {
+                            artist-text: qitem.artist;
+                            primary-artist-id: qitem.artist-id;
                             font-size: 11px;
-                            color: rgba(255, 255, 255, 0.60);
-                            overflow: elide;
+                            text-color: rgba(255, 255, 255, 0.60);
+                            clickable: qitem.artist != "";
+                            artist-clicked(name, id) => { root.artist-clicked(name, id); }
                         }
                     }
 
@@ -456,11 +462,13 @@ export component QueueListView inherits Flickable {
                                 color: #FFFFFF;
                                 overflow: elide;
                             }
-                            Text {
-                                text: qitem.artist;
+                            ArtistLink {
+                                artist-text: qitem.artist;
+                                primary-artist-id: qitem.artist-id;
                                 font-size: 11px;
-                                color: rgba(255, 255, 255, 0.60);
-                                overflow: elide;
+                                text-color: rgba(255, 255, 255, 0.60);
+                                clickable: qitem.artist != "";
+                                artist-clicked(name, id) => { root.artist-clicked(name, id); }
                             }
                         }
                     }
@@ -746,11 +754,13 @@ export component QueueListView inherits Flickable {
                                     color: #FFFFFF;
                                     overflow: elide;
                                 }
-                                Text {
-                                    text: ap.artist;
+                                ArtistLink {
+                                    artist-text: ap.artist;
+                                    primary-artist-id: ap.artist-id;
                                     font-size: 11px;
-                                    color: rgba(255, 255, 255, 0.60);
-                                    overflow: elide;
+                                    text-color: rgba(255, 255, 255, 0.60);
+                                    clickable: ap.artist != "";
+                                    artist-clicked(name, id) => { root.artist-clicked(name, id); }
                                 }
                             }
                         }
@@ -865,6 +875,7 @@ export component SidePanel inherits Rectangle {
     callback refresh-autoplay();
     callback toggle-autoplay();
     callback reconnect-yt();
+    callback artist-clicked(string, string);
     callback open-equalizer();
     callback seek-lyric(float);
     callback set-lyrics-font-size(float);
@@ -1013,6 +1024,7 @@ export component SidePanel inherits Rectangle {
             autoplay-loading: root.autoplay-loading;
             autoplay-error: root.autoplay-error;
             is-playing: root.is-playing;
+            artist-clicked(name, id) => { root.artist-clicked(name, id); }
             select-queue-item(i) => { root.select-queue-item(i); }
             remove-manual-queue-item(i) => { root.remove-manual-queue-item(i); }
             move-manual-queue-item(i, d) => { root.move-manual-queue-item(i, d); }
@@ -1416,7 +1428,25 @@ export component SidePanel inherits Rectangle {
                 Rectangle { height: 6px; }
                 Text { text: "IDENTITAS TREK"; font-size: 10px; font-weight: 600; color: ThemeTokens.text-tertiary; letter-spacing: 0.6px; }
                 InfoRow { label: "Judul"; value: track-details.title; }
-                InfoRow { label: "Artis"; value: track-details.artist; }
+                HorizontalLayout {
+                    height: 22px;
+                    spacing: 8px;
+                    Text {
+                        width: 90px;
+                        text: "Artis";
+                        font-size: 11px;
+                        color: ThemeTokens.text-tertiary;
+                        vertical-alignment: center;
+                    }
+                    ArtistLink {
+                        horizontal-stretch: 1;
+                        artist-text: track-details.artist;
+                        font-size: 12px;
+                        text-color: ThemeTokens.text-primary;
+                        clickable: track-details.artist != "" && track-details.artist != "-";
+                        artist-clicked(name, id) => { root.artist-clicked(name, id); }
+                    }
+                }
                 InfoRow { label: "Album"; value: track-details.album; }
                 InfoRow { label: "Durasi"; value: track-details.duration; }
 

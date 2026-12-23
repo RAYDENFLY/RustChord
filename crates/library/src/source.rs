@@ -37,6 +37,7 @@ impl LocalLibrarySource {
             is_atmos: false,
             is_hi_res: t.sample_rate_hz.is_some_and(|r| r > 48_000),
             fallback_stream_url: None,
+            artist_id: None,
         }
     }
 }

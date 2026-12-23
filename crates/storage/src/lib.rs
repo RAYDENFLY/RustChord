@@ -4,8 +4,8 @@ pub mod repo;
 
 pub use migrations::CURRENT_SCHEMA_VERSION;
 pub use models::{
-    AlbumSummary, ArtistSummary, PlaybackSessionState, PlaylistRecord, ScrobbleOutboxItem,
-    StoredTrack, TrackSort,
+    AlbumSummary, ArtistSummary, DownloadedTrackRecord, PlaybackSessionState, PlaylistRecord,
+    ScrobbleOutboxItem, StoredTrack, TrackSort,
 };
 pub use repo::LibraryDatabase;
 

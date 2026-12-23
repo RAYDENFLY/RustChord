@@ -1,8 +1,10 @@
 use std::collections::BTreeMap;
 
 use bitchord_integrations::{
-    DiscordActivity, DiscordRpcClient, DiscordStatus, LastFmClient, LastFmConfig,
-    ListenBrainzClient, ListenBrainzConfig, compute_api_sig, validate_listen_together_url,
+    ActivityDiffKind, DiscordActivity, DiscordRateLimiter, DiscordRpcClient, DiscordStatus,
+    DiscordStatusDisplay, LastFmClient, LastFmConfig, ListenBrainzClient, ListenBrainzConfig,
+    classify_activity_diff, compute_api_sig, normalize_discord_cover_url,
+    validate_listen_together_url,
 };
 use bitchord_storage::LibraryDatabase;
 use wiremock::matchers::{header, method, path};
@@ -100,6 +102,7 @@ fn discord_ipc_graceful_when_disabled_or_closed_and_listen_together_validation()
             album: "Al".into(),
             artwork_url: None,
             video_id: None,
+            quality_text: None,
             is_playing: true,
             position_secs: 0,
             duration_secs: Some(120),
@@ -107,7 +110,86 @@ fn discord_ipc_graceful_when_disabled_or_closed_and_listen_together_validation()
         DiscordStatus::Disabled
     );
 
+    assert_eq!(
+        normalize_discord_cover_url(
+            Some("https://lh3.googleusercontent.com/abc123=w1200-h1200-l90-rj?foo=bar"),
+            None
+        )
+        .as_deref(),
+        Some("https://lh3.googleusercontent.com/abc123=w512-h512-l90-rj")
+    );
+    assert_eq!(
+        normalize_discord_cover_url(
+            Some("https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg?sqp=xyz"),
+            Some("dQw4w9WgXcQ")
+        )
+        .as_deref(),
+        Some("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg")
+    );
+    assert_eq!(
+        normalize_discord_cover_url(Some("http://insecure.local/cover.jpg"), None),
+        None
+    );
+    assert_eq!(
+        DiscordStatusDisplay::from_str_lossy("artist"),
+        DiscordStatusDisplay::ArtistName
+    );
+    assert_eq!(
+        DiscordStatusDisplay::from_str_lossy("app"),
+        DiscordStatusDisplay::AppName
+    );
+    assert_eq!(
+        DiscordStatusDisplay::from_str_lossy("track"),
+        DiscordStatusDisplay::TrackName
+    );
+
     assert!(validate_listen_together_url("https://lt.example.com").is_ok());
     assert!(validate_listen_together_url("https://lt.example.com/bad").is_err());
     assert!(validate_listen_together_url("ftp://lt.example.com").is_err());
+}
+
+#[test]
+fn discord_rate_limiter_allows_5_per_20s_and_diff_ignores_tick_drift() {
+    let mut rl = DiscordRateLimiter::new(5, std::time::Duration::from_secs(20));
+    let t0 = std::time::Instant::now();
+    for i in 0..5 {
+        let now = t0 + std::time::Duration::from_millis(i * 100);
+        assert!(rl.can_send(now));
+        rl.record_sent(now);
+    }
+    let at_500ms = t0 + std::time::Duration::from_millis(500);
+    assert!(!rl.can_send(at_500ms));
+    let next_slot = rl.next_slot_at(at_500ms).unwrap();
+    assert_eq!(next_slot, t0 + std::time::Duration::from_secs(20));
+    assert!(rl.can_send(t0 + std::time::Duration::from_secs(20)));
+
+    let act = DiscordActivity {
+        title: "Track A".into(),
+        artist: "Artist A".into(),
+        album: "Album A".into(),
+        artwork_url: None,
+        video_id: Some("vid1".into()),
+        quality_text: Some("Opus 48 kHz".into()),
+        is_playing: true,
+        position_secs: 10,
+        duration_secs: Some(200),
+    };
+    let anchor0 = 1_700_000_000i64 - 10;
+    let mut act_tick = act.clone();
+    act_tick.position_secs = 11;
+    let (diff_tick, _) =
+        classify_activity_diff(Some((&act, anchor0)), Some(&act_tick), 1_700_000_001);
+    assert_eq!(diff_tick, ActivityDiffKind::Unchanged);
+
+    let mut act_seek = act.clone();
+    act_seek.position_secs = 65;
+    let (diff_seek, _) =
+        classify_activity_diff(Some((&act, anchor0)), Some(&act_seek), 1_700_000_002);
+    assert_eq!(diff_seek, ActivityDiffKind::Seek);
+
+    let mut act_pause = act.clone();
+    act_pause.is_playing = false;
+    let (diff_pause, _) =
+        classify_activity_diff(Some((&act, anchor0)), Some(&act_pause), 1_700_000_003);
+    assert_eq!(diff_pause, ActivityDiffKind::Immediate);
 }

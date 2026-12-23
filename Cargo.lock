@@ -628,6 +628,7 @@ dependencies = [
  "webview2-com",
  "windows",
  "winres",
+ "wiremock",
 ]
 
 [[package]]

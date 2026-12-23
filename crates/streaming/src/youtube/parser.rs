@@ -256,12 +256,12 @@ fn parse_responsive_list_item(
         return None;
     }
 
-    let subtitle_raw = runs_text(
-        flex_cols
-            .get(1)
-            .and_then(|c| c.get("musicResponsiveListItemFlexColumnRenderer"))
-            .and_then(|r| r.get("text")),
-    );
+    let subtitle_text = flex_cols
+        .get(1)
+        .and_then(|c| c.get("musicResponsiveListItemFlexColumnRenderer"))
+        .and_then(|r| r.get("text"));
+    let artist_id = extract_first_artist_id_from_runs(subtitle_text);
+    let subtitle_raw = runs_text(subtitle_text);
     let parts: Vec<&str> = subtitle_raw
         .split(" • ")
         .map(str::trim)
@@ -358,6 +358,7 @@ fn parse_responsive_list_item(
         explicit: has_explicit_badge(renderer),
         track_type,
         set_video_id,
+        artist_id,
     })
 }
 
@@ -437,6 +438,7 @@ fn parse_two_row_item(
             explicit,
             track_type: InnertubeTrackType::Song,
             set_video_id: None,
+            artist_id: None,
         };
         return Some((Some(track), None));
     }
@@ -492,6 +494,7 @@ fn parse_card_shelf(card: &Value, page: &mut InnertubeSearchPage) {
                     explicit: card.get("subtitleBadges").is_some_and(has_explicit_badge),
                     track_type: InnertubeTrackType::Song,
                     set_video_id: None,
+                    artist_id: None,
                 });
             }
         } else if let Some(ep) = on_tap.get("browseEndpoint")
@@ -800,6 +803,7 @@ fn collect_watch_panel_tracks(val: &Value, out: &mut Vec<InnertubeTrack>) {
                                 .collect()
                         })
                         .unwrap_or_default();
+                    let artist_id = extract_first_artist_id_from_runs(r.get("shortBylineText"));
                     let duration_secs = parse_duration_secs(&runs_text(r.get("lengthText")));
                     let thumb = r
                         .get("thumbnail")
@@ -819,6 +823,7 @@ fn collect_watch_panel_tracks(val: &Value, out: &mut Vec<InnertubeTrack>) {
                         explicit: has_explicit_badge(r),
                         track_type: InnertubeTrackType::Song,
                         set_video_id: None,
+                        artist_id,
                     });
                 }
                 return;
@@ -926,6 +931,32 @@ pub fn parse_artist_page(root: &Value, browse_id: &str) -> InnertubeArtistPage {
 
     page.shelves = shelves;
     page
+}
+
+fn extract_first_artist_id_from_runs(text_obj: Option<&Value>) -> Option<String> {
+    let runs = text_obj
+        .and_then(|t| t.get("runs"))
+        .and_then(Value::as_array)?;
+    for run in runs {
+        let Some(ep) = run
+            .get("navigationEndpoint")
+            .and_then(|n| n.get("browseEndpoint"))
+        else {
+            continue;
+        };
+        let Some(browse_id) = ep.get("browseId").and_then(Value::as_str) else {
+            continue;
+        };
+        let page_type = ep
+            .get("browseEndpointContextSupportedConfigs")
+            .and_then(|c| c.get("browseEndpointContextMusicConfig"))
+            .and_then(|m| m.get("pageType"))
+            .and_then(Value::as_str);
+        if page_type == Some("MUSIC_PAGE_TYPE_ARTIST") || browse_id.starts_with("UC") {
+            return Some(browse_id.to_string());
+        }
+    }
+    None
 }
 
 fn find_first_key<'a>(val: &'a Value, key: &str) -> Option<&'a Value> {

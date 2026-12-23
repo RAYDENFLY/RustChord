@@ -209,6 +209,8 @@ pub struct SourceTrack {
     pub is_atmos: bool,
     pub is_hi_res: bool,
     pub fallback_stream_url: Option<String>,
+    #[serde(default)]
+    pub artist_id: Option<String>,
 }
 
 /// Health status reported by a `MusicSource` for UI indicators and fault isolation.

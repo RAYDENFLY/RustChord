@@ -72,6 +72,7 @@ impl AddonProvider {
             is_atmos,
             is_hi_res,
             fallback_stream_url: track.stream_url,
+            artist_id: None,
         }
     }
 

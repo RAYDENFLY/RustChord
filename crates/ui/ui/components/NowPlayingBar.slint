@@ -1,6 +1,7 @@
 import { ThemeTokens } from "../tokens.slint";
 import { VectorIcon, IconPaths } from "../icons.slint";
 import { VolumeSlider, ProgressSeekBar } from "VolumeSlider.slint";
+import { ArtistLink } from "ArtistLink.slint";
 
 component DockIconButton inherits Rectangle {
     in property <string> icon-path;
@@ -83,6 +84,10 @@ component DockIconButton inherits Rectangle {
 export component NowPlayingBar inherits Rectangle {
     in property <string> track-title: "Tidak Memutar";
     in property <string> track-subtitle: "Pilih lagu untuk diputar";
+    in property <string> track-artist: "";
+    in property <string> track-artist-id: "";
+    in property <[string]> track-artists: [];
+    in property <string> download-status: "none";
     in property <string> quality-badge: "";
     in property <bool> is-playing: false;
     in property <bool> is-resolving: false;
@@ -110,6 +115,8 @@ export component NowPlayingBar inherits Rectangle {
     callback toggle-mute();
     callback toggle-panel(string);
     callback toggle-favorite();
+    callback download-current-track();
+    callback artist-clicked(string, string);
     callback open-mini-player();
     callback toggle-fullscreen();
     callback toggle-quick-audio-popover();
@@ -234,11 +241,30 @@ export component NowPlayingBar inherits Rectangle {
                         animate color { duration: 150ms; }
                     }
                 }
-                Text {
+                if root.track-artist != "": ArtistLink {
+                    artist-text: root.track-artist;
+                    primary-artist-id: root.track-artist-id;
+                    artist-parts: root.track-artists;
+                    font-size: 11px;
+                    clickable: true;
+                    artist-clicked(name, id) => { root.artist-clicked(name, id); }
+                }
+                if root.track-artist == "": Text {
                     text: root.track-subtitle;
                     font-size: 11px;
                     color: ThemeTokens.text-secondary;
                     overflow: elide;
+                }
+            }
+
+            if root.track-artist != "": VerticalLayout {
+                alignment: center;
+                DockIconButton {
+                    icon-path: root.download-status == "completed" ? IconPaths.check : (root.download-status == "downloading" || root.download-status == "queued" ? IconPaths.pause : IconPaths.downloads);
+                    icon-size: 15px;
+                    active: root.download-status == "completed" || root.download-status == "downloading";
+                    active-color: root.download-status == "completed" ? #30D158 : ThemeTokens.accent;
+                    clicked => { root.download-current-track(); }
                 }
             }
 

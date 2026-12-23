@@ -1,0 +1,101 @@
+import { ThemeTokens } from "../tokens.slint";
+
+component SingleArtistSegment inherits Rectangle {
+    in property <string> label;
+    in property <length> font-size: 12px;
+    in property <int> font-weight: 400;
+    in property <color> text-color: ThemeTokens.text-secondary;
+    in property <bool> clickable: true;
+    in property <length> limit-width: 1000px;
+
+    callback clicked();
+
+    width: min(txt.preferred-width, limit-width);
+    height: txt.preferred-height;
+    background: transparent;
+
+    txt := Text {
+        width: parent.width;
+        text: label;
+        font-size: font-size;
+        font-weight: font-weight;
+        color: ta.has-hover && clickable ? ThemeTokens.text-primary : text-color;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+
+    // Underline on hover
+    Rectangle {
+        visible: ta.has-hover && clickable && label != "";
+        y: parent.height - 1px;
+        width: parent.width;
+        height: 1px;
+        background: ThemeTokens.text-primary;
+    }
+
+    ta := TouchArea {
+        enabled: clickable && label != "";
+        mouse-cursor: self.enabled ? pointer : default;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component ArtistLink inherits Rectangle {
+    in property <string> artist-text: "";
+    in property <string> primary-artist-id: "";
+    in property <[string]> artist-parts: [];
+    in property <length> font-size: 12px;
+    in property <int> font-weight: 400;
+    in property <color> text-color: ThemeTokens.text-secondary;
+    in property <bool> clickable: true;
+
+    callback artist-clicked(string, string);
+
+    height: 18px;
+    background: transparent;
+    clip: true;
+
+    if artist-parts.length == 0: SingleArtistSegment {
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        limit-width: parent.width;
+        label: artist-text;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        text-color: root.text-color;
+        clickable: root.clickable;
+        clicked => {
+            root.artist-clicked(root.artist-text, root.primary-artist-id);
+        }
+    }
+
+    if artist-parts.length > 0: HorizontalLayout {
+        alignment: start;
+        spacing: 0px;
+        for part[idx] in artist-parts: HorizontalLayout {
+            alignment: start;
+            spacing: 0px;
+            if idx > 0: Text {
+                text: ", ";
+                font-size: root.font-size;
+                font-weight: root.font-weight;
+                color: root.text-color;
+                vertical-alignment: center;
+            }
+            SingleArtistSegment {
+                y: (parent.height - self.height) / 2;
+                limit-width: root.width;
+                label: part;
+                font-size: root.font-size;
+                font-weight: root.font-weight;
+                text-color: root.text-color;
+                clickable: root.clickable;
+                clicked => {
+                    root.artist-clicked(part, idx == 0 ? root.primary-artist-id : "");
+                }
+            }
+        }
+    }
+}

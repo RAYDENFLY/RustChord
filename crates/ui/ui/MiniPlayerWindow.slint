@@ -1,5 +1,6 @@
 import { ThemeTokens } from "tokens.slint";
 import { VectorIcon, IconPaths } from "icons.slint";
+import { ArtistLink } from "components/ArtistLink.slint";
 import { VolumeSlider, ProgressSeekBar } from "components/VolumeSlider.slint";
 
 component MiniTitleButton inherits Rectangle {
@@ -43,6 +44,9 @@ export component MiniPlayerWindow inherits Window {
 
     in-out property <string> track-title: "Tidak Memutar";
     in-out property <string> track-subtitle: "RustCord";
+    in-out property <string> track-artist: "";
+    in-out property <string> track-artist-id: "";
+    in-out property <[string]> track-artists: [];
     in-out property <string> active-lyric-text: "";
     in-out property <bool> show-lyrics: true;
     in-out property <bool> is-playing: false;
@@ -66,6 +70,7 @@ export component MiniPlayerWindow inherits Window {
     callback toggle-always-on-top();
     callback restore-main-window();
     callback close-mini-player();
+    callback artist-clicked(string, string);
 
     // Rust-blurred 64x64 cover art backdrop behind glass frame
     if root.has-track-artwork: Image {
@@ -185,7 +190,15 @@ export component MiniPlayerWindow inherits Window {
                         color: ThemeTokens.text-primary;
                         overflow: elide;
                     }
-                    Text {
+                    if root.track-artist != "": ArtistLink {
+                        artist-text: root.track-artist;
+                        primary-artist-id: root.track-artist-id;
+                        artist-parts: root.track-artists;
+                        font-size: 11px;
+                        clickable: true;
+                        artist-clicked(name, id) => { root.artist-clicked(name, id); }
+                    }
+                    if root.track-artist == "": Text {
                         text: root.track-subtitle;
                         font-size: 11px;
                         color: ThemeTokens.text-secondary;

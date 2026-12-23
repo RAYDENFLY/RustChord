@@ -10,9 +10,9 @@ pub use auth::{InnertubeAuthState, InnertubeSession};
 pub use client::{InnertubeClient, YouTubeMusicProvider};
 pub use error::InnertubeError;
 pub use models::{
-    InnertubeAlbum, InnertubeArtist, InnertubeArtistPage, InnertubeBrowseItem, InnertubeHomePage,
-    InnertubeHomeShelf, InnertubePlaylistPage, InnertubeSearchPage, InnertubeSearchSuggestions,
-    InnertubeTrack, SearchFilter,
+    BrowseItemKind, InnertubeAlbum, InnertubeArtist, InnertubeArtistPage, InnertubeBrowseItem,
+    InnertubeHomePage, InnertubeHomeShelf, InnertubePlaylistPage, InnertubeSearchPage,
+    InnertubeSearchSuggestions, InnertubeTrack, InnertubeTrackType, SearchFilter,
 };
 pub use parser::{
     InnertubeWatchPage, upgrade_hero_banner_url, upgrade_thumbnail_url, ytimg_fallback_urls,
