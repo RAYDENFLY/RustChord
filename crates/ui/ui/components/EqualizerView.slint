@@ -1,4 +1,5 @@
 import { ThemeTokens } from "../tokens.slint";
+import { EnhancedUiModel } from "SidePanel.slint";
 
 export struct EqBandUiItem {
     enabled: bool,
@@ -32,19 +33,22 @@ export struct EqUiModel {
 component EqPillButton inherits Rectangle {
     in property <string> label;
     in property <bool> active: false;
+    in property <bool> disabled: false;
     callback clicked();
 
     height: 28px;
     border-radius: ThemeTokens.radius-sm;
     background: active
         ? (ta.pressed ? ThemeTokens.accent-pressed : ThemeTokens.accent)
-        : (ta.has-hover ? ThemeTokens.bg-interactive : ThemeTokens.bg-elevated);
+        : (ta.has-hover && !disabled ? ThemeTokens.glass-bg-hover : ThemeTokens.glass-bg-elevated);
     border-width: 1px;
-    border-color: active ? ThemeTokens.accent : ThemeTokens.border-subtle;
+    border-color: active ? ThemeTokens.accent : ThemeTokens.glass-border;
+    opacity: disabled ? 0.5 : 1.0;
     animate background { duration: 120ms; }
 
     ta := TouchArea {
-        mouse-cursor: pointer;
+        mouse-cursor: disabled ? default : pointer;
+        enabled: !disabled;
         clicked => { root.clicked(); }
     }
 
@@ -62,15 +66,81 @@ component EqPillButton inherits Rectangle {
     }
 }
 
-export component EqualizerView inherits Flickable {
+component EqRangeSlider inherits Rectangle {
+    in property <float> value: 0.0; // normalized 0.0 .. 1.0
+    in property <bool> disabled: false;
+    callback changed-norm(float);
+
+    height: 22px;
+    background: transparent;
+
+    property <float> clamped: Math.clamp(value, 0.0, 1.0);
+    property <length> thumb-size: 12px;
+    property <length> track-w: max(0px, self.width - thumb-size);
+    property <length> thumb-x: clamped * track-w;
+
+    Rectangle {
+        x: thumb-size / 2;
+        y: (parent.height - 4px) / 2;
+        width: parent.width - thumb-size;
+        height: 4px;
+        border-radius: 2px;
+        background: #FFFFFF33;
+
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: clamp(parent.width * clamped, 0px, parent.width);
+            height: 4px;
+            border-radius: 2px;
+            background: disabled ? ThemeTokens.text-tertiary : ThemeTokens.accent;
+        }
+    }
+
+    Rectangle {
+        x: thumb-x;
+        y: (parent.height - thumb-size) / 2;
+        width: thumb-size;
+        height: thumb-size;
+        border-radius: thumb-size / 2;
+        background: disabled ? ThemeTokens.text-tertiary : #FFFFFF;
+        drop-shadow-blur: ta.has-hover ? 6px : 2px;
+        drop-shadow-color: #00000055;
+    }
+
+    ta := TouchArea {
+        mouse-cursor: disabled ? default : pointer;
+        enabled: !disabled;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                root.changed-norm(Math.clamp((self.mouse-x - thumb-size / 2) / max(1px, track-w), 0.0, 1.0));
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                root.changed-norm(Math.clamp((self.mouse-x - thumb-size / 2) / max(1px, track-w), 0.0, 1.0));
+            }
+        }
+    }
+}
+
+export component EqualizerView inherits VerticalLayout {
     in property <EqUiModel> eq;
     in property <[EqBandUiItem]> eq-bands;
+    in property <EnhancedUiModel> enhanced;
+    in property <[string]> custom-eq-presets;
     in-out property <int> selected-band: 0;
     in-out property <string> autoeq-input: "";
+    in-out property <string> preset-name-input: "";
+    in-out property <bool> preset-dropdown-open: false;
+    in-out property <bool> advanced-expanded: false;
 
     callback toggle-eq-enabled();
     callback toggle-eq-mode();
     callback cycle-eq-preset();
+    callback select-eq-preset(string);
+    callback convert-eq-to-parametric();
+    callback toggle-auto-eq-genre();
     callback reset-eq();
     callback toggle-auto-preamp();
     callback set-preamp-db(float);
@@ -83,182 +153,501 @@ export component EqualizerView inherits Flickable {
     callback toggle-limiter();
     callback toggle-crossfade();
     callback import-autoeq(string);
+    callback pick-autoeq-file();
+    callback toggle-enhanced();
+    callback set-enhanced-intensity(float);
+    callback set-enhanced-style(string);
+    callback toggle-enhanced-effect(string);
+    callback cycle-enhanced-crossfeed();
+    callback toggle-ab-compare();
+    callback save-custom-eq-preset(string);
+    callback rename-custom-eq-preset(string);
+    callback duplicate-custom-eq-preset(string);
+    callback delete-custom-eq-preset(string);
+    callback export-eq-json();
+    callback import-eq-json(string);
 
-    content-height: content-col.preferred-height;
+    spacing: 14px;
+    width: 100%;
 
-    content-col := VerticalLayout {
-        padding: 4px;
-        spacing: 14px;
+    // Banner Mode Bit-Perfect
+    if eq.bit-perfect-active: Rectangle {
+        min-height: 48px;
+        border-radius: ThemeTokens.radius-md;
+        background: #3A0E17EE;
+        border-width: 1px;
+        border-color: ThemeTokens.accent;
 
-        // Peringatan Mode Bit-Perfect
-        if eq.bit-perfect-active: Rectangle {
-            min-height: 44px;
-            border-radius: ThemeTokens.radius-md;
-            background: ThemeTokens.bg-elevated;
-            border-width: 1px;
-            border-color: ThemeTokens.accent;
+        HorizontalLayout {
+            padding: 12px;
+            spacing: 12px;
+            Text {
+                text: "Nonaktif saat Bit-perfect: Efek & Ekualiser dilewati agar sinyal tetap bit-perfect.";
+                font-size: 12px;
+                font-weight: 500;
+                color: ThemeTokens.text-primary;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                wrap: word-wrap;
+            }
+            VerticalLayout {
+                alignment: center;
+                EqPillButton {
+                    label: "Matikan Bit-perfect";
+                    active: true;
+                    clicked => { root.switch-to-enhanced(); }
+                }
+            }
+        }
+    }
+
+    // a. Kartu Enhanced Audio
+    Rectangle {
+        border-radius: ThemeTokens.radius-md;
+        background: ThemeTokens.glass-bg;
+        border-width: 1px;
+        border-color: ThemeTokens.glass-border;
+        opacity: eq.bit-perfect-active ? 0.45 : 1.0;
+
+        VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
 
             HorizontalLayout {
-                padding-left: 14px;
-                padding-right: 14px;
-                padding-top: 8px;
-                padding-bottom: 8px;
-                spacing: 12px;
+                spacing: 8px;
                 Text {
-                    text: "Mode Bit-Perfect aktif: Ekualiser, Loudness, Limiter, dan Crossfade dilewati agar keutuhan bit tetap terjaga.";
-                    font-size: 12px;
+                    text: "Enhanced Audio";
+                    font-size: 14px;
+                    font-weight: 700;
                     color: ThemeTokens.text-primary;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
-                    wrap: word-wrap;
                 }
-                VerticalLayout {
-                    alignment: center;
-                    EqPillButton {
-                        label: "Beralih ke Mode Enhanced";
-                        active: true;
-                        clicked => { root.switch-to-enhanced(); }
-                    }
+                EqPillButton {
+                    label: enhanced.ab-bypass ? "A/B: Asli" : "A/B: Enhanced";
+                    active: enhanced.ab-bypass;
+                    disabled: eq.bit-perfect-active;
+                    clicked => { root.toggle-ab-compare(); }
+                }
+                EqPillButton {
+                    label: (enhanced.enabled && !eq.bit-perfect-active) ? "Aktif" : "Mati";
+                    active: enhanced.enabled && !eq.bit-perfect-active;
+                    disabled: eq.bit-perfect-active;
+                    clicked => { root.toggle-enhanced(); }
                 }
             }
-        }
 
-        // Bilah Kontrol Utama
-        HorizontalLayout {
-            spacing: 8px;
-            EqPillButton {
-                label: eq.enabled ? "EQ: Aktif" : "EQ: Nonaktif";
-                active: eq.enabled && !eq.bit-perfect-active;
-                clicked => { root.toggle-eq-enabled(); }
-            }
-            EqPillButton {
-                label: eq.graphic-mode ? "Mode: Grafis (10-Band)" : "Mode: Parametrik (10-Band)";
-                clicked => { root.toggle-eq-mode(); }
-            }
-            EqPillButton {
-                label: "Preset: " + eq.preset;
-                clicked => { root.cycle-eq-preset(); }
-            }
-            EqPillButton {
-                label: eq.auto-preamp ? "Preamp Otomatis: " + Math.round(eq.active-preamp-db * 10) / 10 + " dB" : "Preamp Manual: " + Math.round(eq.preamp-db * 10) / 10 + " dB";
-                active: eq.auto-preamp;
-                clicked => { root.toggle-auto-preamp(); }
-            }
-            EqPillButton {
-                label: "Reset";
-                clicked => { root.reset-eq(); }
-            }
-            Rectangle { horizontal-stretch: 1; }
-            Rectangle {
-                width: 96px;
-                height: 28px;
-                border-radius: ThemeTokens.radius-sm;
-                background: eq.clipped ? #551b1b : ThemeTokens.bg-elevated;
-                border-width: 1px;
-                border-color: eq.clipped ? ThemeTokens.semantic-err : ThemeTokens.border-subtle;
+            HorizontalLayout {
+                spacing: 12px;
                 Text {
-                    text: eq.clipped ? "KLIP" : "Headroom Aman";
-                    font-size: 11px;
-                    font-weight: 600;
-                    color: eq.clipped ? ThemeTokens.semantic-err : ThemeTokens.text-secondary;
-                    horizontal-alignment: center;
+                    text: "Intensitas: " + Math.round(enhanced.intensity * 100) + "%";
+                    font-size: 12px;
+                    color: ThemeTokens.text-secondary;
+                    width: 108px;
                     vertical-alignment: center;
                 }
+                EqRangeSlider {
+                    horizontal-stretch: 1;
+                    value: enhanced.intensity;
+                    disabled: eq.bit-perfect-active;
+                    changed-norm(v) => { root.set-enhanced-intensity(v); }
+                }
             }
-        }
 
-        if !eq.auto-preamp: HorizontalLayout {
-            spacing: 10px;
+            HorizontalLayout {
+                spacing: 6px;
+                for st in ["Natural", "Hangat", "Jernih", "Bertenaga", "IEM Bass Kuat"]: EqPillButton {
+                    horizontal-stretch: 1;
+                    label: st;
+                    active: enhanced.style == st && !eq.bit-perfect-active;
+                    disabled: eq.bit-perfect-active;
+                    clicked => { root.set-enhanced-style(st); }
+                }
+            }
+
             Text {
-                text: "Preamp: " + Math.round(eq.preamp-db * 10) / 10 + " dB";
-                font-size: 12px;
-                color: ThemeTokens.text-secondary;
-                width: 120px;
-                vertical-alignment: center;
+                text: eq.bit-perfect-active
+                    ? "Nonaktif saat Bit-perfect aktif"
+                    : (enhanced.status-summary + " · " + enhanced.lu-diff-text);
+                font-size: 11px;
+                color: ThemeTokens.text-tertiary;
+                wrap: word-wrap;
             }
-            EqPillButton { label: "-1 dB"; clicked => { root.set-preamp-db(eq.preamp-db - 1.0); } }
-            EqPillButton { label: "+1 dB"; clicked => { root.set-preamp-db(eq.preamp-db + 1.0); } }
-            EqPillButton { label: "0 dB"; clicked => { root.set-preamp-db(0.0); } }
-            Rectangle { horizontal-stretch: 1; }
         }
+    }
 
-        // Kurva Parametrik EQ Interaktif + Titik Filter
-        if !eq.graphic-mode: Rectangle {
-            height: 210px;
-            border-radius: ThemeTokens.radius-md;
-            background: ThemeTokens.bg-elevated;
-            border-width: 1px;
-            border-color: ThemeTokens.border-subtle;
-            clip: true;
+    // b. Kartu Lanjutan (collapsible)
+    Rectangle {
+        border-radius: ThemeTokens.radius-md;
+        background: ThemeTokens.glass-bg;
+        border-width: 1px;
+        border-color: ThemeTokens.glass-border;
+        opacity: eq.bit-perfect-active ? 0.45 : 1.0;
 
-            Rectangle {
-                y: parent.height / 2;
-                width: 100%;
-                height: 1px;
-                background: ThemeTokens.border-subtle;
-            }
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
 
-            Path {
-                width: 100%;
-                height: 100%;
-                viewbox-x: 0;
-                viewbox-y: 0;
-                viewbox-width: 600;
-                viewbox-height: 200;
-                stroke: eq.enabled && !eq.bit-perfect-active ? ThemeTokens.accent : ThemeTokens.text-tertiary;
-                stroke-width: 2.2px;
-                fill: transparent;
-                commands: eq.curve-svg;
-            }
-
-            for band[idx] in eq-bands: Rectangle {
-                x: Math.clamp(band.x-norm * (parent.width - 24px) + 12px - self.width / 2, 4px, parent.width - self.width - 4px);
-                y: Math.clamp(band.y-norm * (parent.height - 24px) + 12px - self.height / 2, 4px, parent.height - self.height - 4px);
-                width: idx == selected-band ? 18px : 14px;
-                height: idx == selected-band ? 18px : 14px;
-                border-radius: self.width / 2;
-                background: !band.enabled ? ThemeTokens.text-tertiary : (idx == selected-band ? ThemeTokens.accent : ThemeTokens.text-primary);
-                border-width: 2px;
-                border-color: ThemeTokens.bg-window;
-
-                node-ta := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.selected-band = idx; }
-                    moved => {
-                        if node-ta.pressed {
-                            root.selected-band = idx;
-                            let nx = Math.clamp((parent.x + node-ta.mouse-x - 12px) / Math.max(1px, root.width - 80px), 0.0, 1.0);
-                            let ny = Math.clamp((parent.y + node-ta.mouse-y - 12px) / 186px, 0.0, 1.0);
-                            let new-freq = 20.0 * Math.pow(1000.0, nx);
-                            let new-gain = (0.5 - ny) * 36.0;
-                            root.update-band(idx, new-freq, new-gain, band.q);
+            HorizontalLayout {
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 24px;
+                    background: transparent;
+                    adv-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.advanced-expanded = !root.advanced-expanded; }
+                    }
+                    HorizontalLayout {
+                        Text {
+                            text: "Lanjutan (Bass Enhancer, Clarity, Widener, Crossfeed)";
+                            font-size: 13px;
+                            font-weight: 700;
+                            color: ThemeTokens.text-primary;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        Text {
+                            text: root.advanced-expanded ? "▾" : "▸";
+                            font-size: 13px;
+                            color: ThemeTokens.text-secondary;
+                            vertical-alignment: center;
                         }
                     }
                 }
             }
 
-            Text { x: 10px; y: 6px; text: "+18 dB"; font-size: 10px; color: ThemeTokens.text-tertiary; }
-            Text { x: 10px; y: parent.height - 18px; text: "-18 dB"; font-size: 10px; color: ThemeTokens.text-tertiary; }
-            Text { x: 12px; y: parent.height / 2 + 4px; text: "20 Hz"; font-size: 10px; color: ThemeTokens.text-tertiary; }
-            Text { x: parent.width / 2 - 16px; y: parent.height / 2 + 4px; text: "1 kHz"; font-size: 10px; color: ThemeTokens.text-tertiary; }
-            Text { x: parent.width - 48px; y: parent.height / 2 + 4px; text: "20 kHz"; font-size: 10px; color: ThemeTokens.text-tertiary; }
+            if root.advanced-expanded: VerticalLayout {
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    EqPillButton {
+                        horizontal-stretch: 1;
+                        label: enhanced.bass-enhancer ? "Bass Enhancer: Aktif" : "Bass Enhancer: Mati";
+                        active: enhanced.bass-enhancer && !eq.bit-perfect-active;
+                        disabled: eq.bit-perfect-active;
+                        clicked => { root.toggle-enhanced-effect("bass"); }
+                    }
+                    EqPillButton {
+                        horizontal-stretch: 1;
+                        label: enhanced.clarity-exciter ? "Clarity + De-esser: Aktif" : "Clarity + De-esser: Mati";
+                        active: enhanced.clarity-exciter && !eq.bit-perfect-active;
+                        disabled: eq.bit-perfect-active;
+                        clicked => { root.toggle-enhanced-effect("clarity"); }
+                    }
+                    EqPillButton {
+                        horizontal-stretch: 1;
+                        label: enhanced.stereo-widener ? "Stereo Widener: Aktif" : "Stereo Widener: Mati";
+                        active: enhanced.stereo-widener && !eq.bit-perfect-active;
+                        disabled: eq.bit-perfect-active;
+                        clicked => { root.toggle-enhanced-effect("widener"); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    EqPillButton {
+                        horizontal-stretch: 1;
+                        label: "Crossfeed: " + enhanced.crossfeed;
+                        active: enhanced.crossfeed != "Mati" && !eq.bit-perfect-active;
+                        disabled: eq.bit-perfect-active;
+                        clicked => { root.cycle-enhanced-crossfeed(); }
+                    }
+                    EqPillButton {
+                        horizontal-stretch: 1;
+                        label: enhanced.dynamic-loudness ? "Dynamic Loudness: Aktif" : "Dynamic Loudness: Mati";
+                        active: enhanced.dynamic-loudness && !eq.bit-perfect-active;
+                        disabled: eq.bit-perfect-active;
+                        clicked => { root.toggle-enhanced-effect("loudness"); }
+                    }
+                    EqPillButton {
+                        horizontal-stretch: 1;
+                        label: eq.limiter-enabled ? "Limiter: Aktif" : "Limiter: Mati";
+                        active: eq.limiter-enabled && !eq.bit-perfect-active;
+                        disabled: eq.bit-perfect-active;
+                        clicked => { root.toggle-limiter(); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    EqPillButton {
+                        label: enhanced.auto-eq-genre ? "Auto-EQ Genre: Aktif" : "Auto-EQ Genre: Mati";
+                        active: enhanced.auto-eq-genre && !eq.bit-perfect-active;
+                        disabled: eq.bit-perfect-active;
+                        clicked => { root.toggle-auto-eq-genre(); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+            }
         }
+    }
 
-        // Kontrol Band Terpilih
-        if !eq.graphic-mode && selected-band >= 0 && selected-band < eq-bands.length: Rectangle {
-            border-radius: ThemeTokens.radius-md;
-            background: ThemeTokens.bg-elevated;
-            border-width: 1px;
-            border-color: ThemeTokens.border-subtle;
+    // c. Kartu Ekualiser
+    Rectangle {
+        border-radius: ThemeTokens.radius-md;
+        background: ThemeTokens.glass-bg;
+        border-width: 1px;
+        border-color: ThemeTokens.glass-border;
+        opacity: eq.bit-perfect-active ? 0.45 : 1.0;
 
-            VerticalLayout {
-                padding: 12px;
+        VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Ekualiser";
+                    font-size: 14px;
+                    font-weight: 700;
+                    color: ThemeTokens.text-primary;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Rectangle {
+                    width: 108px;
+                    height: 26px;
+                    border-radius: ThemeTokens.radius-sm;
+                    background: eq.clipped ? #551b1b : ThemeTokens.glass-bg-elevated;
+                    border-width: 1px;
+                    border-color: eq.clipped ? ThemeTokens.semantic-err : ThemeTokens.glass-border;
+                    Text {
+                        text: eq.clipped ? "KLIP" : "Headroom Aman";
+                        font-size: 11px;
+                        font-weight: 600;
+                        color: eq.clipped ? ThemeTokens.semantic-err : ThemeTokens.text-secondary;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // Bilah Kontrol Utama EQ
+            HorizontalLayout {
+                spacing: 8px;
+                EqPillButton {
+                    label: eq.enabled ? "EQ: Aktif" : "EQ: Nonaktif";
+                    active: eq.enabled && !eq.bit-perfect-active;
+                    disabled: eq.bit-perfect-active;
+                    clicked => { root.toggle-eq-enabled(); }
+                }
+                EqPillButton {
+                    label: eq.graphic-mode ? "Mode: Grafis (10-Band)" : "Mode: Parametrik (10-Band)";
+                    disabled: eq.bit-perfect-active;
+                    clicked => { root.toggle-eq-mode(); }
+                }
+                if eq.graphic-mode: EqPillButton {
+                    label: "Konversi ke Parametrik";
+                    disabled: eq.bit-perfect-active;
+                    clicked => { root.convert-eq-to-parametric(); }
+                }
+                EqPillButton {
+                    label: "Preset: " + eq.preset + " ▾";
+                    active: root.preset-dropdown-open;
+                    disabled: eq.bit-perfect-active;
+                    clicked => { root.preset-dropdown-open = !root.preset-dropdown-open; }
+                }
+                EqPillButton {
+                    label: "Reset";
+                    disabled: eq.bit-perfect-active;
+                    clicked => { root.reset-eq(); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+
+            // Dropdown Preset EQ (semua preset bawaan + kustom)
+            if root.preset-dropdown-open && !eq.bit-perfect-active: Rectangle {
+                border-radius: ThemeTokens.radius-sm;
+                background: ThemeTokens.glass-bg-elevated;
+                border-width: 1px;
+                border-color: ThemeTokens.glass-border;
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        for p in ["Flat", "Bass Halus", "Bass Kuat", "Pengurang Bass", "Vokal", "Pop"]: EqPillButton {
+                            horizontal-stretch: 1;
+                            label: p;
+                            active: eq.preset == p;
+                            clicked => { root.select-eq-preset(p); root.preset-dropdown-open = false; }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        for p in ["Rock", "Hip-Hop / R&B", "Elektronik / EDM", "Akustik", "Jazz", "Klasik"]: EqPillButton {
+                            horizontal-stretch: 1;
+                            label: p;
+                            active: eq.preset == p;
+                            clicked => { root.select-eq-preset(p); root.preset-dropdown-open = false; }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        for p in ["Treble Halus", "Malam / Volume Rendah", "Podcast / Suara", "V-Shape Jinakkan"]: EqPillButton {
+                            horizontal-stretch: 1;
+                            label: p;
+                            active: eq.preset == p;
+                            clicked => { root.select-eq-preset(p); root.preset-dropdown-open = false; }
+                        }
+                    }
+                    if custom-eq-presets.length > 0: HorizontalLayout {
+                        spacing: 6px;
+                        for cp in custom-eq-presets: EqPillButton {
+                            label: cp;
+                            active: eq.preset == cp;
+                            clicked => { root.select-eq-preset(cp); root.preset-dropdown-open = false; }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                }
+            }
+
+            // Manajemen Preset Kustom & JSON
+            HorizontalLayout {
+                spacing: 6px;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 28px;
+                    border-radius: ThemeTokens.radius-sm;
+                    background: ThemeTokens.glass-bg-elevated;
+                    border-width: 1px;
+                    border-color: ThemeTokens.glass-border;
+                    preset-name-input-box := TextInput {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        height: 100%;
+                        vertical-alignment: center;
+                        font-size: 11px;
+                        color: ThemeTokens.text-primary;
+                        text <=> root.preset-name-input;
+                        enabled: !eq.bit-perfect-active;
+                    }
+                    if root.preset-name-input == "" && !preset-name-input-box.has-focus: Text {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        height: 100%;
+                        text: "Nama preset kustom...";
+                        font-size: 11px;
+                        color: ThemeTokens.text-tertiary;
+                        vertical-alignment: center;
+                    }
+                }
+                EqPillButton {
+                    label: "Simpan";
+                    disabled: eq.bit-perfect-active;
+                    clicked => { root.save-custom-eq-preset(root.preset-name-input); }
+                }
+                EqPillButton {
+                    label: "Ganti nama";
+                    disabled: eq.bit-perfect-active;
+                    clicked => { root.rename-custom-eq-preset(root.preset-name-input); }
+                }
+                EqPillButton {
+                    label: "Duplikat";
+                    disabled: eq.bit-perfect-active;
+                    clicked => { root.duplicate-custom-eq-preset(root.preset-name-input); }
+                }
+                EqPillButton {
+                    label: "Hapus";
+                    disabled: eq.bit-perfect-active;
+                    clicked => { root.delete-custom-eq-preset(eq.preset); }
+                }
+                EqPillButton {
+                    label: "Ekspor JSON";
+                    disabled: eq.bit-perfect-active;
+                    clicked => { root.export-eq-json(); }
+                }
+            }
+
+            // Preamp
+            HorizontalLayout {
                 spacing: 10px;
+                EqPillButton {
+                    label: eq.auto-preamp ? "Preamp Otomatis: " + Math.round(eq.active-preamp-db * 10) / 10 + " dB" : "Preamp Manual: " + Math.round(eq.preamp-db * 10) / 10 + " dB";
+                    active: eq.auto-preamp;
+                    disabled: eq.bit-perfect-active;
+                    clicked => { root.toggle-auto-preamp(); }
+                }
+                if !eq.auto-preamp: EqRangeSlider {
+                    horizontal-stretch: 1;
+                    value: Math.clamp((eq.preamp-db + 12.0) / 18.0, 0.0, 1.0);
+                    disabled: eq.bit-perfect-active;
+                    changed-norm(v) => { root.set-preamp-db(v * 18.0 - 12.0); }
+                }
+                if eq.auto-preamp: Rectangle { horizontal-stretch: 1; }
+            }
+
+            // Grafik Respons Interaktif (dapat diseret langsung)
+            Rectangle {
+                height: 200px;
+                border-radius: ThemeTokens.radius-md;
+                background: ThemeTokens.glass-bg-elevated;
+                border-width: 1px;
+                border-color: ThemeTokens.glass-border;
+                clip: true;
+
+                Rectangle {
+                    y: parent.height / 2;
+                    width: 100%;
+                    height: 1px;
+                    background: ThemeTokens.glass-border;
+                }
+
+                Path {
+                    width: 100%;
+                    height: 100%;
+                    viewbox-x: 0;
+                    viewbox-y: 0;
+                    viewbox-width: 600;
+                    viewbox-height: 200;
+                    stroke: eq.enabled && !eq.bit-perfect-active ? ThemeTokens.accent : ThemeTokens.text-tertiary;
+                    stroke-width: 2.2px;
+                    fill: transparent;
+                    commands: eq.curve-svg;
+                }
+
+                for band[idx] in eq-bands: Rectangle {
+                    x: Math.clamp(band.x-norm * (parent.width - 24px) + 12px - self.width / 2, 4px, parent.width - self.width - 4px);
+                    y: Math.clamp(band.y-norm * (parent.height - 24px) + 12px - self.height / 2, 4px, parent.height - self.height - 4px);
+                    width: idx == selected-band ? 18px : 14px;
+                    height: idx == selected-band ? 18px : 14px;
+                    border-radius: self.width / 2;
+                    background: !band.enabled ? ThemeTokens.text-tertiary : (idx == selected-band ? ThemeTokens.accent : ThemeTokens.text-primary);
+                    border-width: 2px;
+                    border-color: ThemeTokens.bg-window;
+
+                    node-ta := TouchArea {
+                        mouse-cursor: eq.bit-perfect-active ? default : pointer;
+                        enabled: !eq.bit-perfect-active;
+                        clicked => { root.selected-band = idx; }
+                        moved => {
+                            if node-ta.pressed {
+                                root.selected-band = idx;
+                                let nx = Math.clamp((parent.x + node-ta.mouse-x - 12px) / max(1px, root.width - 64px), 0.0, 1.0);
+                                let ny = Math.clamp((parent.y + node-ta.mouse-y - 12px) / 176px, 0.0, 1.0);
+                                let new-freq = eq.graphic-mode ? band.frequency-hz : (20.0 * Math.pow(1000.0, nx));
+                                let new-gain = (0.5 - ny) * 36.0;
+                                root.update-band(idx, new-freq, new-gain, band.q);
+                            }
+                        }
+                    }
+                }
+
+                Text { x: 10px; y: 6px; text: "+18 dB"; font-size: 10px; color: ThemeTokens.text-tertiary; }
+                Text { x: 10px; y: parent.height - 18px; text: "-18 dB"; font-size: 10px; color: ThemeTokens.text-tertiary; }
+                Text { x: 12px; y: parent.height / 2 + 4px; text: "20 Hz"; font-size: 10px; color: ThemeTokens.text-tertiary; }
+                Text { x: parent.width / 2 - 16px; y: parent.height / 2 + 4px; text: "1 kHz"; font-size: 10px; color: ThemeTokens.text-tertiary; }
+                Text { x: parent.width - 48px; y: parent.height / 2 + 4px; text: "20 kHz"; font-size: 10px; color: ThemeTokens.text-tertiary; }
+            }
+
+            // Slider Band Terpilih (Parametrik)
+            if !eq.graphic-mode && selected-band >= 0 && selected-band < eq-bands.length: VerticalLayout {
+                spacing: 8px;
                 HorizontalLayout {
                     spacing: 6px;
                     for band[idx] in eq-bands: EqPillButton {
                         label: "B" + (idx + 1);
                         active: idx == selected-band;
+                        disabled: eq.bit-perfect-active;
                         clicked => { root.selected-band = idx; }
                     }
                     Rectangle { horizontal-stretch: 1; }
@@ -269,49 +658,80 @@ export component EqualizerView inherits Flickable {
                     EqPillButton {
                         label: eq-bands[selected-band].enabled ? "Band Aktif" : "Band Nonaktif";
                         active: eq-bands[selected-band].enabled;
+                        disabled: eq.bit-perfect-active;
                         clicked => { root.toggle-band-enabled(selected-band); }
                     }
                     EqPillButton {
                         label: "Filter: " + eq-bands[selected-band].filter-type;
+                        disabled: eq.bit-perfect-active;
                         clicked => { root.cycle-band-filter(selected-band); }
                     }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
                     Text {
                         text: "Frek: " + Math.round(eq-bands[selected-band].frequency-hz) + " Hz";
                         font-size: 12px;
-                        color: ThemeTokens.text-primary;
+                        color: ThemeTokens.text-secondary;
+                        width: 112px;
                         vertical-alignment: center;
                     }
-                    EqPillButton { label: "-10%"; clicked => { root.update-band(selected-band, eq-bands[selected-band].frequency-hz * 0.9, eq-bands[selected-band].gain-db, eq-bands[selected-band].q); } }
-                    EqPillButton { label: "+10%"; clicked => { root.update-band(selected-band, eq-bands[selected-band].frequency-hz * 1.1, eq-bands[selected-band].gain-db, eq-bands[selected-band].q); } }
+                    EqRangeSlider {
+                        horizontal-stretch: 1;
+                        value: eq-bands[selected-band].x-norm;
+                        disabled: eq.bit-perfect-active;
+                        changed-norm(nx) => {
+                            let new-freq = 20.0 * Math.pow(1000.0, nx);
+                            root.update-band(selected-band, new-freq, eq-bands[selected-band].gain-db, eq-bands[selected-band].q);
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
                     Text {
                         text: "Gain: " + (Math.round(eq-bands[selected-band].gain-db * 10) / 10) + " dB";
                         font-size: 12px;
-                        color: ThemeTokens.text-primary;
+                        color: ThemeTokens.text-secondary;
+                        width: 112px;
                         vertical-alignment: center;
                     }
-                    EqPillButton { label: "-0.5"; clicked => { root.update-band(selected-band, eq-bands[selected-band].frequency-hz, eq-bands[selected-band].gain-db - 0.5, eq-bands[selected-band].q); } }
-                    EqPillButton { label: "+0.5"; clicked => { root.update-band(selected-band, eq-bands[selected-band].frequency-hz, eq-bands[selected-band].gain-db + 0.5, eq-bands[selected-band].q); } }
+                    EqRangeSlider {
+                        horizontal-stretch: 1;
+                        value: Math.clamp((eq-bands[selected-band].gain-db + 18.0) / 36.0, 0.0, 1.0);
+                        disabled: eq.bit-perfect-active;
+                        changed-norm(ny) => {
+                            let new-gain = ny * 36.0 - 18.0;
+                            root.update-band(selected-band, eq-bands[selected-band].frequency-hz, new-gain, eq-bands[selected-band].q);
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
                     Text {
                         text: "Q: " + (Math.round(eq-bands[selected-band].q * 100) / 100);
                         font-size: 12px;
-                        color: ThemeTokens.text-primary;
+                        color: ThemeTokens.text-secondary;
+                        width: 112px;
                         vertical-alignment: center;
                     }
-                    EqPillButton { label: "Q-"; clicked => { root.update-band(selected-band, eq-bands[selected-band].frequency-hz, eq-bands[selected-band].gain-db, eq-bands[selected-band].q * 0.85); } }
-                    EqPillButton { label: "Q+"; clicked => { root.update-band(selected-band, eq-bands[selected-band].frequency-hz, eq-bands[selected-band].gain-db, eq-bands[selected-band].q * 1.15); } }
+                    EqRangeSlider {
+                        horizontal-stretch: 1;
+                        value: Math.clamp((eq-bands[selected-band].q - 0.3) / 9.7, 0.0, 1.0);
+                        disabled: eq.bit-perfect-active;
+                        changed-norm(nq) => {
+                            let new-q = 0.3 + nq * 9.7;
+                            root.update-band(selected-band, eq-bands[selected-band].frequency-hz, eq-bands[selected-band].gain-db, new-q);
+                        }
+                    }
                 }
             }
-        }
 
-        // Graphic EQ 10-Band
-        if eq.graphic-mode: Rectangle {
-            border-radius: ThemeTokens.radius-md;
-            background: ThemeTokens.bg-elevated;
-            border-width: 1px;
-            border-color: ThemeTokens.border-subtle;
-
-            HorizontalLayout {
-                padding: 14px;
+            // Graphic EQ 10-Band (slider vertikal seret langsung)
+            if eq.graphic-mode: HorizontalLayout {
                 spacing: 8px;
                 for band[idx] in eq-bands: VerticalLayout {
                     horizontal-stretch: 1;
@@ -322,27 +742,51 @@ export component EqualizerView inherits Flickable {
                         color: ThemeTokens.text-secondary;
                         horizontal-alignment: center;
                     }
-                    EqPillButton {
-                        label: "+1";
-                        clicked => { root.update-band(idx, band.frequency-hz, band.gain-db + 1.0, band.q); }
-                    }
                     Rectangle {
-                        height: 90px;
-                        width: 8px;
+                        height: 110px;
+                        width: 24px;
                         x: (parent.width - self.width) / 2;
-                        border-radius: 4px;
-                        background: ThemeTokens.bg-window;
+                        background: transparent;
+
                         Rectangle {
-                            width: 8px;
-                            height: Math.max(4px, Math.abs(band.gain-db) / 24.0 * 45px);
-                            y: band.gain-db >= 0 ? (45px - self.height) : 45px;
-                            border-radius: 4px;
-                            background: ThemeTokens.accent;
+                            x: (parent.width - 6px) / 2;
+                            width: 6px;
+                            height: parent.height;
+                            border-radius: 3px;
+                            background: ThemeTokens.glass-bg-elevated;
                         }
-                    }
-                    EqPillButton {
-                        label: "-1";
-                        clicked => { root.update-band(idx, band.frequency-hz, band.gain-db - 1.0, band.q); }
+                        Rectangle {
+                            x: (parent.width - 6px) / 2;
+                            width: 6px;
+                            height: max(4px, Math.abs(band.gain-db) / 18.0 * 55px);
+                            y: band.gain-db >= 0 ? (55px - self.height) : 55px;
+                            border-radius: 3px;
+                            background: eq.bit-perfect-active ? ThemeTokens.text-tertiary : ThemeTokens.accent;
+                        }
+                        Rectangle {
+                            x: (parent.width - 12px) / 2;
+                            y: Math.clamp((0.5 - band.gain-db / 36.0) * (parent.height - 12px), 0px, parent.height - 12px);
+                            width: 12px;
+                            height: 12px;
+                            border-radius: 6px;
+                            background: eq.bit-perfect-active ? ThemeTokens.text-tertiary : #FFFFFF;
+                        }
+                        g-ta := TouchArea {
+                            mouse-cursor: eq.bit-perfect-active ? default : pointer;
+                            enabled: !eq.bit-perfect-active;
+                            pointer-event(ev) => {
+                                if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                                    let ny = Math.clamp(self.mouse-y / max(1px, parent.height), 0.0, 1.0);
+                                    root.update-band(idx, band.frequency-hz, (0.5 - ny) * 36.0, band.q);
+                                }
+                            }
+                            moved => {
+                                if (self.pressed) {
+                                    let ny = Math.clamp(self.mouse-y / max(1px, parent.height), 0.0, 1.0);
+                                    root.update-band(idx, band.frequency-hz, (0.5 - ny) * 36.0, band.q);
+                                }
+                            }
+                        }
                     }
                     Text {
                         text: band.frequency-hz >= 1000 ? (Math.round(band.frequency-hz / 100.0) / 10.0) + "k" : Math.round(band.frequency-hz) + "";
@@ -354,71 +798,127 @@ export component EqualizerView inherits Flickable {
                 }
             }
         }
+    }
 
-        // DSP Tambahan & Impor AutoEQ
-        Rectangle {
-            border-radius: ThemeTokens.radius-md;
-            background: ThemeTokens.bg-elevated;
-            border-width: 1px;
-            border-color: ThemeTokens.border-subtle;
+    // d. Kartu Impor AutoEQ
+    Rectangle {
+        border-radius: ThemeTokens.radius-md;
+        background: ThemeTokens.glass-bg;
+        border-width: 1px;
+        border-color: ThemeTokens.glass-border;
+        opacity: eq.bit-perfect-active ? 0.45 : 1.0;
 
-            VerticalLayout {
-                padding: 12px;
-                spacing: 10px;
-                Text {
-                    text: "Modul DSP Tambahan & Impor AutoEQ";
-                    font-size: 13px;
-                    font-weight: 600;
-                    color: ThemeTokens.text-primary;
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    EqPillButton {
-                        label: eq.loudness-enabled ? "Loudness: Aktif" : "Loudness: Nonaktif";
-                        active: eq.loudness-enabled && !eq.bit-perfect-active;
-                        clicked => { root.toggle-loudness(); }
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            Text {
+                text: "Impor AutoEQ";
+                font-size: 13px;
+                font-weight: 700;
+                color: ThemeTokens.text-primary;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 34px;
+                    border-radius: ThemeTokens.radius-sm;
+                    background: ThemeTokens.glass-bg-elevated;
+                    border-width: 1px;
+                    border-color: autoeq-box.has-focus ? ThemeTokens.border-focus : ThemeTokens.glass-border;
+
+                    autoeq-box := TextInput {
+                        x: 10px;
+                        width: parent.width - 20px;
+                        height: 100%;
+                        vertical-alignment: center;
+                        font-size: 12px;
+                        color: ThemeTokens.text-primary;
+                        text <=> root.autoeq-input;
+                        enabled: !eq.bit-perfect-active;
                     }
-                    EqPillButton {
-                        label: eq.limiter-enabled ? "Limiter Puncak: Aktif (-0.3 dBFS)" : "Limiter Puncak: Nonaktif";
-                        active: eq.limiter-enabled && !eq.bit-perfect-active;
-                        clicked => { root.toggle-limiter(); }
-                    }
-                    EqPillButton {
-                        label: eq.crossfade-enabled ? "Crossfade: Aktif (4 dtk)" : "Crossfade: Nonaktif";
-                        active: eq.crossfade-enabled && !eq.bit-perfect-active;
-                        clicked => { root.toggle-crossfade(); }
-                    }
-                    Rectangle { horizontal-stretch: 1; }
-                }
-                HorizontalLayout {
-                    spacing: 8px;
-                    Rectangle {
-                        horizontal-stretch: 1;
-                        height: 30px;
-                        border-radius: ThemeTokens.radius-sm;
-                        background: ThemeTokens.bg-window;
-                        border-width: 1px;
-                        border-color: ThemeTokens.border-subtle;
-                        TextInput {
-                            x: 8px;
-                            width: parent.width - 16px;
-                            height: 100%;
-                            vertical-alignment: center;
-                            font-size: 11px;
-                            color: ThemeTokens.text-primary;
-                            text <=> root.autoeq-input;
-                        }
-                    }
-                    EqPillButton {
-                        label: "Impor AutoEQ PEQ";
-                        clicked => { root.import-autoeq(root.autoeq-input); }
+                    if root.autoeq-input == "" && !autoeq-box.has-focus: Text {
+                        x: 10px;
+                        width: parent.width - 20px;
+                        height: 100%;
+                        text: "Tempel profil ParametricEQ.txt atau pilih file";
+                        font-size: 12px;
+                        color: ThemeTokens.text-tertiary;
+                        vertical-alignment: center;
+                        overflow: elide;
                     }
                 }
-                if eq.autoeq-status != "": Text {
-                    text: eq.autoeq-status;
-                    font-size: 11px;
-                    color: ThemeTokens.text-secondary;
+                EqPillButton {
+                    label: "Pilih file...";
+                    disabled: eq.bit-perfect-active;
+                    clicked => { root.pick-autoeq-file(); }
                 }
+                EqPillButton {
+                    label: "Impor";
+                    active: !eq.bit-perfect-active;
+                    disabled: eq.bit-perfect-active;
+                    clicked => { root.import-autoeq(root.autoeq-input); }
+                }
+            }
+            if eq.autoeq-status != "": Text {
+                text: eq.autoeq-status;
+                font-size: 11px;
+                color: ThemeTokens.text-secondary;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    // e. Kartu Limiter, Loudness, Crossfade
+    Rectangle {
+        border-radius: ThemeTokens.radius-md;
+        background: ThemeTokens.glass-bg;
+        border-width: 1px;
+        border-color: ThemeTokens.glass-border;
+        opacity: eq.bit-perfect-active ? 0.45 : 1.0;
+
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            Text {
+                text: "Limiter, Loudness, Crossfade";
+                font-size: 13px;
+                font-weight: 700;
+                color: ThemeTokens.text-primary;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                EqPillButton {
+                    horizontal-stretch: 1;
+                    label: eq.loudness-enabled ? "Loudness: Aktif" : "Loudness: Nonaktif";
+                    active: eq.loudness-enabled && !eq.bit-perfect-active;
+                    disabled: eq.bit-perfect-active;
+                    clicked => { root.toggle-loudness(); }
+                }
+                EqPillButton {
+                    horizontal-stretch: 1;
+                    label: eq.limiter-enabled ? "Limiter Puncak: Aktif (-1.0 dBFS)" : "Limiter Puncak: Nonaktif";
+                    active: eq.limiter-enabled && !eq.bit-perfect-active;
+                    disabled: eq.bit-perfect-active;
+                    clicked => { root.toggle-limiter(); }
+                }
+                EqPillButton {
+                    horizontal-stretch: 1;
+                    label: eq.crossfade-enabled ? "Crossfade: Aktif (4 dtk)" : "Crossfade: Nonaktif";
+                    active: eq.crossfade-enabled && !eq.bit-perfect-active;
+                    disabled: eq.bit-perfect-active;
+                    clicked => { root.toggle-crossfade(); }
+                }
+            }
+            Text {
+                text: eq.bit-perfect-active
+                    ? "Status: Seluruh pemroses dinonaktifkan sementara oleh mode Bit-perfect."
+                    : ("Status: Loudness " + (eq.loudness-enabled ? "aktif" : "nonaktif")
+                        + " · Limiter " + (eq.limiter-enabled ? "aktif (-1.0 dBFS)" : "nonaktif")
+                        + " · Crossfade " + (eq.crossfade-enabled ? "aktif (4 dtk)" : "nonaktif"));
+                font-size: 11px;
+                color: ThemeTokens.text-tertiary;
+                wrap: word-wrap;
             }
         }
     }

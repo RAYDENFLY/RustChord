@@ -3193,7 +3193,19 @@ fn sync_eq_to_ui(window: &MainWindow, controller: &AppController) {
             }
         })
         .collect();
-    window.set_eq_bands(ModelRc::new(VecModel::from(band_items)));
+    if let Some(new_model) = replace_vec_model(&window.get_eq_bands(), band_items) {
+        window.set_eq_bands(new_model);
+    }
+    let custom_names: Vec<SharedString> = controller
+        .settings
+        .audio
+        .custom_eq_presets
+        .iter()
+        .map(|p| SharedString::from(&p.name))
+        .collect();
+    if let Some(new_model) = replace_vec_model(&window.get_custom_eq_presets(), custom_names) {
+        window.set_custom_eq_presets(new_model);
+    }
 
     let active_preamp = controller.dsp.eq.effective_preamp_db(sample_rate);
     window.set_eq(EqUiModel {
@@ -5678,23 +5690,44 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak = window.as_weak();
         let ctrl = Arc::clone(&controller);
         window.on_select_eq_preset(move |label| {
-            let Some(preset) = EqPreset::from_label(label.as_str()) else {
-                return;
-            };
             let mut state = ctrl.lock().unwrap();
             let mode = state.dsp.eq.mode;
             let auto_preamp = state.dsp.eq.auto_preamp;
-            state.dsp.eq = EqConfig::from_preset(preset);
-            state.dsp.eq.enabled = preset != EqPreset::Flat;
-            state.dsp.eq.mode = mode;
-            state.dsp.eq.auto_preamp = auto_preamp;
-            if preset == EqPreset::BassStrong {
-                state.dsp.limiter.enabled = true;
+            if let Some(preset) = EqPreset::from_label(label.as_str()) {
+                state.dsp.eq = EqConfig::from_preset(preset);
+                state.dsp.eq.enabled = preset != EqPreset::Flat;
+                state.dsp.eq.mode = mode;
+                state.dsp.eq.auto_preamp = auto_preamp;
+                if preset == EqPreset::BassStrong {
+                    state.dsp.limiter.enabled = true;
+                }
+                state.push_dsp_config();
+                if let Some(win) = weak.upgrade() {
+                    sync_eq_to_ui(&win, &state);
+                    trigger_toast(&win, &format!("Preset EQ: {}", preset.as_str()));
+                }
+                return;
             }
-            state.push_dsp_config();
-            if let Some(win) = weak.upgrade() {
-                sync_eq_to_ui(&win, &state);
-                trigger_toast(&win, &format!("Preset EQ: {}", preset.as_str()));
+            if let Some(custom) = state
+                .settings
+                .audio
+                .custom_eq_presets
+                .iter()
+                .find(|p| p.name == label.as_str())
+                .cloned()
+            {
+                state.dsp.eq.enabled = true;
+                state.dsp.eq.preset = EqPreset::Custom;
+                for (i, band) in state.dsp.eq.bands.iter_mut().enumerate() {
+                    if let Some(&g) = custom.gains_db.get(i) {
+                        band.gain_db = g.clamp(-18.0, 18.0);
+                    }
+                }
+                state.push_dsp_config();
+                if let Some(win) = weak.upgrade() {
+                    sync_eq_to_ui(&win, &state);
+                    trigger_toast(&win, &format!("Preset Kustom: {}", custom.name));
+                }
             }
         });
     }
@@ -6036,6 +6069,260 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             if let Some(win) = weak.upgrade() {
                 sync_eq_to_ui(&win, &state);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_pick_autoeq_file(move || {
+            let w = weak.clone();
+            let c = Arc::clone(&ctrl);
+            std::thread::spawn(move || {
+                #[cfg(target_os = "windows")]
+                let selected_path = {
+                    let ps = r#"Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Filter = 'AutoEQ / JSON (*.txt;*.json)|*.txt;*.json|All Files (*.*)|*.*'; if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.FileName }"#;
+                    std::process::Command::new("powershell")
+                        .args(["-NoProfile", "-STA", "-Command", ps])
+                        .output()
+                        .ok()
+                        .and_then(|o| String::from_utf8(o.stdout).ok())
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                };
+                #[cfg(not(target_os = "windows"))]
+                let selected_path: Option<String> = None;
+
+                let Some(path) = selected_path else {
+                    return;
+                };
+                let Ok(content) = std::fs::read_to_string(&path) else {
+                    return;
+                };
+                let _ = slint::invoke_from_event_loop(move || {
+                    let mut state = c.lock().unwrap();
+                    if path.to_ascii_lowercase().ends_with(".json")
+                        && let Ok(parsed) = serde_json::from_str::<PersistedEqProfile>(&content)
+                    {
+                        state.dsp.eq.enabled = parsed.enabled;
+                        state.dsp.eq.mode = if parsed.graphic_mode {
+                            EqMode::Graphic
+                        } else {
+                            EqMode::Parametric
+                        };
+                        state.dsp.eq.preamp_db = parsed.preamp_db;
+                        state.dsp.eq.auto_preamp = parsed.auto_preamp;
+                        for (i, b) in parsed.bands.iter().enumerate() {
+                            if let Some(target) = state.dsp.eq.bands.get_mut(i) {
+                                target.enabled = b.enabled;
+                                target.frequency_hz = b.frequency_hz;
+                                target.gain_db = b.gain_db;
+                                target.q = b.q;
+                            }
+                        }
+                        state.autoeq_status = format!("Profil JSON diimpor dari {}", path);
+                        state.push_dsp_config();
+                    } else {
+                        match parse_autoeq_peq(&content) {
+                            Ok(cfg) => {
+                                state.dsp.eq = cfg;
+                                state.autoeq_status =
+                                    format!("AutoEQ PEQ diimpor dari {}", path);
+                                state.push_dsp_config();
+                            }
+                            Err(err) => {
+                                state.autoeq_status = format!("Gagal impor file: {err}");
+                            }
+                        }
+                    }
+                    if let Some(win) = w.upgrade() {
+                        sync_eq_to_ui(&win, &state);
+                    }
+                });
+            });
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_save_custom_eq_preset(move |name| {
+            let trimmed = name.trim();
+            if trimmed.is_empty() {
+                if let Some(win) = weak.upgrade() {
+                    trigger_toast(&win, "Masukkan nama preset terlebih dahulu");
+                }
+                return;
+            }
+            let mut state = ctrl.lock().unwrap();
+            let gains: Vec<f32> = state.dsp.eq.bands.iter().map(|b| b.gain_db).collect();
+            if let Some(existing) = state
+                .settings
+                .audio
+                .custom_eq_presets
+                .iter_mut()
+                .find(|p| p.name.eq_ignore_ascii_case(trimmed))
+            {
+                existing.gains_db = gains;
+            } else {
+                state
+                    .settings
+                    .audio
+                    .custom_eq_presets
+                    .push(bitchord_settings::CustomEqPreset {
+                        name: trimmed.to_string(),
+                        gains_db: gains,
+                    });
+            }
+            state.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                sync_eq_to_ui(&win, &state);
+                trigger_toast(&win, &format!("Preset '{trimmed}' disimpan"));
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_rename_custom_eq_preset(move |new_name| {
+            let trimmed = new_name.trim();
+            if trimmed.is_empty() {
+                if let Some(win) = weak.upgrade() {
+                    trigger_toast(&win, "Masukkan nama baru untuk preset");
+                }
+                return;
+            }
+            let mut state = ctrl.lock().unwrap();
+            if let Some(last) = state.settings.audio.custom_eq_presets.last_mut() {
+                last.name = trimmed.to_string();
+                state.persist_settings();
+                if let Some(win) = weak.upgrade() {
+                    sync_eq_to_ui(&win, &state);
+                    trigger_toast(&win, &format!("Preset diganti nama menjadi '{trimmed}'"));
+                }
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_duplicate_custom_eq_preset(move |name| {
+            let mut state = ctrl.lock().unwrap();
+            let base = if name.trim().is_empty() {
+                format!("{} Salinan", state.dsp.eq.preset.as_str())
+            } else {
+                format!("{} Salinan", name.trim())
+            };
+            let gains: Vec<f32> = state.dsp.eq.bands.iter().map(|b| b.gain_db).collect();
+            state
+                .settings
+                .audio
+                .custom_eq_presets
+                .push(bitchord_settings::CustomEqPreset {
+                    name: base.clone(),
+                    gains_db: gains,
+                });
+            state.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                sync_eq_to_ui(&win, &state);
+                trigger_toast(&win, &format!("Preset diduplikat: '{base}'"));
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_delete_custom_eq_preset(move |name| {
+            let mut state = ctrl.lock().unwrap();
+            let before = state.settings.audio.custom_eq_presets.len();
+            state
+                .settings
+                .audio
+                .custom_eq_presets
+                .retain(|p| p.name != name.as_str());
+            let removed = state.settings.audio.custom_eq_presets.len() < before;
+            if !removed && !state.settings.audio.custom_eq_presets.is_empty() {
+                state.settings.audio.custom_eq_presets.pop();
+            }
+            state.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                sync_eq_to_ui(&win, &state);
+                trigger_toast(&win, "Preset kustom dihapus");
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_export_eq_json(move || {
+            let state = ctrl.lock().unwrap();
+            let profile = PersistedEqProfile {
+                enabled: state.dsp.eq.enabled,
+                graphic_mode: state.dsp.eq.mode == EqMode::Graphic,
+                preset: state.dsp.eq.preset.as_str().to_string(),
+                preamp_db: state.dsp.eq.preamp_db,
+                auto_preamp: state.dsp.eq.auto_preamp,
+                iem_model: None,
+                target_curve: None,
+                bands: state
+                    .dsp
+                    .eq
+                    .bands
+                    .iter()
+                    .map(|b| PersistedEqBand {
+                        enabled: b.enabled,
+                        filter_type: b.filter_type.as_str().to_string(),
+                        frequency_hz: b.frequency_hz,
+                        gain_db: b.gain_db,
+                        q: b.q,
+                    })
+                    .collect(),
+            };
+            let out_dir = crate::diagnostics::rustcord_log_dir()
+                .parent()
+                .map(|p| p.join("eq_export.json"))
+                .unwrap_or_else(|| std::env::temp_dir().join("rustcord_eq_export.json"));
+            if let Ok(json) = serde_json::to_string_pretty(&profile)
+                && std::fs::write(&out_dir, json).is_ok()
+                && let Some(win) = weak.upgrade()
+            {
+                trigger_toast(&win, &format!("EQ diekspor ke {}", out_dir.display()));
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_import_eq_json(move |json_text| {
+            let mut state = ctrl.lock().unwrap();
+            if let Ok(parsed) = serde_json::from_str::<PersistedEqProfile>(&json_text) {
+                state.dsp.eq.enabled = parsed.enabled;
+                state.dsp.eq.mode = if parsed.graphic_mode {
+                    EqMode::Graphic
+                } else {
+                    EqMode::Parametric
+                };
+                state.dsp.eq.preamp_db = parsed.preamp_db;
+                state.dsp.eq.auto_preamp = parsed.auto_preamp;
+                for (i, b) in parsed.bands.iter().enumerate() {
+                    if let Some(target) = state.dsp.eq.bands.get_mut(i) {
+                        target.enabled = b.enabled;
+                        target.frequency_hz = b.frequency_hz;
+                        target.gain_db = b.gain_db;
+                        target.q = b.q;
+                    }
+                }
+                state.autoeq_status = "Profil EQ JSON berhasil diimpor.".to_string();
+                state.push_dsp_config();
+                if let Some(win) = weak.upgrade() {
+                    sync_eq_to_ui(&win, &state);
+                }
             }
         });
     }

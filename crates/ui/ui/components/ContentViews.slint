@@ -1135,6 +1135,7 @@ export component ContentArea inherits Rectangle {
     // Equalizer & DSP state
     in property <EqUiModel> eq;
     in property <[EqBandUiItem]> eq-bands;
+    in property <[string]> custom-eq-presets;
 
     // Home Feed state
     in property <string> home-greeting-name: "Pendengar RustCord";
@@ -1266,6 +1267,13 @@ export component ContentArea inherits Rectangle {
     callback toggle-enhanced-effect(string);
     callback cycle-enhanced-crossfeed();
     callback toggle-ab-compare();
+    callback pick-autoeq-file();
+    callback save-custom-eq-preset(string);
+    callback rename-custom-eq-preset(string);
+    callback duplicate-custom-eq-preset(string);
+    callback delete-custom-eq-preset(string);
+    callback export-eq-json();
+    callback import-eq-json(string);
     callback play-history-item(int);
     callback play-all-history();
     callback delete-history-item(int);
@@ -2552,33 +2560,6 @@ export component ContentArea inherits Rectangle {
                 }
 
                 // 3. DEDICATED EQUALIZER ROUTE
-                if search-query == "" && active-route == "equalizer": VerticalLayout {
-                    opacity: root.page-motion;
-                    spacing: 16px;
-                    ViewHeader {
-                        title: "Ekualiser & DSP";
-                        subtitle: "Filter parametrik 10-band, AutoEQ, limiter puncak, dan loudness.";
-                    }
-                    EqualizerView {
-                        eq: root.eq;
-                        eq-bands: root.eq-bands;
-                        toggle-eq-enabled => { root.toggle-eq-enabled(); }
-                        toggle-eq-mode => { root.toggle-eq-mode(); }
-                        cycle-eq-preset => { root.cycle-eq-preset(); }
-                        reset-eq => { root.reset-eq(); }
-                        toggle-auto-preamp => { root.toggle-auto-preamp(); }
-                        set-preamp-db(db) => { root.set-preamp-db(db); }
-                        toggle-band-enabled(i) => { root.toggle-band-enabled(i); }
-                        cycle-band-filter(i) => { root.cycle-band-filter(i); }
-                        update-band(i, f, g, q) => { root.update-band(i, f, g, q); }
-                        switch-to-enhanced => { root.switch-to-enhanced(); }
-                        toggle-loudness => { root.toggle-loudness(); }
-                        toggle-limiter => { root.toggle-limiter(); }
-                        toggle-crossfade => { root.toggle-crossfade(); }
-                        import-autoeq(t) => { root.import-autoeq(t); }
-                    }
-                }
-
                 // 4. SETTINGS & CONTROL CENTER (single-column max 720px, centered, 32px group spacing)
                 if search-query == "" && active-route == "settings": Rectangle {
                     opacity: root.page-motion;
@@ -2714,7 +2695,7 @@ export component ContentArea inherits Rectangle {
                             tabs: [
                                 { id: "account", label: "Umum" },
                                 { id: "audio", label: "Audio" },
-                                { id: "eq", label: "Ekualiser" },
+                                { id: "eq", label: "Efek & EQ" },
                                 { id: "sources", label: "Addon" },
                             ];
                             tab-selected(id) => { root.settings-tab = id; }
@@ -3041,20 +3022,25 @@ export component ContentArea inherits Rectangle {
                             clicked => { root.toggle-bit-perfect(); }
                         }
                         Text {
-                            text: "Catatan: Stream YouTube Music (Opus/AAC) bersifat lossy sehingga tidak dapat bit-perfect terhadap master, hanya di-decode bersih tanpa proses tambahan. Pengaturan EQ & Enhanced Audio tersedia di popover Efek Audio atau tab Ekualiser.";
+                            text: "Catatan: Stream YouTube Music (Opus/AAC) bersifat lossy sehingga tidak dapat bit-perfect terhadap master, hanya di-decode bersih tanpa proses tambahan. Pengaturan EQ & Enhanced Audio tersedia di popover Efek Audio atau tab Efek & EQ.";
                             font-size: 11px;
                             color: ThemeTokens.text-tertiary;
                             wrap: word-wrap;
                         }
                     }
 
-                    // TAB 3: Ekualiser & DSP
+                    // TAB 3: Efek & EQ
                     if root.settings-tab == "eq": EqualizerView {
                         eq: root.eq;
                         eq-bands: root.eq-bands;
+                        enhanced: root.enhanced;
+                        custom-eq-presets: root.custom-eq-presets;
                         toggle-eq-enabled => { root.toggle-eq-enabled(); }
                         toggle-eq-mode => { root.toggle-eq-mode(); }
                         cycle-eq-preset => { root.cycle-eq-preset(); }
+                        select-eq-preset(p) => { root.select-eq-preset(p); }
+                        convert-eq-to-parametric => { root.convert-eq-to-parametric(); }
+                        toggle-auto-eq-genre => { root.toggle-auto-eq-genre(); }
                         reset-eq => { root.reset-eq(); }
                         toggle-auto-preamp => { root.toggle-auto-preamp(); }
                         set-preamp-db(db) => { root.set-preamp-db(db); }
@@ -3066,6 +3052,19 @@ export component ContentArea inherits Rectangle {
                         toggle-limiter => { root.toggle-limiter(); }
                         toggle-crossfade => { root.toggle-crossfade(); }
                         import-autoeq(t) => { root.import-autoeq(t); }
+                        pick-autoeq-file => { root.pick-autoeq-file(); }
+                        toggle-enhanced => { root.toggle-enhanced(); }
+                        set-enhanced-intensity(v) => { root.set-enhanced-intensity(v); }
+                        set-enhanced-style(s) => { root.set-enhanced-style(s); }
+                        toggle-enhanced-effect(e) => { root.toggle-enhanced-effect(e); }
+                        cycle-enhanced-crossfeed => { root.cycle-enhanced-crossfeed(); }
+                        toggle-ab-compare => { root.toggle-ab-compare(); }
+                        save-custom-eq-preset(n) => { root.save-custom-eq-preset(n); }
+                        rename-custom-eq-preset(n) => { root.rename-custom-eq-preset(n); }
+                        duplicate-custom-eq-preset(n) => { root.duplicate-custom-eq-preset(n); }
+                        delete-custom-eq-preset(n) => { root.delete-custom-eq-preset(n); }
+                        export-eq-json => { root.export-eq-json(); }
+                        import-eq-json(j) => { root.import-eq-json(j); }
                     }
 
                     // TAB 4: Akun & Sumber

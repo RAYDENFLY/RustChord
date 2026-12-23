@@ -5,8 +5,13 @@ All notable changes to **RustCord** will be documented in this file.
 ## [0.1.7] - 2026-12-23
 
 ### Added
+- **Editor Lengkap `Pengaturan > Efek & EQ`:** Mengganti tab `Ekualiser` menjadi `Efek & EQ` dalam satu kolom maks `720px` berisi kartu **Enhanced Audio** (sakelar, A/B level-matched, slider intensitas, 5 gaya cepat, indikator `Level vs asli`), kartu **Lanjutan** collapsible (Bass Enhancer, Clarity + De-esser, Stereo Widener, Crossfeed, Dynamic Loudness, Limiter, Auto-EQ Genre), kartu **Ekualiser** (dropdown preset bawaan + kustom, grafik respons interaktif, slider Frek/Gain/Q & slider vertikal Graphic EQ menggantikan tombol kecil teks, Simpan/Ganti nama/Duplikat/Hapus/Ekspor JSON, Konversi ke Parametrik), kartu **Impor AutoEQ** dengan latar glass + placeholder + tombol `Pilih file...`, kartu **Limiter/Loudness/Crossfade**, serta banner + tombol `Matikan Bit-perfect` saat mode Bit-perfect aktif.
 - **Diagnostik Memori Real-Time (`Pengaturan > Umum > Diagnostik Memori`):** Menampilkan `Working Set`, `Private Bytes`, ukuran buffer stream HTTP, ring buffer audio, PCM scratch pool, cache gambar (encoded + decoded), cache lirik, dan jumlah antrean, lengkap dengan tombol **Segarkan** dan **Trim Memori**.
 - **Contoh Profiler Heap `dhat-rs`:** Menambahkan `mem_baseline_dhat` dan `mem_optimized_dhat` (`--features dhat-heap`) serta fitur opsional `use-mimalloc` untuk evaluasi alokator.
+
+### Fixed
+- **Tombol `"Buka editor lengkap"`:** Memperbaiki callback dari popover `Efek Audio & Preset EQ` (mini player & Fullscreen) serta `open-equalizer` di panel samping agar menutup popover/Fullscreen, mengosongkan pencarian aktif, membuka `Pengaturan`, dan langsung memilih tab `Efek & EQ`.
+- **Tooltip Sidebar & Penghapusan Ikon Antrean:** Menghapus ikon `Antrean` dari `IconSidebar` (Antrean tetap tersedia dari mini player, panel samping, dan Fullscreen), serta memindahkan tooltip sidebar ke layer overlay root `MainWindow` dengan delay `400ms` sehingga tidak ter-clip dan tidak tertutup konten atau panel samping.
 
 ### Changed
 - **Optimasi Memori Audio & Streaming:**

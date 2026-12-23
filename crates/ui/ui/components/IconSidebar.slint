@@ -6,6 +6,7 @@ component SidebarIconItem inherits Rectangle {
     in property <string> tooltip-text;
     in property <bool> active: false;
     callback clicked();
+    callback hover-changed(bool, string, length);
 
     width: 44px;
     height: 40px;
@@ -19,7 +20,13 @@ component SidebarIconItem inherits Rectangle {
 
     ta := TouchArea {
         mouse-cursor: pointer;
-        clicked => { root.clicked(); }
+        clicked => {
+            root.hover-changed(false, "", 0px);
+            root.clicked();
+        }
+        changed has-hover => {
+            root.hover-changed(self.has-hover, root.tooltip-text, root.absolute-position.y + root.height / 2);
+        }
     }
 
     VectorIcon {
@@ -32,32 +39,6 @@ component SidebarIconItem inherits Rectangle {
             : (ta.has-hover ? ThemeTokens.text-primary : ThemeTokens.text-secondary);
         animate icon-color { duration: ThemeTokens.dur-fast; }
     }
-
-    // Floating glass hover tooltip to the right of the icon
-    if ta.has-hover && root.tooltip-text != "": Rectangle {
-        x: parent.width + 12px;
-        y: (parent.height - self.height) / 2;
-        width: tt-lbl.preferred-width + 20px;
-        height: 28px;
-        border-radius: ThemeTokens.radius-sm;
-        background: ThemeTokens.bg-panel;
-        border-width: 1px;
-        border-color: ThemeTokens.glass-border-hover;
-        drop-shadow-blur: 16px;
-        drop-shadow-offset-y: 4px;
-        drop-shadow-color: ThemeTokens.glass-shadow-dock;
-
-        tt-lbl := Text {
-            width: 100%;
-            height: 100%;
-            text: root.tooltip-text;
-            font-size: 11px;
-            font-weight: 600;
-            color: ThemeTokens.text-primary;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-    }
 }
 
 export component IconSidebar inherits Rectangle {
@@ -69,18 +50,18 @@ export component IconSidebar inherits Rectangle {
     callback navigate(string);
     callback focus-search();
     callback toggle-panel(string);
+    callback tooltip-hover(bool, string, length);
 
     // Compute active slot index for smooth sliding left-edge indicator
-    // Slots: 0=listen-now, 1=browse, 2=search, 3=collection, 4=recently-added, 5=downloads, 6=albums, 7=queue, 8=settings
+    // Slots: 0=listen-now, 1=browse, 2=search, 3=collection, 4=recently-added, 5=downloads, 6=albums, 7=settings
     property <int> active-slot: (search-active || active-route == "search") ? 2
-        : (active-panel == "queue" ? 7
         : (active-route == "listen-now" ? 0
         : (active-route == "browse" ? 1
         : (active-route == "playlists" ? 3
         : (active-route == "recently-added" ? 4
         : (active-route == "songs" ? 5
         : (active-route == "albums" ? 6
-        : (active-route == "settings" ? 8 : 0))))))));
+        : (active-route == "settings" ? 7 : 0)))))));
 
     width: ThemeTokens.sidebar-width;
     border-radius: 20px;
@@ -101,15 +82,14 @@ export component IconSidebar inherits Rectangle {
     }
 
     // Smoothly sliding thin vertical accent indicator on left edge (hidden for bottom settings slot which uses its own)
-    if active-slot < 8: Rectangle {
+    if active-slot < 7: Rectangle {
         x: 3px;
         y: active-slot == 0 ? 78px
             : (active-slot == 1 ? 122px
             : (active-slot == 2 ? 166px
             : (active-slot == 3 ? 210px
             : (active-slot == 4 ? 267px
-            : (active-slot == 5 ? 311px
-            : (active-slot == 6 ? 355px : 399px))))));
+            : (active-slot == 5 ? 311px : 355px)))));
         width: 3px;
         height: 20px;
         border-radius: 1.5px;
@@ -155,7 +135,8 @@ export component IconSidebar inherits Rectangle {
             SidebarIconItem {
                 icon-path: IconPaths.home;
                 tooltip-text: "Beranda";
-                active: !root.search-active && root.active-panel != "queue" && root.active-route == "listen-now";
+                active: !root.search-active && root.active-route == "listen-now";
+                hover-changed(h, t, cy) => { root.tooltip-hover(h, t, cy); }
                 clicked => { root.navigate("listen-now"); }
             }
         }
@@ -164,7 +145,8 @@ export component IconSidebar inherits Rectangle {
             SidebarIconItem {
                 icon-path: IconPaths.browse;
                 tooltip-text: "Jelajah";
-                active: !root.search-active && root.active-panel != "queue" && root.active-route == "browse";
+                active: !root.search-active && root.active-route == "browse";
+                hover-changed(h, t, cy) => { root.tooltip-hover(h, t, cy); }
                 clicked => { root.navigate("browse"); }
             }
         }
@@ -174,6 +156,7 @@ export component IconSidebar inherits Rectangle {
                 icon-path: IconPaths.search;
                 tooltip-text: "Cari";
                 active: root.search-active;
+                hover-changed(h, t, cy) => { root.tooltip-hover(h, t, cy); }
                 clicked => { root.navigate("search"); }
             }
         }
@@ -182,7 +165,8 @@ export component IconSidebar inherits Rectangle {
             SidebarIconItem {
                 icon-path: IconPaths.collection;
                 tooltip-text: "Koleksi";
-                active: !root.search-active && root.active-panel != "queue" && root.active-route == "playlists";
+                active: !root.search-active && root.active-route == "playlists";
+                hover-changed(h, t, cy) => { root.tooltip-hover(h, t, cy); }
                 clicked => { root.navigate("playlists"); }
             }
         }
@@ -199,13 +183,14 @@ export component IconSidebar inherits Rectangle {
             }
         }
 
-        // Group 2: Library & Queue
+        // Group 2: Library
         HorizontalLayout {
             alignment: center;
             SidebarIconItem {
                 icon-path: IconPaths.clock;
                 tooltip-text: "Riwayat";
-                active: !root.search-active && root.active-panel != "queue" && root.active-route == "recently-added";
+                active: !root.search-active && root.active-route == "recently-added";
+                hover-changed(h, t, cy) => { root.tooltip-hover(h, t, cy); }
                 clicked => { root.navigate("recently-added"); }
             }
         }
@@ -214,7 +199,8 @@ export component IconSidebar inherits Rectangle {
             SidebarIconItem {
                 icon-path: IconPaths.downloads;
                 tooltip-text: "Unduhan";
-                active: !root.search-active && root.active-panel != "queue" && root.active-route == "songs";
+                active: !root.search-active && root.active-route == "songs";
+                hover-changed(h, t, cy) => { root.tooltip-hover(h, t, cy); }
                 clicked => { root.navigate("songs"); }
             }
         }
@@ -223,17 +209,9 @@ export component IconSidebar inherits Rectangle {
             SidebarIconItem {
                 icon-path: IconPaths.albums;
                 tooltip-text: "Perpustakaan";
-                active: !root.search-active && root.active-panel != "queue" && root.active-route == "albums";
+                active: !root.search-active && root.active-route == "albums";
+                hover-changed(h, t, cy) => { root.tooltip-hover(h, t, cy); }
                 clicked => { root.navigate("albums"); }
-            }
-        }
-        HorizontalLayout {
-            alignment: center;
-            SidebarIconItem {
-                icon-path: IconPaths.queue;
-                tooltip-text: "Antrean";
-                active: root.active-panel == "queue";
-                clicked => { root.toggle-panel("queue"); }
             }
         }
 
@@ -246,6 +224,7 @@ export component IconSidebar inherits Rectangle {
                 icon-path: IconPaths.settings;
                 tooltip-text: "Pengaturan";
                 active: !root.search-active && root.active-route == "settings";
+                hover-changed(h, t, cy) => { root.tooltip-hover(h, t, cy); }
                 clicked => { root.navigate("settings"); }
             }
         }
