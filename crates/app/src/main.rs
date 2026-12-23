@@ -1189,6 +1189,13 @@ fn sync_active_lyric(
         m.set_track_artwork(win.get_track_artwork());
         m.set_ambient_artwork(win.get_ambient_artwork());
         m.set_has_track_artwork(win.get_has_track_artwork());
+        m.set_is_favorite(win.get_is_favorite());
+        m.set_volume(win.get_volume());
+        m.set_muted(win.get_muted());
+        m.set_has_lyrics(win.get_lyrics_lines().row_count() > 0);
+        m.set_lyrics_synced(win.get_lyrics_synced());
+        m.set_lyrics_instrumental(win.get_lyrics_instrumental());
+        m.set_window_visible(true);
         if current_idx != active_idx
             && !active_text.is_empty()
             && m.get_active_lyric_text().as_str() != active_text
@@ -10126,10 +10133,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             {
                 let st = ctrl.lock().unwrap();
                 mini.set_stay_on_top(st.settings.mini_player.always_on_top);
+                mini.set_show_lyrics(st.settings.mini_player.show_lyrics);
+                mini.set_compact_mode(st.settings.mini_player.compact_mode);
                 let mw_size = slint::LogicalSize::new(
-                    st.settings.mini_player.width.max(320.0),
-                    st.settings.mini_player.height.max(196.0),
+                    st.settings.mini_player.width.max(360.0),
+                    st.settings.mini_player.height.max(150.0),
                 );
+                let saved_pos = st
+                    .settings
+                    .mini_player
+                    .x
+                    .zip(st.settings.mini_player.y)
+                    .map(|(x, y)| slint::PhysicalPosition::new(x.round() as i32, y.round() as i32));
                 let snap = st.playback.snapshot();
                 mini.set_track_title(SharedString::from(snap.title));
                 mini.set_track_subtitle(SharedString::from(snap.subtitle));
@@ -10142,6 +10157,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 mini.set_bit_perfect_exclusive(st.settings.audio.bit_perfect_exclusive);
                 drop(st);
                 mini.window().set_size(mw_size);
+                if let Some(pos) = saved_pos {
+                    mini.window().set_position(pos);
+                }
                 if let Some(main_w) = weak_main.upgrade() {
                     mini.set_track_artwork(main_w.get_track_artwork());
                     mini.set_ambient_artwork(main_w.get_ambient_artwork());
@@ -10149,6 +10167,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     mini.set_track_artist(main_w.get_track_artist());
                     mini.set_track_artist_id(main_w.get_track_artist_id());
                     mini.set_track_artists(main_w.get_track_artists());
+                    mini.set_is_favorite(main_w.get_is_favorite());
+                    mini.set_has_lyrics(main_w.get_lyrics_lines().row_count() > 0);
+                    mini.set_lyrics_synced(main_w.get_lyrics_synced());
+                    mini.set_lyrics_instrumental(main_w.get_lyrics_instrumental());
                 }
                 UI_MOTION.with(|m| {
                     m.borrow_mut().mini_ui = Some(mini.as_weak());
@@ -10229,16 +10251,74 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         m.set_stay_on_top(pin);
                     }
                 });
+                let wm_fav = weak_main.clone();
+                let mw_fav = mini.as_weak();
+                mini.on_toggle_favorite(move || {
+                    if let Some(win) = wm_fav.upgrade() {
+                        win.invoke_toggle_favorite();
+                        if let Some(m) = mw_fav.upgrade() {
+                            m.set_is_favorite(win.get_is_favorite());
+                        }
+                    }
+                });
+                let c_sl = Arc::clone(&ctrl);
+                let mw_sl = mini.as_weak();
+                mini.on_toggle_show_lyrics(move || {
+                    let mut st = c_sl.lock().unwrap();
+                    st.settings.mini_player.show_lyrics = !st.settings.mini_player.show_lyrics;
+                    let val = st.settings.mini_player.show_lyrics;
+                    st.persist_settings();
+                    if let Some(m) = mw_sl.upgrade() {
+                        m.set_show_lyrics(val);
+                    }
+                });
+                let c_cmp = Arc::clone(&ctrl);
+                let mw_cmp = mini.as_weak();
+                mini.on_toggle_compact_mode(move || {
+                    let mut st = c_cmp.lock().unwrap();
+                    st.settings.mini_player.compact_mode = !st.settings.mini_player.compact_mode;
+                    let val = st.settings.mini_player.compact_mode;
+                    st.persist_settings();
+                    if let Some(m) = mw_cmp.upgrade() {
+                        m.set_compact_mode(val);
+                    }
+                });
+                let wm_lyr = weak_main.clone();
+                let mw_lyr = mini.as_weak();
+                mini.on_open_lyrics_panel(move || {
+                    if let Some(m) = mw_lyr.upgrade() {
+                        m.set_window_visible(false);
+                        let _ = m.hide();
+                    }
+                    if let Some(win) = wm_lyr.upgrade() {
+                        let _ = win.show();
+                        if win.get_active_panel().as_str() != "lyrics" {
+                            win.invoke_toggle_panel(SharedString::from("lyrics"));
+                        }
+                    }
+                });
+                mini.on_start_drag(move || {
+                    #[cfg(windows)]
+                    frameless_win::start_mini_drag();
+                });
+                mini.on_start_resize(move |dir| {
+                    #[cfg(windows)]
+                    frameless_win::start_mini_resize(dir.as_str());
+                });
                 let c5 = Arc::clone(&ctrl);
                 let mw_close = mini.as_weak();
                 mini.on_close_mini_player(move || {
                     if let Some(m) = mw_close.upgrade() {
                         let scale = m.window().scale_factor().max(1.0);
                         let sz = m.window().size();
+                        let pos = m.window().position();
                         let mut st = c5.lock().unwrap();
-                        st.settings.mini_player.width = (sz.width as f32 / scale).max(320.0);
-                        st.settings.mini_player.height = (sz.height as f32 / scale).max(196.0);
+                        st.settings.mini_player.width = (sz.width as f32 / scale).max(360.0);
+                        st.settings.mini_player.height = (sz.height as f32 / scale).max(150.0);
+                        st.settings.mini_player.x = Some(pos.x as f32);
+                        st.settings.mini_player.y = Some(pos.y as f32);
                         st.persist_settings();
+                        m.set_window_visible(false);
                         let _ = m.hide();
                     }
                 });
@@ -10249,10 +10329,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if let Some(m) = mw2.upgrade() {
                         let scale = m.window().scale_factor().max(1.0);
                         let sz = m.window().size();
+                        let pos = m.window().position();
                         let mut st = c6.lock().unwrap();
-                        st.settings.mini_player.width = (sz.width as f32 / scale).max(320.0);
-                        st.settings.mini_player.height = (sz.height as f32 / scale).max(196.0);
+                        st.settings.mini_player.width = (sz.width as f32 / scale).max(360.0);
+                        st.settings.mini_player.height = (sz.height as f32 / scale).max(150.0);
+                        st.settings.mini_player.x = Some(pos.x as f32);
+                        st.settings.mini_player.y = Some(pos.y as f32);
                         st.persist_settings();
+                        m.set_window_visible(false);
                         let _ = m.hide();
                     }
                     if let Some(win) = main_w.upgrade() {
@@ -10262,7 +10346,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 *guard = Some(mini);
             }
             if let Some(ref mini) = *guard {
+                mini.set_window_visible(true);
                 let _ = mini.show();
+                #[cfg(windows)]
+                {
+                    if let Some(hwnd) = frameless_win::find_mini_hwnd() {
+                        frameless_win::configure_mini_frameless_window(hwnd);
+                    }
+                }
             }
         });
     }

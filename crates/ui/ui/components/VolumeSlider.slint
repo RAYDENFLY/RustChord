@@ -217,3 +217,99 @@ export component ProgressSeekBar inherits Rectangle {
         animate opacity, width, height { duration: 150ms; easing: ThemeTokens.ease-out; }
     }
 }
+
+export component VerticalVolumeSlider inherits Rectangle {
+    in property <float> volume: 0.75;
+    in property <bool> muted: false;
+    in property <bool> locked: false;
+    in property <length> slider-height: 110px;
+    in property <float> default-volume: 0.75;
+
+    callback volume-changed(float);
+    callback pointer-activity();
+
+    property <float> eff-v: root.locked ? 1.0 : (root.muted ? 0.0 : clamp(root.volume, 0.0, 1.0));
+    property <bool> is-hovered: vvol-ta.has-hover || vvol-ta.pressed;
+    property <length> thumb-d: vvol-ta.pressed ? 14px : 12px;
+    property <length> track-h: root.height;
+    // Value 1.0 is at top (y = 0), 0.0 is at bottom (y = track-h - thumb-d)
+    property <length> thumb-y: (1.0 - root.eff-v) * max(0px, track-h - thumb-d);
+    property <length> fill-h: (root.eff-v <= 0.001 && !root.is-hovered)
+        ? 0px
+        : max(0px, track-h - (thumb-y + thumb-d / 2));
+
+    width: 24px;
+    height: root.slider-height;
+    background: transparent;
+    opacity: root.locked ? 0.45 : 1.0;
+
+    vvol-ta := TouchArea {
+        enabled: !root.locked;
+        mouse-cursor: root.locked ? default : pointer;
+        clicked => {
+            root.pointer-activity();
+            if (self.height > thumb-d) {
+                root.volume-changed(clamp(1.0 - (self.mouse-y - thumb-d / 2) / (self.height - thumb-d), 0.0, 1.0));
+            } else if (self.height > 0px) {
+                root.volume-changed(clamp(1.0 - self.mouse-y / self.height, 0.0, 1.0));
+            }
+        }
+        double-clicked => {
+            root.pointer-activity();
+            root.volume-changed(root.default-volume);
+        }
+        moved => {
+            root.pointer-activity();
+            if (self.pressed) {
+                if (self.height > thumb-d) {
+                    root.volume-changed(clamp(1.0 - (self.mouse-y - thumb-d / 2) / (self.height - thumb-d), 0.0, 1.0));
+                } else if (self.height > 0px) {
+                    root.volume-changed(clamp(1.0 - self.mouse-y / self.height, 0.0, 1.0));
+                }
+            }
+        }
+        scroll-event(ev) => {
+            root.pointer-activity();
+            if (ev.delta-y > 0px) {
+                root.volume-changed(clamp(root.volume + 0.02, 0.0, 1.0));
+                return accept;
+            } else if (ev.delta-y < 0px) {
+                root.volume-changed(clamp(root.volume - 0.02, 0.0, 1.0));
+                return accept;
+            }
+            reject
+        }
+    }
+
+    // 4px vertical track centered horizontally
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 0px;
+        width: 4px;
+        height: parent.height;
+        border-radius: 2px;
+        background: rgba(255, 255, 255, 0.20);
+
+        // Fill from bottom up to exact center of thumb
+        Rectangle {
+            x: 0px;
+            y: parent.height - clamp(root.fill-h, 0px, parent.height);
+            width: 100%;
+            height: clamp(root.fill-h, 0px, parent.height);
+            border-radius: 2px;
+            background: root.is-hovered ? ThemeTokens.accent : rgba(255, 255, 255, 0.90);
+            animate background { duration: 150ms; }
+        }
+    }
+
+    // 12px thumb (14px pressed) centered horizontally
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: root.thumb-y;
+        width: root.thumb-d;
+        height: root.thumb-d;
+        border-radius: self.width / 2;
+        background: #FFFFFF;
+        animate width, height { duration: 150ms; easing: ThemeTokens.ease-out; }
+    }
+}

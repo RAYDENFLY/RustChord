@@ -87,15 +87,23 @@ impl Default for IntegrationSettings {
 pub struct MiniPlayerSettings {
     pub width: f32,
     pub height: f32,
+    pub x: Option<f32>,
+    pub y: Option<f32>,
     pub always_on_top: bool,
+    pub show_lyrics: bool,
+    pub compact_mode: bool,
 }
 
 impl Default for MiniPlayerSettings {
     fn default() -> Self {
         Self {
-            width: 360.0,
-            height: 136.0,
+            width: 420.0,
+            height: 170.0,
+            x: None,
+            y: None,
             always_on_top: true,
+            show_lyrics: true,
+            compact_mode: false,
         }
     }
 }
