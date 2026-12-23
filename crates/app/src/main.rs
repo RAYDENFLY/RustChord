@@ -5922,6 +5922,8 @@ fn create_or_restore_main_window(steal_focus: bool) -> Result<(), slint::Platfor
     {
         if steal_focus {
             let _ = win.show();
+            #[cfg(windows)]
+            frameless_win::restore_and_focus_main_window();
         } else {
             #[cfg(windows)]
             if let Some(hwnd) = frameless_win::main_hwnd() {
@@ -5964,11 +5966,23 @@ fn create_or_restore_main_window(steal_focus: bool) -> Result<(), slint::Platfor
         window.window().set_maximized(true);
     }
 
-    {
+    let restore_artwork_args = {
         let st = ctrl.lock().unwrap();
         apply_initial_state(&window, &st);
         sync_history_to_ui(&window, &st);
         sync_user_playlists_to_ui(&window, &st);
+        sync_queue_to_ui(&window, &st);
+        st.playback_ctrl.snapshot().current_track.map(|trk| {
+            (
+                trk,
+                st.artwork_pipeline.clone(),
+                Arc::clone(&st.runtime),
+                CancellationToken::new(),
+            )
+        })
+    };
+    if let Some((trk, pipeline, rt, cancel)) = restore_artwork_args {
+        spawn_track_artwork_load(&trk, pipeline, &rt, window.as_weak(), cancel);
     }
     init_ui_motion(&window);
     let (lyric_timer, playback_timer) = attach_main_window(&window, Arc::clone(&ctrl));
@@ -6303,10 +6317,9 @@ fn create_or_show_mini_window(steal_focus: bool) {
         frameless_win::start_mini_resize(dir.as_str());
     });
     mini.on_close_mini_player(move || {
-        tracing::debug!(target: "rustcord::mini", "Mini top-row close button clicked");
+        tracing::debug!(target: "rustcord::mini", "Mini top-row close button clicked — restoring MainWindow");
         destroy_mini_window();
-        ensure_background_timer();
-        sync_tray_snapshot(false);
+        let _ = create_or_restore_main_window(true);
     });
     mini.on_restore_main_window(move || {
         tracing::debug!(target: "rustcord::mini", "Mini top-row expand button clicked");
@@ -10664,6 +10677,7 @@ fn attach_main_window(
     {
         let weak = window.as_weak();
         let ctrl = Arc::clone(&controller);
+        let mut last_ui_artwork_key: Option<String> = None;
         playback_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(250),
@@ -10672,11 +10686,34 @@ fn attach_main_window(
                     return;
                 };
                 let ui_hidden = win.window().is_minimized() || !win.window().is_visible();
+                let mut restore_artwork: Option<(
+                    SourceTrack,
+                    ArtworkPipeline,
+                    Arc<Runtime>,
+                    CancellationToken,
+                )> = None;
                 let maybe_next = {
                     let Ok(mut state) = ctrl.try_lock() else {
                         return;
                     };
                     if !ui_hidden {
+                        if !win.get_has_track_artwork()
+                            && let Some(ref trk) = state.playback_ctrl.snapshot().current_track
+                            && last_ui_artwork_key.as_deref() != Some(&trk.track_key)
+                        {
+                            last_ui_artwork_key = Some(trk.track_key.clone());
+                            sync_queue_to_ui(&win, &state);
+                            restore_artwork = Some((
+                                trk.clone(),
+                                state.artwork_pipeline.clone(),
+                                Arc::clone(&state.runtime),
+                                CancellationToken::new(),
+                            ));
+                        } else if win.get_has_track_artwork()
+                            && let Some(ref trk) = state.playback_ctrl.snapshot().current_track
+                        {
+                            last_ui_artwork_key = Some(trk.track_key.clone());
+                        }
                         #[cfg(windows)]
                         {
                             let focused = frameless_win::is_window_focused();
@@ -10822,6 +10859,9 @@ fn attach_main_window(
                         None
                     }
                 };
+                if let Some((trk, pipeline, rt, cancel)) = restore_artwork {
+                    spawn_track_artwork_load(&trk, pipeline, &rt, weak.clone(), cancel);
+                }
                 if let Some((track, resolver, rt, pb_ctrl, cancel, refill)) = maybe_next {
                     sync_queue_to_ui(&win, &ctrl.lock().unwrap());
                     spawn_resolve_and_play(

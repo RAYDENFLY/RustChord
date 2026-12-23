@@ -12,11 +12,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, FindWindowW, GWLP_WNDPROC, GetClientRect, GetForegroundWindow,
     GetWindowLongPtrW, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTLEFT, HTRIGHT, HTTOP,
-    HTTOPLEFT, HTTOPRIGHT, IsZoomed, MA_ACTIVATE, NCCALCSIZE_PARAMS, SW_MINIMIZE,
-    SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SendMessageW, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_MOUSEACTIVATE, WM_NCACTIVATE,
-    WM_NCCALCSIZE, WM_NCLBUTTONDOWN, WM_SIZE, WNDPROC, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
-    WS_SYSMENU, WS_THICKFRAME,
+    HTTOPLEFT, HTTOPRIGHT, IsIconic, IsZoomed, MA_ACTIVATE, NCCALCSIZE_PARAMS, SW_MINIMIZE,
+    SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, WM_MOUSEACTIVATE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCLBUTTONDOWN, WM_SIZE, WNDPROC,
+    WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
 };
 use windows::core::{PCSTR, w};
 
@@ -83,6 +83,9 @@ unsafe extern "system" fn mini_frameless_wndproc(
     }
     if msg == WM_NCACTIVATE {
         return LRESULT(1);
+    }
+    if msg == WM_MOUSEACTIVATE {
+        return LRESULT(MA_ACTIVATE as isize);
     }
     if msg == WM_MOUSEACTIVATE {
         return LRESULT(MA_ACTIVATE as isize);
@@ -268,6 +271,9 @@ unsafe extern "system" fn frameless_wndproc(
     if msg == WM_NCACTIVATE {
         return LRESULT(1);
     }
+    if msg == WM_MOUSEACTIVATE {
+        return LRESULT(MA_ACTIVATE as isize);
+    }
     let orig_raw = ORIG_WNDPROC.load(Ordering::Relaxed);
     if orig_raw != 0 {
         let orig: WNDPROC = unsafe { std::mem::transmute(orig_raw) };
@@ -319,6 +325,19 @@ pub fn minimize_window() {
     if let Some(hwnd) = main_hwnd() {
         unsafe {
             let _ = ShowWindow(hwnd, SW_MINIMIZE);
+        }
+    }
+}
+
+pub fn restore_and_focus_main_window() {
+    if let Some(hwnd) = main_hwnd() {
+        unsafe {
+            if IsIconic(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+            } else {
+                let _ = ShowWindow(hwnd, SW_SHOW);
+            }
+            let _ = SetForegroundWindow(hwnd);
         }
     }
 }

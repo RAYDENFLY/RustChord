@@ -105,7 +105,7 @@ export component MiniPlayerWindow inherits Window {
         : (root.lyrics-synced
             ? (root.active-lyric-text != "" ? root.active-lyric-text : "♪ • • •")
             : (root.has-lyrics ? "Lirik tidak tersinkron" : ""));
-    property <bool> card-hovered: card-hover-ta.has-hover || close-hover-btn.hovered || compact-hover-btn.hovered || pin-hover-btn.hovered || lyrics-hover-btn.hovered || expand-hover-btn.hovered;
+    property <bool> card-hovered: card-hover-ta.has-hover || close-hover-btn.hovered || pin-hover-btn.hovered || lyrics-hover-btn.hovered || expand-hover-btn.hovered;
     property <bool> vol-popup-open: false;
     property <bool> vol-popup-hovered: false;
     property <float> eff-vol: root.bit-perfect-exclusive ? 1.0 : (root.muted ? 0.0 : clamp(root.volume, 0.0, 1.0));
@@ -539,11 +539,6 @@ export component MiniPlayerWindow inherits Window {
             opacity: root.card-hovered ? 1.0 : 0.0;
             animate opacity { duration: 150ms; }
 
-            compact-hover-btn := MiniHoverButton {
-                icon-path: IconPaths.mini-window;
-                active: root.compact-mode;
-                clicked => { root.toggle-compact-mode(); }
-            }
             pin-hover-btn := MiniHoverButton {
                 icon-path: IconPaths.pin;
                 active: root.stay-on-top;

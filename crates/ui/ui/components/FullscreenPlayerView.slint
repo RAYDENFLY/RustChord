@@ -795,6 +795,23 @@ export component FullscreenPlayerView inherits Rectangle {
                                     }
                                 }
 
+                                init-scroll-timer := Timer {
+                                    interval: 80ms;
+                                    running: root.lyrics-synced && root.active-lyric-index >= 0;
+                                    triggered => {
+                                        self.running = false;
+                                        if (!root.user-scrolling) {
+                                            lyr-flick.jump-to-active();
+                                        }
+                                    }
+                                }
+
+                                changed height => {
+                                    if (!root.user-scrolling && self.height > 0px) {
+                                        self.jump-to-active();
+                                    }
+                                }
+
                                 public function jump-to-active() {
                                     if (root.lyrics-synced && root.active-lyric-index >= 0 && (self.active-row-y > 0px || root.active-lyric-index == 0)) {
                                         self.program-scrolling = true;
