@@ -53,6 +53,18 @@ export component MainWindow inherits Window {
     in-out property <bool> update-accept-beta: false;
     in-out property <string> update-skipped-version: "";
     in-out property <bool> update-checking: false;
+    in-out property <bool> close-main-on-mini: true;
+    in-out property <bool> start-in-background: false;
+    in-out property <string> close-action: "ask";
+    in-out property <bool> tray-notifications: false;
+    in-out property <bool> hotkeys-enabled: false;
+    in-out property <string> game-mode: "hide";
+    in-out property <bool> game-mode-safe-buffer: true;
+    in-out property <bool> game-mode-pause-discord: false;
+    in-out property <string> game-processes-text: "";
+    in-out property <[string]> running-processes-list;
+    in-out property <bool> close-prompt-open: false;
+    in-out property <bool> close-prompt-remember: true;
     in-out property <string> active-panel: "none";
     in-out property <bool> bit-perfect-exclusive: false;
     in-out property <string> settings-path: "%APPDATA%\\BitChord\\settings.toml";
@@ -358,6 +370,17 @@ export component MainWindow inherits Window {
     callback toggle-update-auto-check();
     callback toggle-update-accept-beta();
     callback open-update-release-page();
+    callback toggle-close-main-on-mini();
+    callback toggle-start-in-background();
+    callback cycle-close-action();
+    callback toggle-tray-notifications();
+    callback toggle-hotkeys-enabled();
+    callback cycle-game-mode();
+    callback toggle-game-mode-safe-buffer();
+    callback toggle-game-mode-pause-discord();
+    callback refresh-running-processes();
+    callback add-game-process(string);
+    callback resolve-close-prompt(string, bool);
     callback toggle-reduced-motion();
     callback toggle-auto-power-saver-battery();
     callback cycle-renderer-backend();
@@ -990,6 +1013,26 @@ export component MainWindow inherits Window {
                             toggle-update-auto-check => { root.toggle-update-auto-check(); }
                             toggle-update-accept-beta => { root.toggle-update-accept-beta(); }
                             reset-skipped-update => { root.reset-skipped-update(); }
+                            close-main-on-mini: root.close-main-on-mini;
+                            start-in-background: root.start-in-background;
+                            close-action: root.close-action;
+                            tray-notifications: root.tray-notifications;
+                            hotkeys-enabled: root.hotkeys-enabled;
+                            game-mode: root.game-mode;
+                            game-mode-safe-buffer: root.game-mode-safe-buffer;
+                            game-mode-pause-discord: root.game-mode-pause-discord;
+                            game-processes-text: root.game-processes-text;
+                            running-processes-list: root.running-processes-list;
+                            toggle-close-main-on-mini => { root.toggle-close-main-on-mini(); }
+                            toggle-start-in-background => { root.toggle-start-in-background(); }
+                            cycle-close-action => { root.cycle-close-action(); }
+                            toggle-tray-notifications => { root.toggle-tray-notifications(); }
+                            toggle-hotkeys-enabled => { root.toggle-hotkeys-enabled(); }
+                            cycle-game-mode => { root.cycle-game-mode(); }
+                            toggle-game-mode-safe-buffer => { root.toggle-game-mode-safe-buffer(); }
+                            toggle-game-mode-pause-discord => { root.toggle-game-mode-pause-discord(); }
+                            refresh-running-processes => { root.refresh-running-processes(); }
+                            add-game-process(p) => { root.add-game-process(p); }
                             delete-search-history-item(q) => { root.delete-search-history-item(q); }
                             clear-search-history => { root.clear-search-history(); }
                             play-search-played-item(i) => { root.play-search-played-item(i); }
@@ -1712,6 +1755,62 @@ export component MainWindow inherits Window {
                             }
                         }
                         Text { width: 100%; height: 100%; text: "Buat"; font-size: 11px; font-weight: 600; color: #FFFFFF; horizontal-alignment: center; vertical-alignment: center; }
+                    }
+                }
+            }
+        }
+
+        if root.close-prompt-open: Rectangle {
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.62);
+            TouchArea { clicked => { root.close-prompt-open = false; } }
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: min(420px, parent.width - 48px);
+                height: 210px;
+                border-radius: ThemeTokens.radius-lg;
+                background: #1B090C;
+                border-width: 1px;
+                border-color: ThemeTokens.glass-border;
+                TouchArea {}
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+                    Text { text: "Tutup Jendela RustCord"; font-size: 17px; font-weight: 700; color: ThemeTokens.text-primary; }
+                    Text {
+                        text: "Musik sedang diputar. Sembunyikan ke System Tray (hemat RAM, audio tetap jalan) atau keluar dari aplikasi?";
+                        font-size: 12px;
+                        color: ThemeTokens.text-secondary;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Rectangle {
+                            width: 18px; height: 18px; border-radius: 4px;
+                            background: root.close-prompt-remember ? ThemeTokens.accent : ThemeTokens.glass-bg-elevated;
+                            border-width: 1px; border-color: ThemeTokens.glass-border;
+                            TouchArea { mouse-cursor: pointer; clicked => { root.close-prompt-remember = !root.close-prompt-remember; } }
+                        }
+                        Text { text: "Ingat pilihan saya"; font-size: 12px; color: ThemeTokens.text-secondary; vertical-alignment: center; }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
+                        Rectangle {
+                            height: 32px; border-radius: 16px;
+                            background: cp-q.has-hover ? ThemeTokens.glass-bg-hover : ThemeTokens.glass-bg-elevated;
+                            border-width: 1px; border-color: ThemeTokens.glass-border;
+                            HorizontalLayout { padding-left: 14px; padding-right: 14px; Text { text: "Keluar"; font-size: 12px; color: ThemeTokens.text-primary; vertical-alignment: center; } }
+                            cp-q := TouchArea { mouse-cursor: pointer; clicked => { root.close-prompt-open = false; root.resolve-close-prompt("quit", root.close-prompt-remember); } }
+                        }
+                        Rectangle {
+                            height: 32px; border-radius: 16px;
+                            background: cp-t.has-hover ? ThemeTokens.accent-hover : ThemeTokens.accent;
+                            HorizontalLayout { padding-left: 14px; padding-right: 14px; Text { text: "Ke Tray"; font-size: 12px; font-weight: 600; color: #FFFFFF; vertical-alignment: center; } }
+                            cp-t := TouchArea { mouse-cursor: pointer; clicked => { root.close-prompt-open = false; root.resolve-close-prompt("tray", root.close-prompt-remember); } }
+                        }
                     }
                 }
             }

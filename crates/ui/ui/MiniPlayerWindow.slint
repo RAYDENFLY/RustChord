@@ -9,6 +9,7 @@ component MiniHoverButton inherits Rectangle {
     in property <bool> danger: false;
     in property <length> btn-size: 22px;
     in property <length> icon-sz: 12px;
+    out property <bool> hovered: ta.has-hover;
     callback clicked();
 
     width: btn-size;
@@ -26,12 +27,20 @@ component MiniHoverButton inherits Rectangle {
         clicked => { root.clicked(); }
     }
 
-    VectorIcon {
+    Rectangle {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
-        icon-size: icon-sz;
-        path-data: root.icon-path;
-        icon-color: root.active ? ThemeTokens.accent : (ta.has-hover ? #FFFFFF : ThemeTokens.text-secondary);
+        width: ta.pressed ? parent.width * 0.96 : parent.width;
+        height: ta.pressed ? parent.height * 0.96 : parent.height;
+        background: transparent;
+
+        VectorIcon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            icon-size: ta.pressed ? icon-sz * 0.92 : icon-sz;
+            path-data: root.icon-path;
+            icon-color: root.active ? ThemeTokens.accent : (ta.has-hover ? #FFFFFF : ThemeTokens.text-secondary);
+        }
     }
 }
 
@@ -44,7 +53,7 @@ export component MiniPlayerWindow inherits Window {
     min-width: 360px;
     min-height: 150px;
     always-on-top: root.stay-on-top;
-    background: ThemeTokens.bg-gradient;
+    background: transparent;
 
     in-out property <string> track-title: "Tidak Memutar";
     in-out property <string> track-subtitle: "Pilih lagu untuk diputar";
@@ -90,13 +99,13 @@ export component MiniPlayerWindow inherits Window {
 
     property <bool> narrow-mode: root.width < 380px;
     property <bool> ultra-compact: root.compact-mode || root.width < 350px || root.height < 120px;
-    property <bool> show-lyric-row: !root.ultra-compact && !root.narrow-mode && root.show-lyrics && (root.has-lyrics || root.lyrics-instrumental);
+    property <bool> show-lyric-row: !root.ultra-compact && root.show-lyrics && (root.has-lyrics || root.lyrics-instrumental);
     property <string> effective-lyric-text: root.lyrics-instrumental
         ? "• • •"
         : (root.lyrics-synced
-            ? root.active-lyric-text
+            ? (root.active-lyric-text != "" ? root.active-lyric-text : "♪ • • •")
             : (root.has-lyrics ? "Lirik tidak tersinkron" : ""));
-    property <bool> card-hovered: card-hover-ta.has-hover;
+    property <bool> card-hovered: card-hover-ta.has-hover || close-hover-btn.hovered || compact-hover-btn.hovered || pin-hover-btn.hovered || lyrics-hover-btn.hovered || expand-hover-btn.hovered;
     property <bool> vol-popup-open: false;
     property <bool> vol-popup-hovered: false;
     property <float> eff-vol: root.bit-perfect-exclusive ? 1.0 : (root.muted ? 0.0 : clamp(root.volume, 0.0, 1.0));
@@ -150,11 +159,31 @@ export component MiniPlayerWindow inherits Window {
             background: ThemeTokens.glass-highlight-top;
         }
 
-        // Hover & drag anywhere on card (behind interactive buttons/sliders)
+        // Hover & drag on empty card space (starts ONLY after > 4px movement while pressed)
         card-hover-ta := TouchArea {
+            property <bool> drag-armed: false;
+            property <bool> drag-started: false;
+            property <length> press-x: 0px;
+            property <length> press-y: 0px;
+
             pointer-event(ev) => {
                 if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
-                    root.start-drag();
+                    self.drag-armed = true;
+                    self.drag-started = false;
+                    self.press-x = self.mouse-x;
+                    self.press-y = self.mouse-y;
+                } else if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                    self.drag-armed = false;
+                    self.drag-started = false;
+                }
+            }
+            moved => {
+                if (self.pressed && self.drag-armed && !self.drag-started) {
+                    if (abs(self.mouse-x - self.press-x) > 4px || abs(self.mouse-y - self.press-y) > 4px) {
+                        self.drag-started = true;
+                        self.drag-armed = false;
+                        root.start-drag();
+                    }
                 }
             }
         }
@@ -383,28 +412,30 @@ export component MiniPlayerWindow inherits Window {
                     font-weight: 500;
                     color: ThemeTokens.text-secondary;
                     vertical-alignment: center;
-                    width: 28px;
+                    width: 30px;
                     horizontal-alignment: right;
                 }
 
-                // Seekbar filling remaining width
+                // Seekbar filling remaining width between controls and duration
                 VerticalLayout {
                     alignment: center;
                     horizontal-stretch: 1;
+                    min-width: 64px;
                     ProgressSeekBar {
                         progress: root.progress;
                         seek-requested(r) => { root.seek-requested(r); }
                     }
                 }
 
-                // Duration (hidden when width < 380px)
-                if !root.narrow-mode: Text {
+                // Duration (always visible at right end of seekbar)
+                Text {
                     text: root.duration-text;
                     font-size: 10px;
                     font-weight: 500;
                     color: ThemeTokens.text-secondary;
                     vertical-alignment: center;
-                    width: 28px;
+                    width: 30px;
+                    horizontal-alignment: left;
                 }
 
                 // Speaker Icon -> opens vertical slider popover + scroll wheel 2%
@@ -486,16 +517,15 @@ export component MiniPlayerWindow inherits Window {
             }
         }
 
-        // Hover-only Window Controls (fade 150ms): Close at top-left; Compact, Pin, Lyrics, Expand at top-right
+        // Hover-only Window Controls (fade 150ms, always hit-testable): Close at top-left; Compact, Pin, Lyrics, Expand at top-right
         Rectangle {
             x: 8px;
             y: 8px;
             width: 22px;
             height: 22px;
             opacity: root.card-hovered ? 1.0 : 0.0;
-            visible: self.opacity > 0.01;
             animate opacity { duration: 150ms; }
-            MiniHoverButton {
+            close-hover-btn := MiniHoverButton {
                 icon-path: IconPaths.close;
                 danger: true;
                 clicked => { root.close-mini-player(); }
@@ -507,25 +537,24 @@ export component MiniPlayerWindow inherits Window {
             y: 8px;
             spacing: 4px;
             opacity: root.card-hovered ? 1.0 : 0.0;
-            visible: self.opacity > 0.01;
             animate opacity { duration: 150ms; }
 
-            MiniHoverButton {
+            compact-hover-btn := MiniHoverButton {
                 icon-path: IconPaths.mini-window;
                 active: root.compact-mode;
                 clicked => { root.toggle-compact-mode(); }
             }
-            MiniHoverButton {
+            pin-hover-btn := MiniHoverButton {
                 icon-path: IconPaths.pin;
                 active: root.stay-on-top;
                 clicked => { root.toggle-always-on-top(); }
             }
-            MiniHoverButton {
+            lyrics-hover-btn := MiniHoverButton {
                 icon-path: IconPaths.lyrics;
                 active: root.show-lyrics;
                 clicked => { root.toggle-show-lyrics(); }
             }
-            MiniHoverButton {
+            expand-hover-btn := MiniHoverButton {
                 icon-path: IconPaths.fullscreen-enter;
                 clicked => { root.restore-main-window(); }
             }

@@ -4,22 +4,26 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    CreateRoundRectRgn, GetDC, GetDeviceCaps, GetMonitorInfoW, LOGPIXELSX,
+    MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, ReleaseDC, SetWindowRgn,
 };
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallWindowProcW, FindWindowW, GWLP_WNDPROC, GetForegroundWindow, GetWindowLongPtrW, HTBOTTOM,
-    HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
-    IsZoomed, NCCALCSIZE_PARAMS, SW_MINIMIZE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCLBUTTONDOWN, WNDPROC, WS_CAPTION, WS_MAXIMIZEBOX,
-    WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
+    CallWindowProcW, FindWindowW, GWLP_WNDPROC, GetClientRect, GetForegroundWindow,
+    GetWindowLongPtrW, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTLEFT, HTRIGHT, HTTOP,
+    HTTOPLEFT, HTTOPRIGHT, IsZoomed, MA_ACTIVATE, NCCALCSIZE_PARAMS, SW_MINIMIZE,
+    SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SendMessageW, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_MOUSEACTIVATE, WM_NCACTIVATE,
+    WM_NCCALCSIZE, WM_NCLBUTTONDOWN, WM_SIZE, WNDPROC, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+    WS_SYSMENU, WS_THICKFRAME,
 };
 use windows::core::{PCSTR, w};
 
 static MAIN_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
 static ORIG_WNDPROC: AtomicIsize = AtomicIsize::new(0);
+static MINI_ORIG_WNDPROC: AtomicIsize = AtomicIsize::new(0);
+static MINI_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
 
 pub fn find_and_store_main_hwnd() -> Option<HWND> {
     let hwnd = unsafe { FindWindowW(None, w!("RustCord")) }.ok()?;
@@ -44,6 +48,56 @@ pub fn find_mini_hwnd() -> Option<HWND> {
     if hwnd.0.is_null() { None } else { Some(hwnd) }
 }
 
+pub fn apply_mini_round_region(hwnd: HWND) {
+    unsafe {
+        let mut rc = RECT::default();
+        if GetClientRect(hwnd, &mut rc).is_ok() {
+            let w = (rc.right - rc.left).max(1);
+            let h = (rc.bottom - rc.top).max(1);
+            let hdc = GetDC(Some(hwnd));
+            let dpi = if !hdc.is_invalid() {
+                let d = GetDeviceCaps(Some(hdc), LOGPIXELSX);
+                let _ = ReleaseDC(Some(hwnd), hdc);
+                if d > 0 { d } else { 96 }
+            } else {
+                96
+            };
+            let diameter = ((16.0_f32 * (dpi as f32 / 96.0)).round() as i32).max(16) * 2;
+            let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, diameter, diameter);
+            if !rgn.is_invalid() {
+                // SetWindowRgn takes ownership of rgn on success.
+                let _ = SetWindowRgn(hwnd, Some(rgn), true);
+            }
+        }
+    }
+}
+
+unsafe extern "system" fn mini_frameless_wndproc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if msg == WM_NCCALCSIZE && wparam.0 != 0 {
+        return LRESULT(0);
+    }
+    if msg == WM_NCACTIVATE {
+        return LRESULT(1);
+    }
+    if msg == WM_MOUSEACTIVATE {
+        return LRESULT(MA_ACTIVATE as isize);
+    }
+    if msg == WM_SIZE {
+        apply_mini_round_region(hwnd);
+    }
+    let orig_raw = MINI_ORIG_WNDPROC.load(Ordering::Relaxed);
+    if orig_raw != 0 {
+        let orig: WNDPROC = unsafe { std::mem::transmute(orig_raw) };
+        return unsafe { CallWindowProcW(orig, hwnd, msg, wparam, lparam) };
+    }
+    LRESULT(0)
+}
+
 pub fn configure_mini_frameless_window(hwnd: HWND) {
     unsafe {
         let style = GetWindowLongPtrW(hwnd, windows::Win32::UI::WindowsAndMessaging::GWL_STYLE);
@@ -59,6 +113,15 @@ pub fn configure_mini_frameless_window(hwnd: HWND) {
                 windows::Win32::UI::WindowsAndMessaging::GWL_STYLE,
                 new_style,
             );
+        }
+        let prev_hwnd = MINI_HWND_RAW.swap(hwnd.0 as isize, Ordering::Relaxed);
+        let cur_proc = GetWindowLongPtrW(hwnd, GWLP_WNDPROC);
+        let target_proc = mini_frameless_wndproc as *const () as isize;
+        if cur_proc != target_proc || prev_hwnd != hwnd.0 as isize {
+            let prev = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, target_proc);
+            if prev != target_proc {
+                MINI_ORIG_WNDPROC.store(prev, Ordering::Relaxed);
+            }
         }
         // Apply Windows 11 rounded corners via DWM (DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2)
         if let Ok(dwm) = LoadLibraryW(w!("dwmapi.dll"))
@@ -80,11 +143,13 @@ pub fn configure_mini_frameless_window(hwnd: HWND) {
             0,
             SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
         );
+        apply_mini_round_region(hwnd);
     }
 }
 
 pub fn start_mini_drag() {
     if let Some(hwnd) = find_mini_hwnd() {
+        tracing::debug!(target: "rustcord::mini", "start_mini_drag triggered after >4px movement");
         unsafe {
             let _ = ReleaseCapture();
             SendMessageW(
@@ -263,5 +328,11 @@ pub fn is_window_focused() -> bool {
         unsafe { GetForegroundWindow() == hwnd }
     } else {
         true
+    }
+}
+
+pub fn show_window_no_activate(hwnd: HWND) {
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     }
 }

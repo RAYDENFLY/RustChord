@@ -114,6 +114,8 @@ impl Default for MiniPlayerSettings {
 pub struct WindowSettings {
     pub width: f32,
     pub height: f32,
+    pub x: Option<f32>,
+    pub y: Option<f32>,
     pub maximized: bool,
 }
 
@@ -122,6 +124,8 @@ impl Default for WindowSettings {
         Self {
             width: 1240.0,
             height: 800.0,
+            x: None,
+            y: None,
             maximized: false,
         }
     }
@@ -540,6 +544,18 @@ pub struct PerformanceSettings {
     pub auto_power_saver_on_battery: bool,
     /// `"auto"`, `"femtovg"`, `"skia"`, or `"software"` (applied on next launch).
     pub renderer_backend: String,
+    pub close_main_on_mini: bool,
+    pub start_in_background: bool,
+    /// `"ask"`, `"tray"`, or `"quit"`.
+    pub close_action: String,
+    pub tray_notifications: bool,
+    pub hotkeys_enabled: bool,
+    /// `"off"`, `"hide"`, or `"hide_and_pause"`.
+    pub game_mode: String,
+    pub game_mode_pause_discord: bool,
+    pub game_mode_safe_buffer: bool,
+    pub game_processes: Vec<String>,
+    pub game_exclusions: Vec<String>,
 }
 
 impl Default for PerformanceSettings {
@@ -549,6 +565,34 @@ impl Default for PerformanceSettings {
             reduced_motion: false,
             auto_power_saver_on_battery: true,
             renderer_backend: "auto".to_string(),
+            close_main_on_mini: true,
+            start_in_background: false,
+            close_action: "ask".to_string(),
+            tray_notifications: false,
+            hotkeys_enabled: false,
+            game_mode: "hide".to_string(),
+            game_mode_pause_discord: false,
+            game_mode_safe_buffer: true,
+            game_processes: vec![
+                "valorant.exe".to_string(),
+                "cs2.exe".to_string(),
+                "dota2.exe".to_string(),
+                "genshinimpact.exe".to_string(),
+                "eldenring.exe".to_string(),
+                "fortniteclient-win64-shipping.exe".to_string(),
+            ],
+            game_exclusions: vec![
+                "explorer.exe".to_string(),
+                "chrome.exe".to_string(),
+                "msedge.exe".to_string(),
+                "firefox.exe".to_string(),
+                "brave.exe".to_string(),
+                "opera.exe".to_string(),
+                "vlc.exe".to_string(),
+                "mpv.exe".to_string(),
+                "mpc-hc64.exe".to_string(),
+                "powerpnt.exe".to_string(),
+            ],
         }
     }
 }
@@ -816,6 +860,7 @@ mod tests {
                 width: 1440.0,
                 height: 900.0,
                 maximized: true,
+                ..Default::default()
             },
             ..Default::default()
         };

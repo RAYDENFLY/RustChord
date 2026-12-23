@@ -1185,6 +1185,17 @@ export component ContentArea inherits Rectangle {
     in-out property <bool> reduced-motion-enabled: false;
     in-out property <bool> auto-power-saver-on-battery: true;
     in property <string> renderer-backend: "auto";
+    in property <bool> close-main-on-mini: true;
+    in property <bool> start-in-background: false;
+    in property <string> close-action: "ask";
+    in property <bool> tray-notifications: false;
+    in property <bool> hotkeys-enabled: false;
+    in property <string> game-mode: "hide";
+    in property <bool> game-mode-safe-buffer: true;
+    in property <bool> game-mode-pause-discord: false;
+    in property <string> game-processes-text: "";
+    in property <[string]> running-processes-list;
+    in-out property <bool> game-proc-picker-open: false;
 
     // Source & Addon Management state
     in property <bool> yt-enabled: true;
@@ -1416,6 +1427,16 @@ export component ContentArea inherits Rectangle {
     callback toggle-update-auto-check();
     callback toggle-update-accept-beta();
     callback reset-skipped-update();
+    callback toggle-close-main-on-mini();
+    callback toggle-start-in-background();
+    callback cycle-close-action();
+    callback toggle-tray-notifications();
+    callback toggle-hotkeys-enabled();
+    callback cycle-game-mode();
+    callback toggle-game-mode-safe-buffer();
+    callback toggle-game-mode-pause-discord();
+    callback refresh-running-processes();
+    callback add-game-process(string);
 
     property <bool> compact-width: root.width < 940px;
     property <bool> yt-menu-open: false;
@@ -3859,6 +3880,104 @@ export component ContentArea inherits Rectangle {
                                 description: "Pilih backend grafis: Auto, FemtoVG (GPU), Skia, atau Software (CPU)";
                                 action-label: root.renderer-backend;
                                 clicked => { root.cycle-renderer-backend(); }
+                            }
+                            SettingActionRow {
+                                title: "Tutup jendela utama saat Mini dibuka";
+                                description: "Bebaskan RAM jendela utama (~50-100 MB) saat berpindah ke Jendela Mini";
+                                action-label: root.close-main-on-mini ? "Aktif" : "Nonaktif";
+                                clicked => { root.toggle-close-main-on-mini(); }
+                            }
+                            SettingActionRow {
+                                title: "Mulai dalam mode Mini/tray";
+                                description: "Jalankan langsung di latar belakang/tray saat aplikasi dibuka";
+                                action-label: root.start-in-background ? "Aktif" : "Nonaktif";
+                                clicked => { root.toggle-start-in-background(); }
+                            }
+                            SettingActionRow {
+                                title: "Saat jendela utama ditutup";
+                                description: "Pilih perilaku tombol tutup (×): Tanya sekali, Ke tray, atau Keluar";
+                                action-label: root.close-action == "tray" ? "Ke tray" : (root.close-action == "quit" ? "Keluar" : "Tanya");
+                                clicked => { root.cycle-close-action(); }
+                            }
+                            SettingActionRow {
+                                title: "Notifikasi tray saat ganti lagu";
+                                description: "Tampilkan balon notifikasi Windows saat mode latar belakang";
+                                action-label: root.tray-notifications ? "Aktif" : "Nonaktif";
+                                clicked => { root.toggle-tray-notifications(); }
+                            }
+                            SettingActionRow {
+                                title: "Pintasan global";
+                                description: "Ctrl+Alt+Space (Putar/Jeda), Panah Kanan/Kiri (Next/Prev), Ctrl+Alt+M (Mini)";
+                                action-label: root.hotkeys-enabled ? "Aktif" : "Nonaktif";
+                                clicked => { root.toggle-hotkeys-enabled(); }
+                            }
+                            SettingActionRow {
+                                title: "Mode Game (deteksi anti-cheat safe)";
+                                description: "Otomatis bebaskan UI saat game fullscreen/borderless aktif (debounce 5 dtk)";
+                                action-label: root.game-mode == "off" ? "Mati" : (root.game-mode == "hide_and_pause" ? "Sembunyi & Jeda" : "Sembunyikan UI");
+                                clicked => { root.cycle-game-mode(); }
+                            }
+                            SettingActionRow {
+                                title: "Buffer aman saat game";
+                                description: "Pertahankan prioritas audio MMCSS Pro Audio & buffer anti-underrun saat game berjalan";
+                                action-label: root.game-mode-safe-buffer ? "Aktif" : "Nonaktif";
+                                clicked => { root.toggle-game-mode-safe-buffer(); }
+                            }
+                            SettingActionRow {
+                                title: "Matikan Discord saat game";
+                                description: "Bersihkan Rich Presence RustCord selama Mode Game aktif";
+                                action-label: root.game-mode-pause-discord ? "Ya" : "Tidak";
+                                clicked => { root.toggle-game-mode-pause-discord(); }
+                            }
+                            Rectangle {
+                                min-height: 54px;
+                                border-radius: ThemeTokens.radius-md;
+                                background: ThemeTokens.glass-bg;
+                                border-width: 1px;
+                                border-color: ThemeTokens.glass-border;
+                                VerticalLayout {
+                                    padding: 12px;
+                                    spacing: 8px;
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 2px;
+                                            Text { text: "Daftar proses game"; font-size: 13px; font-weight: 500; color: ThemeTokens.text-primary; }
+                                            Text { text: root.game-processes-text; font-size: 11px; color: ThemeTokens.text-secondary; wrap: word-wrap; }
+                                        }
+                                        ActionButton {
+                                            label: root.game-proc-picker-open ? "Tutup" : "Tambah game dari proses yang berjalan";
+                                            btn-height: 30px;
+                                            clicked => {
+                                                root.game-proc-picker-open = !root.game-proc-picker-open;
+                                                if (root.game-proc-picker-open) {
+                                                    root.refresh-running-processes();
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if root.game-proc-picker-open: VerticalLayout {
+                                        spacing: 4px;
+                                        for proc in root.running-processes-list: Rectangle {
+                                            height: 28px;
+                                            border-radius: 6px;
+                                            background: gp-ta.has-hover ? ThemeTokens.glass-bg-elevated : transparent;
+                                            gp-ta := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => {
+                                                    root.add-game-process(proc);
+                                                    root.game-proc-picker-open = false;
+                                                }
+                                            }
+                                            HorizontalLayout {
+                                                padding-left: 8px; padding-right: 8px;
+                                                Text { horizontal-stretch: 1; text: proc; font-size: 11px; color: ThemeTokens.text-primary; vertical-alignment: center; }
+                                                Text { text: "+ Tambah"; font-size: 11px; font-weight: 600; color: ThemeTokens.accent; vertical-alignment: center; }
+                                            }
+                                        }
+                                    }
+                                }
                             }
 
                             Text {
