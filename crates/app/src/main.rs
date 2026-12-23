@@ -1610,6 +1610,25 @@ fn trigger_ambient_color(rgb: AmbientRgb) {
 }
 
 #[allow(clippy::too_many_arguments)]
+fn artwork_query_for_track(track: &SourceTrack) -> crate::artwork_loader::ArtworkMetadataQuery {
+    let local_audio_path = if track.source_kind == bitchord_streaming::SourceKind::Local {
+        Some(PathBuf::from(&track.track_id))
+    } else {
+        None
+    };
+    crate::artwork_loader::ArtworkMetadataQuery {
+        title: track.title.clone(),
+        artist: track.artist.clone(),
+        album: if track.album.is_empty() {
+            None
+        } else {
+            Some(track.album.clone())
+        },
+        source_url: track.artwork_url.clone(),
+        local_audio_path,
+    }
+}
+
 fn spawn_track_artwork_load(
     query: crate::artwork_loader::ArtworkMetadataQuery,
     pipeline: ArtworkPipeline,
@@ -5982,7 +6001,13 @@ fn create_or_restore_main_window(steal_focus: bool) -> Result<(), slint::Platfor
         })
     };
     if let Some((trk, pipeline, rt, cancel)) = restore_artwork_args {
-        spawn_track_artwork_load(&trk, pipeline, &rt, window.as_weak(), cancel);
+        spawn_track_artwork_load(
+            artwork_query_for_track(&trk),
+            pipeline,
+            &rt,
+            window.as_weak(),
+            cancel,
+        );
     }
     init_ui_motion(&window);
     let (lyric_timer, playback_timer) = attach_main_window(&window, Arc::clone(&ctrl));
@@ -10860,7 +10885,13 @@ fn attach_main_window(
                     }
                 };
                 if let Some((trk, pipeline, rt, cancel)) = restore_artwork {
-                    spawn_track_artwork_load(&trk, pipeline, &rt, weak.clone(), cancel);
+                    spawn_track_artwork_load(
+                        artwork_query_for_track(&trk),
+                        pipeline,
+                        &rt,
+                        weak.clone(),
+                        cancel,
+                    );
                 }
                 if let Some((track, resolver, rt, pb_ctrl, cancel, refill)) = maybe_next {
                     sync_queue_to_ui(&win, &ctrl.lock().unwrap());
