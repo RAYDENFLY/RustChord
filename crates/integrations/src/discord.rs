@@ -321,7 +321,13 @@ fn discord_worker_loop(
                 }
                 Err(err) => {
                     tracing::warn!(target: "rustcord::discord", error = %err, "Discord set_activity failed");
-                    if err.contains("Payload ditolak") {
+                    if err.starts_with("IPC_DISCONNECTED:") {
+                        let raw = err.trim_start_matches("IPC_DISCONNECTED:").trim();
+                        let _ = c.close();
+                        client = None;
+                        connected = false;
+                        set_status(&status, &format!("IPC terputus ({raw}), mencoba ulang..."));
+                    } else if err.starts_with("Payload ditolak") {
                         last_sent = Instant::now();
                         dirty = false;
                         set_status(&status, &err);
@@ -329,11 +335,30 @@ fn discord_worker_loop(
                         let _ = c.close();
                         client = None;
                         connected = false;
-                        set_status(&status, "Terputus, mencoba ulang...");
+                        set_status(&status, &format!("Terputus ({err}), mencoba ulang..."));
                     }
                 }
             }
         }
+    }
+}
+
+fn is_ipc_transport_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    lower.contains("failed to write")
+        || lower.contains("failed to read")
+        || lower.contains("broken pipe")
+        || lower.contains("ipc socket")
+        || lower.contains("os error")
+        || lower.contains("eof")
+        || lower.contains("not connected")
+}
+
+fn wrap_stage_err(err: String) -> String {
+    if is_ipc_transport_error(&err) {
+        format!("IPC_DISCONNECTED: {err}")
+    } else {
+        err
     }
 }
 
@@ -342,22 +367,64 @@ fn send_discord_activity_staged(
     cfg: &DiscordPresenceConfig,
     act: &DiscordActivity,
 ) -> Result<(), String> {
-    if let Err(err_full) = send_discord_activity_with_opts(client, cfg, act, true, true, true) {
+    if let Err(err_full) = send_discord_activity_with_opts(client, cfg, act, true, true, true, true)
+    {
+        let err_full = wrap_stage_err(err_full);
+        if err_full.starts_with("IPC_DISCONNECTED:") {
+            return Err(err_full);
+        }
         tracing::warn!(target: "rustcord::discord", stage = "full", error = %err_full, "Discord payload rejected; retrying without buttons");
+
         if let Err(err_no_btn) =
-            send_discord_activity_with_opts(client, cfg, act, true, true, false)
+            send_discord_activity_with_opts(client, cfg, act, true, true, true, false)
         {
-            tracing::warn!(target: "rustcord::discord", stage = "no_buttons", error = %err_no_btn, "Discord payload rejected without buttons; retrying without cover");
-            if let Err(err_no_cov) =
-                send_discord_activity_with_opts(client, cfg, act, false, true, false)
+            let err_no_btn = wrap_stage_err(err_no_btn);
+            if err_no_btn.starts_with("IPC_DISCONNECTED:") {
+                return Err(err_no_btn);
+            }
+            tracing::warn!(target: "rustcord::discord", stage = "no_buttons", error = %err_no_btn, "Discord payload rejected without buttons; retrying with asset key 'rustcord'");
+
+            // Cover URL rejected -> try asset key "rustcord"
+            if let Err(err_asset_key) =
+                send_discord_activity_with_opts(client, cfg, act, true, false, true, false)
             {
-                tracing::warn!(target: "rustcord::discord", stage = "no_cover", error = %err_no_cov, "Discord payload rejected without cover; retrying minimal");
-                send_discord_activity_with_opts(client, cfg, act, false, false, false)
-                    .map_err(|err_min| format!("Payload ditolak ({err_min})"))?;
-                tracing::info!(target: "rustcord::discord", "Discord accepted minimal payload (cover/timestamps/buttons rejected)");
+                let err_asset_key = wrap_stage_err(err_asset_key);
+                if err_asset_key.starts_with("IPC_DISCONNECTED:") {
+                    return Err(err_asset_key);
+                }
+                tracing::warn!(
+                    target: "rustcord::discord",
+                    stage = "asset_key_rustcord",
+                    error = %err_asset_key,
+                    "Discord rejected cover/asset 'rustcord' (unggah aset 'rustcord' 512x512 PNG ke Developer Portal > Rich Presence > Art Assets); retrying without assets"
+                );
+
+                // Omit assets completely, keep timestamps
+                if let Err(err_no_assets) =
+                    send_discord_activity_with_opts(client, cfg, act, false, false, true, false)
+                {
+                    let err_no_assets = wrap_stage_err(err_no_assets);
+                    if err_no_assets.starts_with("IPC_DISCONNECTED:") {
+                        return Err(err_no_assets);
+                    }
+                    tracing::warn!(target: "rustcord::discord", stage = "no_assets", error = %err_no_assets, "Discord rejected timestamps; retrying minimal (details + state)");
+
+                    send_discord_activity_with_opts(client, cfg, act, false, false, false, false)
+                        .map_err(|err_min| {
+                        let w = wrap_stage_err(err_min);
+                        if w.starts_with("IPC_DISCONNECTED:") {
+                            w
+                        } else {
+                            format!("Payload ditolak Discord: {w}")
+                        }
+                    })?;
+                    tracing::info!(target: "rustcord::discord", "Discord accepted minimal payload (details+state only)");
+                    return Ok(());
+                }
+                tracing::info!(target: "rustcord::discord", "Discord accepted payload without assets");
                 return Ok(());
             }
-            tracing::info!(target: "rustcord::discord", "Discord accepted payload without cover/buttons");
+            tracing::info!(target: "rustcord::discord", "Discord accepted payload with asset key 'rustcord'");
             return Ok(());
         }
         tracing::info!(target: "rustcord::discord", "Discord accepted payload without buttons");
@@ -370,7 +437,7 @@ fn send_discord_activity(
     cfg: &DiscordPresenceConfig,
     act: &DiscordActivity,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    send_discord_activity_with_opts(client, cfg, act, true, true, true)
+    send_discord_activity_with_opts(client, cfg, act, true, true, true, true)
         .map_err(|e| std::io::Error::other(e).into())
 }
 
@@ -378,7 +445,8 @@ fn send_discord_activity_with_opts(
     client: &mut DiscordIpcClient,
     cfg: &DiscordPresenceConfig,
     act: &DiscordActivity,
-    include_cover: bool,
+    include_assets: bool,
+    include_cover_url: bool,
     include_timestamps: bool,
     include_buttons: bool,
 ) -> Result<(), String> {
@@ -396,15 +464,6 @@ fn send_discord_activity_with_opts(
         normalize_discord_text(&format!("Dijeda · {}", act.artist), "Dijeda", 128)
     };
 
-    let large_image_url = if include_cover && cfg.show_cover && !cfg.privacy_hide_details {
-        act.artwork_url
-            .as_deref()
-            .filter(|u| u.starts_with("https://") && u.len() <= 256)
-    } else {
-        None
-    };
-
-    let large_key = large_image_url.unwrap_or("rustcord");
     let large_text = if cfg.privacy_hide_details || act.album.trim().is_empty() {
         "RustCord".to_string()
     } else {
@@ -414,8 +473,19 @@ fn send_discord_activity_with_opts(
     let mut payload = Activity::new()
         .activity_type(ActivityType::Listening)
         .details(&details)
-        .state(&state)
-        .assets(Assets::new().large_image(large_key).large_text(&large_text));
+        .state(&state);
+
+    if include_assets {
+        let large_image_url = if include_cover_url && cfg.show_cover && !cfg.privacy_hide_details {
+            act.artwork_url
+                .as_deref()
+                .filter(|u| u.starts_with("https://") && u.len() <= 256)
+        } else {
+            None
+        };
+        let large_key = large_image_url.unwrap_or("rustcord");
+        payload = payload.assets(Assets::new().large_image(large_key).large_text(&large_text));
+    }
 
     if include_timestamps
         && act.is_playing

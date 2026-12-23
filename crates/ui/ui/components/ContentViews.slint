@@ -41,6 +41,8 @@ export struct PlaylistTrackUiItem {
     artist: string,
     album: string,
     duration-text: string,
+    added-text: string,
+    is-liked: bool,
     artwork: image,
     has-artwork: bool,
 }
@@ -478,7 +480,7 @@ component SpotifyHorizontalShelf inherits VerticalLayout {
     property <length> drag-vel-x: 0px;
     property <int> hovered-card-idx: -1;
 
-    spacing: 6px;
+    spacing: ThemeTokens.space-section-title-to-list;
 
     shelf-idle-timer := Timer {
         interval: 900ms;
@@ -1190,8 +1192,14 @@ export component ContentArea inherits Rectangle {
     in property <int> selected-playlist-id: 0;
     in property <string> selected-playlist-name: "";
     in property <string> selected-playlist-desc: "";
+    in property <string> selected-playlist-duration: "0 mnt";
     in property <bool> selected-playlist-is-system: false;
     in property <[PlaylistTrackUiItem]> selected-playlist-tracks;
+    in-out property <string> playlist-search-query: "";
+    in-out property <string> playlist-sort-mode: "recent";
+    callback toggle-track-like(string);
+    callback filter-playlist(string, string);
+    callback navigate(string);
     in-out property <bool> create-playlist-open: false;
     in-out property <string> new-playlist-name: "";
     in-out property <string> new-playlist-desc: "";
@@ -1401,7 +1409,7 @@ export component ContentArea inherits Rectangle {
                 alignment: start;
                 padding-left: root.compact-width ? 20px : 32px;
                 padding-right: root.compact-width ? 20px : 32px;
-                padding-top: 24px;
+                padding-top: ThemeTokens.space-page-top;
                 padding-bottom: ThemeTokens.nowplaying-height + 44px;
                 spacing: 24px;
 
@@ -1504,7 +1512,7 @@ export component ContentArea inherits Rectangle {
                                 chip-row := HorizontalLayout {
                                     padding-left: 12px;
                                     padding-right: 8px;
-                                    spacing: 6px;
+                                    spacing: ThemeTokens.space-section-title-to-list;
                                     chip-ta := TouchArea {
                                         mouse-cursor: pointer;
                                         clicked => {
@@ -1603,7 +1611,7 @@ export component ContentArea inherits Rectangle {
                                 VerticalLayout {
                                     horizontal-stretch: 1;
                                     alignment: center;
-                                    spacing: 6px;
+                                    spacing: ThemeTokens.space-section-title-to-list;
                                     SkeletonBlock {
                                         width: 52%;
                                         height: 12px;
@@ -1903,7 +1911,7 @@ export component ContentArea inherits Rectangle {
                                             VerticalLayout {
                                                 horizontal-stretch: 1;
                                                 alignment: center;
-                                                spacing: 6px;
+                                                spacing: ThemeTokens.space-section-title-to-list;
                                                 SkeletonBlock {
                                                     width: 72%;
                                                     height: 12px;
@@ -1958,7 +1966,7 @@ export component ContentArea inherits Rectangle {
 
                         // POPULATED STATE: Terputar terakhir (4x4 Grid) + BitChord 150px Horizontal Shelves
                         if root.home-recents.length > 0 || root.home-shelves.length > 0 || root.home-listen-again.length > 0: VerticalLayout {
-                            spacing: 26px;
+                            spacing: ThemeTokens.space-between-sections;
 
                             // a. "Terputar terakhir" (Recents): responsive 4/3/2 cols x up to 4 rows
                             if root.home-recents.length > 0: VerticalLayout {
@@ -1966,7 +1974,7 @@ export component ContentArea inherits Rectangle {
                                     ? 1
                                     : (root.width >= 1500px ? 4 : (root.width >= 1100px ? 3 : 2));
                                 property <int> recents-total: min(root.home-recents.length, 16);
-                                spacing: 10px;
+                                spacing: ThemeTokens.space-section-title-to-list;
 
                                 HorizontalLayout {
                                     alignment: space-between;
@@ -2134,7 +2142,7 @@ export component ContentArea inherits Rectangle {
                 // 2B-1. HALAMAN RIWAYAT PUTAR (dikelompokkan per hari, Putar semua, hapus item, hapus semua dengan konfirmasi)
                 if search-query == "" && active-route == "recently-added": VerticalLayout {
                     opacity: root.page-motion;
-                    spacing: 16px;
+                    spacing: ThemeTokens.space-title-to-content;
 
                     HorizontalLayout {
                         spacing: 10px;
@@ -2158,7 +2166,7 @@ export component ContentArea inherits Rectangle {
                             clicked => { root.confirm-clear-history = true; }
                         }
                         if root.confirm-clear-history: HorizontalLayout {
-                            spacing: 6px;
+                            spacing: ThemeTokens.space-section-title-to-list;
                             ActionButton {
                                 label: "Konfirmasi Hapus";
                                 accent-style: true;
@@ -2256,10 +2264,10 @@ export component ContentArea inherits Rectangle {
                 // 2B-2. HALAMAN KOLEKSI / PERPUSTAKAAN: Lagu yang Disukai & Playlist Pengguna
                 if search-query == "" && (active-route == "playlists" || active-route == "albums"): VerticalLayout {
                     opacity: root.page-motion;
-                    spacing: 18px;
+                    spacing: ThemeTokens.space-title-to-content;
 
                     if root.selected-playlist-id == 0: VerticalLayout {
-                        spacing: 16px;
+                        spacing: ThemeTokens.space-title-to-content;
                         HorizontalLayout {
                             spacing: 12px;
                             Text {
@@ -2269,16 +2277,6 @@ export component ContentArea inherits Rectangle {
                                 font-weight: 700;
                                 color: ThemeTokens.text-primary;
                                 vertical-alignment: center;
-                            }
-                            ActionButton {
-                                label: "+ Buat playlist";
-                                accent-style: true;
-                                btn-height: 34px;
-                                clicked => {
-                                    root.new-playlist-name = "";
-                                    root.new-playlist-desc = "";
-                                    root.create-playlist-open = true;
-                                }
                             }
                         }
 
@@ -2326,86 +2324,327 @@ export component ContentArea inherits Rectangle {
                             }
                         }
 
-                        for pl in root.user-playlists: Rectangle {
-                            height: 76px;
-                            border-radius: ThemeTokens.radius-md;
-                            background: pl-ta.has-hover ? ThemeTokens.glass-bg-elevated : ThemeTokens.glass-bg;
-                            border-width: 1px;
-                            border-color: pl.is-system ? ThemeTokens.accent : ThemeTokens.glass-border;
-                            pl-ta := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.open-user-playlist(pl.id); }
-                            }
-                            HorizontalLayout {
-                                padding: 10px;
-                                spacing: 14px;
-                                // 2x2 Cover Collage (atau ikon hati untuk Lagu yang Disukai)
-                                Rectangle {
-                                    width: 56px; height: 56px; border-radius: 8px; clip: true;
-                                    background: pl.is-system ? ThemeTokens.bg-active-nav : ThemeTokens.glass-bg-elevated;
-                                    if pl.is-system && !pl.has-cover0: VectorIcon { x: 16px; y: 16px; icon-size: 24px; path-data: IconPaths.heart-filled; icon-color: ThemeTokens.accent; }
-                                    if pl.has-cover0 && !pl.has-cover1: Image { width: 100%; height: 100%; source: pl.cover0; image-fit: cover; }
-                                    if pl.has-cover1: Rectangle {
-                                        width: 100%; height: 100%;
-                                        if pl.has-cover0: Image { x: 0px; y: 0px; width: 28px; height: 28px; source: pl.cover0; image-fit: cover; }
-                                        if pl.has-cover1: Image { x: 28px; y: 0px; width: 28px; height: 28px; source: pl.cover1; image-fit: cover; }
-                                        if pl.has-cover2: Image { x: 0px; y: 28px; width: 28px; height: 28px; source: pl.cover2; image-fit: cover; }
-                                        if pl.has-cover3: Image { x: 28px; y: 28px; width: 28px; height: 28px; source: pl.cover3; image-fit: cover; }
-                                    }
-                                }
-                                VerticalLayout {
-                                    horizontal-stretch: 1;
-                                    alignment: center;
-                                    spacing: 3px;
-                                    Text { text: pl.name; font-size: 14px; font-weight: 700; color: ThemeTokens.text-primary; overflow: elide; }
-                                    Text {
-                                        text: (pl.is-system ? "Playlist Sistem · " : "") + pl.track-count + " lagu" + (pl.description != "" ? " · " + pl.description : "");
-                                        font-size: 11px;
-                                        color: ThemeTokens.text-secondary;
-                                        overflow: elide;
-                                    }
-                                }
-                                VerticalLayout {
-                                    alignment: center;
-                                    ActionButton {
-                                        label: "Putar";
-                                        accent-style: true;
-                                        btn-height: 30px;
-                                        clicked => { root.play-user-playlist(pl.id, false); }
+                        // Grid Kartu Playlist (slot 0 = Buat playlist, slot 1..N = Lagu yang Disukai & playlist pengguna)
+                        VerticalLayout {
+                            property <int> grid-cols: root.width >= 1320px ? 5 : (root.width >= 960px ? 4 : 3);
+                            property <length> col-gap: 16px;
+                            property <length> card-w: max(140px, (self.width - (grid-cols - 1) * col-gap) / grid-cols);
+                            property <int> total-cards: 1 + root.user-playlists.length;
+                            property <int> row-count: ceil(total-cards / grid-cols);
+                            spacing: 16px;
+
+                            for r in [0, 1, 2, 3, 4, 5]: VerticalLayout {
+                                if r < row-count: Rectangle {
+                                    height: card-w + 64px;
+                                    background: transparent;
+                                    for c in [0, 1, 2, 3, 4]: Rectangle {
+                                        property <int> slot-idx: r * grid-cols + c;
+                                        x: c * (card-w + col-gap);
+                                        y: 0px;
+                                        width: card-w;
+                                        height: card-w + 64px;
+                                        visible: c < grid-cols && slot-idx < total-cards;
+
+                                        // Slot 0: Kartu "Buat playlist"
+                                        if c < grid-cols && slot-idx == 0: Rectangle {
+                                            width: 100%; height: 100%;
+                                            border-radius: ThemeTokens.radius-md;
+                                            background: create-card-ta.has-hover ? ThemeTokens.glass-bg-elevated : ThemeTokens.glass-bg;
+                                            border-width: 1px;
+                                            border-color: create-card-ta.has-hover ? ThemeTokens.accent : ThemeTokens.glass-border;
+                                            create-card-ta := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => {
+                                                    root.new-playlist-name = "";
+                                                    root.new-playlist-desc = "";
+                                                    root.create-playlist-open = !root.create-playlist-open;
+                                                }
+                                            }
+                                            VerticalLayout {
+                                                padding: 12px;
+                                                spacing: 10px;
+                                                Rectangle {
+                                                    width: card-w - 24px;
+                                                    height: card-w - 24px;
+                                                    border-radius: ThemeTokens.radius-sm;
+                                                    background: ThemeTokens.glass-bg-elevated;
+                                                    VectorIcon {
+                                                        x: (parent.width - self.width) / 2;
+                                                        y: (parent.height - self.height) / 2;
+                                                        icon-size: 36px;
+                                                        path-data: IconPaths.plus;
+                                                        icon-color: ThemeTokens.accent;
+                                                    }
+                                                }
+                                                Text {
+                                                    text: "Buat playlist";
+                                                    font-size: 13px;
+                                                    font-weight: 700;
+                                                    color: ThemeTokens.text-primary;
+                                                    overflow: elide;
+                                                }
+                                                Text {
+                                                    text: "Koleksi baru";
+                                                    font-size: 11px;
+                                                    color: ThemeTokens.text-secondary;
+                                                }
+                                            }
+                                        }
+
+                                        // Slot 1..N: Kartu Playlist (Lagu yang Disukai di urutan pertama)
+                                        if c < grid-cols && slot-idx > 0 && (slot-idx - 1) < root.user-playlists.length: Rectangle {
+                                            property <UserPlaylistUiItem> pl: root.user-playlists[slot-idx - 1];
+                                            width: 100%; height: 100%;
+                                            border-radius: ThemeTokens.radius-md;
+                                            background: pl-card-ta.has-hover ? ThemeTokens.glass-bg-elevated : ThemeTokens.glass-bg;
+                                            border-width: 1px;
+                                            border-color: pl-card-ta.has-hover ? ThemeTokens.glass-border-hover : ThemeTokens.glass-border;
+                                            pl-card-ta := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.open-user-playlist(pl.id); }
+                                            }
+                                            VerticalLayout {
+                                                padding: 12px;
+                                                spacing: 10px;
+                                                Rectangle {
+                                                    width: card-w - 24px;
+                                                    height: card-w - 24px;
+                                                    border-radius: ThemeTokens.radius-sm;
+                                                    clip: true;
+                                                    background: pl.is-system
+                                                        ? @linear-gradient(135deg, #C42A40 0%, #4C0909 100%)
+                                                        : ThemeTokens.glass-bg-elevated;
+                                                    if pl.is-system: VectorIcon {
+                                                        x: (parent.width - self.width) / 2;
+                                                        y: (parent.height - self.height) / 2;
+                                                        icon-size: 42px;
+                                                        path-data: IconPaths.heart-filled;
+                                                        icon-color: #FFFFFF;
+                                                    }
+                                                    if !pl.is-system && !pl.has-cover0: VectorIcon {
+                                                        x: (parent.width - self.width) / 2;
+                                                        y: (parent.height - self.height) / 2;
+                                                        icon-size: 38px;
+                                                        path-data: IconPaths.playlists;
+                                                        icon-color: ThemeTokens.text-secondary;
+                                                    }
+                                                    if !pl.is-system && pl.has-cover0 && !pl.has-cover1: Image {
+                                                        width: 100%; height: 100%; source: pl.cover0; image-fit: cover;
+                                                    }
+                                                    if !pl.is-system && pl.has-cover1: Rectangle {
+                                                        width: 100%; height: 100%;
+                                                        property <length> half: parent.width / 2;
+                                                        if pl.has-cover0: Image { x: 0px; y: 0px; width: half; height: half; source: pl.cover0; image-fit: cover; }
+                                                        if pl.has-cover1: Image { x: half; y: 0px; width: half; height: half; source: pl.cover1; image-fit: cover; }
+                                                        if pl.has-cover2: Image { x: 0px; y: half; width: half; height: half; source: pl.cover2; image-fit: cover; }
+                                                        if pl.has-cover3: Image { x: half; y: half; width: half; height: half; source: pl.cover3; image-fit: cover; }
+                                                    }
+                                                }
+                                                Text {
+                                                    text: pl.name;
+                                                    font-size: 13px;
+                                                    font-weight: 700;
+                                                    color: ThemeTokens.text-primary;
+                                                    overflow: elide;
+                                                }
+                                                Text {
+                                                    text: pl.track-count + " lagu";
+                                                    font-size: 11px;
+                                                    color: ThemeTokens.text-secondary;
+                                                    overflow: elide;
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
 
-                    // Halaman Detail Playlist
+                    // Halaman Detail Playlist / Lagu yang Disukai
                     if root.selected-playlist-id != 0: VerticalLayout {
-                        spacing: 14px;
+                        property <bool> playlist-more-open: false;
+                        property <int> row-menu-idx: -1;
+                        spacing: ThemeTokens.space-section-title-to-list;
+
+                        // Tombol Kembali (di atas header, bukan sejajar judul)
                         HorizontalLayout {
-                            spacing: 8px;
-                            ActionButton { label: "← Kembali"; btn-height: 30px; clicked => { root.open-user-playlist(0); } }
-                            Text {
-                                horizontal-stretch: 1;
-                                text: root.selected-playlist-name;
-                                font-size: 22px; font-weight: 700; color: ThemeTokens.text-primary; vertical-alignment: center; overflow: elide;
+                            alignment: start;
+                            Rectangle {
+                                width: 34px; height: 34px; border-radius: 17px;
+                                background: pl-back-ta.has-hover ? ThemeTokens.glass-bg-elevated : ThemeTokens.glass-bg;
+                                border-width: 1px;
+                                border-color: ThemeTokens.glass-border;
+                                pl-back-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.open-user-playlist(0); }
+                                }
+                                VectorIcon {
+                                    x: 9px; y: 9px; icon-size: 16px;
+                                    path-data: IconPaths.chevron-left;
+                                    icon-color: ThemeTokens.text-primary;
+                                }
                             }
-                            ActionButton { label: "Putar semua"; accent-style: true; btn-height: 30px; clicked => { root.play-user-playlist(root.selected-playlist-id, false); } }
-                            ActionButton { label: "Acak"; btn-height: 30px; clicked => { root.play-user-playlist(root.selected-playlist-id, true); } }
+                        }
+
+                        // Header Hero Playlist (~220px)
+                        Rectangle {
+                            min-height: 212px;
+                            border-radius: ThemeTokens.radius-lg;
+                            background: @linear-gradient(180deg, #5C102066 0%, #FFFFFF0A 100%);
+                            border-width: 1px;
+                            border-color: ThemeTokens.glass-border;
+
+                            HorizontalLayout {
+                                padding: 24px;
+                                spacing: 24px;
+
+                                // Cover 160px
+                                Rectangle {
+                                    width: 160px; height: 160px;
+                                    border-radius: ThemeTokens.radius-md;
+                                    clip: true;
+                                    background: root.selected-playlist-is-system
+                                        ? @linear-gradient(135deg, #C42A40 0%, #4C0909 100%)
+                                        : ThemeTokens.glass-bg-elevated;
+                                    drop-shadow-blur: 20px;
+                                    drop-shadow-color: #00000066;
+
+                                    if root.selected-playlist-is-system: VectorIcon {
+                                        x: 52px; y: 52px; icon-size: 56px;
+                                        path-data: IconPaths.heart-filled;
+                                        icon-color: #FFFFFF;
+                                    }
+                                    if !root.selected-playlist-is-system && root.selected-playlist-tracks.length == 0: VectorIcon {
+                                        x: 56px; y: 56px; icon-size: 48px;
+                                        path-data: IconPaths.playlists;
+                                        icon-color: ThemeTokens.text-secondary;
+                                    }
+                                    if !root.selected-playlist-is-system && root.selected-playlist-tracks.length > 0 && root.selected-playlist-tracks.length < 4 && root.selected-playlist-tracks[0].has-artwork: Image {
+                                        width: 100%; height: 100%;
+                                        source: root.selected-playlist-tracks[0].artwork;
+                                        image-fit: cover;
+                                    }
+                                    if !root.selected-playlist-is-system && root.selected-playlist-tracks.length >= 4: Rectangle {
+                                        width: 100%; height: 100%;
+                                        if root.selected-playlist-tracks[0].has-artwork: Image { x: 0px; y: 0px; width: 80px; height: 80px; source: root.selected-playlist-tracks[0].artwork; image-fit: cover; }
+                                        if root.selected-playlist-tracks[1].has-artwork: Image { x: 80px; y: 0px; width: 80px; height: 80px; source: root.selected-playlist-tracks[1].artwork; image-fit: cover; }
+                                        if root.selected-playlist-tracks[2].has-artwork: Image { x: 0px; y: 80px; width: 80px; height: 80px; source: root.selected-playlist-tracks[2].artwork; image-fit: cover; }
+                                        if root.selected-playlist-tracks[3].has-artwork: Image { x: 80px; y: 80px; width: 80px; height: 80px; source: root.selected-playlist-tracks[3].artwork; image-fit: cover; }
+                                    }
+                                }
+
+                                // Info kanan + tombol aksi
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 8px;
+
+                                    Text {
+                                        text: root.selected-playlist-is-system ? "PLAYLIST SISTEM" : "PLAYLIST";
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        letter-spacing: 1.0px;
+                                        color: ThemeTokens.text-secondary;
+                                    }
+                                    Text {
+                                        text: root.selected-playlist-name;
+                                        font-size: 30px;
+                                        font-weight: 800;
+                                        color: ThemeTokens.text-primary;
+                                        overflow: elide;
+                                    }
+                                    if root.selected-playlist-desc != "": Text {
+                                        text: root.selected-playlist-desc;
+                                        font-size: 12px;
+                                        color: ThemeTokens.text-secondary;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: root.selected-playlist-tracks.length + " lagu · " + root.selected-playlist-duration;
+                                        font-size: 12px;
+                                        font-weight: 500;
+                                        color: ThemeTokens.text-secondary;
+                                    }
+
+                                    HorizontalLayout {
+                                        padding-top: 6px;
+                                        spacing: 10px;
+                                        alignment: start;
+
+                                        Rectangle {
+                                            width: 132px; height: 36px; border-radius: 18px;
+                                            background: pl-play-ta.has-hover ? ThemeTokens.accent-hover : ThemeTokens.accent;
+                                            pl-play-ta := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.play-user-playlist(root.selected-playlist-id, false); }
+                                            }
+                                            HorizontalLayout {
+                                                alignment: center; spacing: 6px;
+                                                VerticalLayout {
+                                                    alignment: center;
+                                                    VectorIcon { icon-size: 14px; path-data: IconPaths.play; icon-color: #FFFFFF; }
+                                                }
+                                                Text { text: "Putar semua"; font-size: 12px; font-weight: 700; color: #FFFFFF; vertical-alignment: center; }
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            width: 90px; height: 36px; border-radius: 18px;
+                                            background: pl-shuf-ta.has-hover ? ThemeTokens.glass-bg-elevated : ThemeTokens.glass-bg;
+                                            border-width: 1px; border-color: ThemeTokens.glass-border;
+                                            pl-shuf-ta := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.play-user-playlist(root.selected-playlist-id, true); }
+                                            }
+                                            HorizontalLayout {
+                                                alignment: center; spacing: 6px;
+                                                VerticalLayout {
+                                                    alignment: center;
+                                                    VectorIcon { icon-size: 14px; path-data: IconPaths.shuffle; icon-color: ThemeTokens.text-primary; }
+                                                }
+                                                Text { text: "Acak"; font-size: 12px; font-weight: 600; color: ThemeTokens.text-primary; vertical-alignment: center; }
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            width: 36px; height: 36px; border-radius: 18px;
+                                            background: pl-more-ta.has-hover ? ThemeTokens.glass-bg-elevated : ThemeTokens.glass-bg;
+                                            border-width: 1px; border-color: ThemeTokens.glass-border;
+                                            pl-more-ta := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { playlist-more-open = !playlist-more-open; }
+                                            }
+                                            VectorIcon {
+                                                x: 10px; y: 10px; icon-size: 16px;
+                                                path-data: IconPaths.more-vert;
+                                                icon-color: ThemeTokens.text-primary;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if playlist-more-open: HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
                             if root.selected-playlist-is-system: ActionButton {
                                 label: "Ekspor JSON";
                                 btn-height: 30px;
-                                clicked => { root.export-liked-json(); }
+                                clicked => { playlist-more-open = false; root.export-liked-json(); }
                             }
                             if !root.selected-playlist-is-system: ActionButton {
                                 label: "Ganti nama";
                                 btn-height: 30px;
                                 clicked => {
+                                    playlist-more-open = false;
                                     root.rename-playlist-input = root.selected-playlist-name;
                                     root.rename-playlist-open = !root.rename-playlist-open;
                                 }
                             }
                             if !root.selected-playlist-is-system && !root.confirm-delete-playlist: ActionButton {
-                                label: "Hapus";
+                                label: "Hapus playlist";
                                 btn-height: 30px;
                                 clicked => { root.confirm-delete-playlist = true; }
                             }
@@ -2417,70 +2656,287 @@ export component ContentArea inherits Rectangle {
                                     btn-height: 30px;
                                     clicked => {
                                         root.confirm-delete-playlist = false;
+                                        playlist-more-open = false;
                                         root.delete-user-playlist(root.selected-playlist-id);
                                     }
                                 }
                                 ActionButton { label: "Batal"; btn-height: 30px; clicked => { root.confirm-delete-playlist = false; } }
                             }
                         }
-                        if root.selected-playlist-desc != "": Text {
-                            text: root.selected-playlist-desc;
-                            font-size: 12px; color: ThemeTokens.text-secondary;
-                        }
+
                         if root.rename-playlist-open: HorizontalLayout {
                             spacing: 8px;
                             Rectangle {
-                                horizontal-stretch: 1; height: 32px; border-radius: ThemeTokens.radius-sm; background: ThemeTokens.bg-input;
+                                horizontal-stretch: 1; height: 34px; border-radius: ThemeTokens.radius-sm; background: ThemeTokens.glass-bg-elevated;
+                                border-width: 1px; border-color: ThemeTokens.glass-border;
                                 TextInput { x: 10px; width: parent.width - 20px; height: 100%; text <=> root.rename-playlist-input; font-size: 12px; color: ThemeTokens.text-primary; vertical-alignment: center; }
                             }
                             ActionButton {
-                                label: "Simpan"; accent-style: true; btn-height: 32px;
+                                label: "Simpan"; accent-style: true; btn-height: 34px;
                                 clicked => {
                                     root.rename-user-playlist(root.selected-playlist-id, root.rename-playlist-input);
                                     root.rename-playlist-open = false;
                                 }
                             }
                         }
-                        if root.selected-playlist-tracks.length == 0: Text {
-                            text: "Playlist ini masih kosong. Tambahkan lagu lewat ikon hati atau menu ⋮ pada lagu.";
-                            font-size: 13px; color: ThemeTokens.text-secondary;
-                        }
-                        for pt[pi] in root.selected-playlist-tracks: Rectangle {
-                            height: 52px;
-                            border-radius: ThemeTokens.radius-sm;
-                            background: pt-ta.has-hover ? ThemeTokens.glass-bg-elevated : ThemeTokens.glass-bg;
-                            border-width: 1px; border-color: ThemeTokens.glass-border;
-                            pt-ta := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.play-user-playlist-track(root.selected-playlist-id, pi); }
-                            }
-                            HorizontalLayout {
-                                padding-left: 10px; padding-right: 10px; spacing: 10px;
-                                VerticalLayout {
-                                    alignment: center;
+
+                        // Pencarian & Pengurutan di Playlist
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 34px;
+                                border-radius: ThemeTokens.radius-pill;
+                                background: ThemeTokens.glass-bg;
+                                border-width: 1px;
+                                border-color: pl-srch.has-focus ? ThemeTokens.border-focus : ThemeTokens.glass-border;
+                                HorizontalLayout {
+                                    padding-left: 12px; padding-right: 12px; spacing: 8px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        VectorIcon { icon-size: 14px; path-data: IconPaths.search; icon-color: ThemeTokens.text-tertiary; }
+                                    }
                                     Rectangle {
-                                        width: 36px; height: 36px; border-radius: 6px; clip: true; background: ThemeTokens.glass-bg-elevated;
-                                        if pt.has-artwork: Image { width: 100%; height: 100%; source: pt.artwork; image-fit: cover; }
-                                        if !pt.has-artwork: VectorIcon { x: 10px; y: 10px; icon-size: 16px; path-data: IconPaths.songs; icon-color: ThemeTokens.text-secondary; }
+                                        horizontal-stretch: 1;
+                                        pl-srch := TextInput {
+                                            width: 100%; height: 100%;
+                                            text <=> root.playlist-search-query;
+                                            font-size: 12px; color: ThemeTokens.text-primary; vertical-alignment: center;
+                                            edited => { root.filter-playlist(self.text, root.playlist-sort-mode); }
+                                        }
+                                        if root.playlist-search-query == "" && !pl-srch.has-focus: Text {
+                                            width: 100%; height: 100%;
+                                            text: "Cari di playlist";
+                                            font-size: 12px; color: ThemeTokens.text-tertiary; vertical-alignment: center;
+                                        }
                                     }
                                 }
-                                VerticalLayout {
-                                    horizontal-stretch: 1; alignment: center; spacing: 2px;
-                                    Text { text: pt.title; font-size: 13px; font-weight: 600; color: ThemeTokens.text-primary; overflow: elide; }
-                                    Text { text: pt.artist; font-size: 11px; color: ThemeTokens.text-secondary; overflow: elide; }
+                            }
+                            for sm in [
+                                { id: "recent", label: "Terbaru" },
+                                { id: "title", label: "Judul" },
+                                { id: "artist", label: "Artis" },
+                            ]: Rectangle {
+                                width: 72px; height: 34px; border-radius: 17px;
+                                background: root.playlist-sort-mode == sm.id ? ThemeTokens.bg-active-nav : ThemeTokens.glass-bg;
+                                border-width: 1px;
+                                border-color: root.playlist-sort-mode == sm.id ? ThemeTokens.accent : ThemeTokens.glass-border;
+                                sm-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.playlist-sort-mode = sm.id;
+                                        root.filter-playlist(root.playlist-search-query, sm.id);
+                                    }
                                 }
-                                Text { text: pt.duration-text; font-size: 11px; color: ThemeTokens.text-tertiary; vertical-alignment: center; }
-                                if !root.selected-playlist-is-system && pi > 0: VerticalLayout {
-                                    alignment: center;
-                                    ActionButton { label: "↑"; btn-height: 24px; clicked => { root.move-user-playlist-track(root.selected-playlist-id, pi, pi - 1); } }
+                                Text {
+                                    width: 100%; height: 100%;
+                                    text: sm.label; font-size: 11px; font-weight: 600;
+                                    color: root.playlist-sort-mode == sm.id ? ThemeTokens.accent : ThemeTokens.text-secondary;
+                                    horizontal-alignment: center; vertical-alignment: center;
                                 }
-                                if !root.selected-playlist-is-system && pi + 1 < root.selected-playlist-tracks.length: VerticalLayout {
+                            }
+                        }
+
+                        // Empty State
+                        if root.selected-playlist-tracks.length == 0: Rectangle {
+                            min-height: 180px;
+                            border-radius: ThemeTokens.radius-md;
+                            background: ThemeTokens.glass-bg;
+                            border-width: 1px;
+                            border-color: ThemeTokens.glass-border;
+                            VerticalLayout {
+                                padding: 28px;
+                                spacing: 12px;
+                                alignment: center;
+                                HorizontalLayout {
                                     alignment: center;
-                                    ActionButton { label: "↓"; btn-height: 24px; clicked => { root.move-user-playlist-track(root.selected-playlist-id, pi, pi + 1); } }
+                                    VectorIcon {
+                                        icon-size: 42px;
+                                        path-data: root.selected-playlist-is-system ? IconPaths.heart-outline : IconPaths.playlists;
+                                        icon-color: ThemeTokens.text-tertiary;
+                                    }
                                 }
-                                VerticalLayout {
+                                Text {
+                                    text: "Belum ada lagu. Tekan hati pada lagu yang kamu suka.";
+                                    font-size: 13px;
+                                    color: ThemeTokens.text-secondary;
+                                    horizontal-alignment: center;
+                                    wrap: word-wrap;
+                                }
+                                HorizontalLayout {
                                     alignment: center;
-                                    ActionButton { label: "✕"; btn-height: 24px; clicked => { root.remove-user-playlist-track(root.selected-playlist-id, pt.position); } }
+                                    ActionButton {
+                                        label: "Jelajahi";
+                                        accent-style: true;
+                                        btn-height: 32px;
+                                        clicked => {
+                                            root.open-user-playlist(0);
+                                            root.navigate("browse");
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Header Kolom Tabel
+                        if root.selected-playlist-tracks.length > 0: Rectangle {
+                            height: 32px;
+                            border-width: 0px;
+                            HorizontalLayout {
+                                padding-left: 12px; padding-right: 12px; spacing: 12px;
+                                Text { width: 32px; text: "#"; font-size: 11px; font-weight: 600; color: ThemeTokens.text-tertiary; horizontal-alignment: center; vertical-alignment: center; }
+                                Text { horizontal-stretch: 3; text: "Judul"; font-size: 11px; font-weight: 600; color: ThemeTokens.text-tertiary; vertical-alignment: center; }
+                                Text { horizontal-stretch: 2; text: "Album"; font-size: 11px; font-weight: 600; color: ThemeTokens.text-tertiary; vertical-alignment: center; }
+                                Text { width: 96px; text: "Ditambahkan"; font-size: 11px; font-weight: 600; color: ThemeTokens.text-tertiary; vertical-alignment: center; }
+                                Text { width: 124px; text: "Durasi"; font-size: 11px; font-weight: 600; color: ThemeTokens.text-tertiary; horizontal-alignment: right; vertical-alignment: center; }
+                            }
+                            Rectangle {
+                                y: parent.height - 1px; width: 100%; height: 1px;
+                                background: ThemeTokens.glass-border;
+                            }
+                        }
+
+                        // Baris Tabel Lagu (56px)
+                        for pt[pi] in root.selected-playlist-tracks: VerticalLayout {
+                            property <bool> is-current: root.playing-track-title != "" && pt.title == root.playing-track-title;
+                            Rectangle {
+                                height: 56px;
+                                border-radius: ThemeTokens.radius-sm;
+                                background: pt-ta.has-hover ? ThemeTokens.glass-bg-elevated : (is-current ? #C42A4018 : transparent);
+                                pt-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.play-user-playlist-track(root.selected-playlist-id, pi); }
+                                }
+                                HorizontalLayout {
+                                    padding-left: 12px; padding-right: 12px; spacing: 12px;
+                                    // Kolom # (jadi play saat hover, atau equalizer saat aktif)
+                                    Rectangle {
+                                        width: 32px; height: 56px;
+                                        if is-current && !pt-ta.has-hover: PlayingEqBars {
+                                            x: 9px; y: 20px;
+                                        }
+                                        if pt-ta.has-hover: VectorIcon {
+                                            x: 9px; y: 21px; icon-size: 14px;
+                                            path-data: IconPaths.play;
+                                            icon-color: ThemeTokens.text-primary;
+                                        }
+                                        if !is-current && !pt-ta.has-hover: Text {
+                                            width: 100%; height: 100%;
+                                            text: (pi + 1) + "";
+                                            font-size: 12px;
+                                            color: ThemeTokens.text-tertiary;
+                                            horizontal-alignment: center; vertical-alignment: center;
+                                        }
+                                    }
+
+                                    // Kolom Judul (cover 40px + judul + artis)
+                                    HorizontalLayout {
+                                        horizontal-stretch: 3;
+                                        spacing: 12px;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Rectangle {
+                                                width: 40px; height: 40px; border-radius: 6px; clip: true; background: ThemeTokens.glass-bg-elevated;
+                                                if pt.has-artwork: Image { width: 100%; height: 100%; source: pt.artwork; image-fit: cover; }
+                                                if !pt.has-artwork: VectorIcon { x: 12px; y: 12px; icon-size: 16px; path-data: IconPaths.songs; icon-color: ThemeTokens.text-secondary; }
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1; alignment: center; spacing: 2px;
+                                            Text {
+                                                text: pt.title; font-size: 13px; font-weight: 600;
+                                                color: is-current ? ThemeTokens.accent : ThemeTokens.text-primary;
+                                                overflow: elide;
+                                            }
+                                            Text { text: pt.artist; font-size: 11px; color: ThemeTokens.text-secondary; overflow: elide; }
+                                        }
+                                    }
+
+                                    // Kolom Album
+                                    Text {
+                                        horizontal-stretch: 2;
+                                        text: pt.album != "" ? pt.album : "—";
+                                        font-size: 12px; color: ThemeTokens.text-secondary;
+                                        vertical-alignment: center; overflow: elide;
+                                    }
+
+                                    // Kolom Ditambahkan
+                                    Text {
+                                        width: 96px;
+                                        text: pt.added-text != "" ? pt.added-text : "—";
+                                        font-size: 11px; color: ThemeTokens.text-tertiary;
+                                        vertical-alignment: center; overflow: elide;
+                                    }
+
+                                    // Kolom Aksi Hover (Hati + ⋮ + Durasi)
+                                    HorizontalLayout {
+                                        width: 124px;
+                                        spacing: 6px;
+                                        alignment: end;
+
+                                        // Ikon Hati dari IconPaths (muncul saat hover atau sudah disukai)
+                                        if pt-ta.has-hover || pt.is-liked: VerticalLayout {
+                                            alignment: center;
+                                            Rectangle {
+                                                width: 28px; height: 28px; border-radius: 14px;
+                                                background: heart-ta.has-hover ? ThemeTokens.glass-bg : transparent;
+                                                heart-ta := TouchArea {
+                                                    mouse-cursor: pointer;
+                                                    clicked => { root.toggle-track-like(pt.track-key); }
+                                                }
+                                                VectorIcon {
+                                                    x: 6px; y: 6px; icon-size: 16px;
+                                                    path-data: pt.is-liked ? IconPaths.heart-filled : IconPaths.heart-outline;
+                                                    icon-color: pt.is-liked ? ThemeTokens.accent : ThemeTokens.text-secondary;
+                                                }
+                                            }
+                                        }
+
+                                        Text {
+                                            text: pt.duration-text;
+                                            font-size: 11px; color: ThemeTokens.text-tertiary;
+                                            vertical-alignment: center;
+                                            width: 40px;
+                                            horizontal-alignment: right;
+                                        }
+
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Rectangle {
+                                                width: 28px; height: 28px; border-radius: 14px;
+                                                background: rmenu-ta.has-hover ? ThemeTokens.glass-bg : transparent;
+                                                rmenu-ta := TouchArea {
+                                                    mouse-cursor: pointer;
+                                                    clicked => { row-menu-idx = (row-menu-idx == pi) ? -1 : pi; }
+                                                }
+                                                VectorIcon {
+                                                    x: 6px; y: 6px; icon-size: 16px;
+                                                    path-data: IconPaths.more-vert;
+                                                    icon-color: ThemeTokens.text-secondary;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if row-menu-idx == pi: HorizontalLayout {
+                                padding-left: 56px; padding-bottom: 6px;
+                                spacing: 6px;
+                                ActionButton { label: "Putar berikutnya"; btn-height: 26px; clicked => { row-menu-idx = -1; root.queue-play-next-track(pt.track-key); } }
+                                ActionButton { label: "Tambah ke antrean"; btn-height: 26px; clicked => { row-menu-idx = -1; root.queue-add-track(pt.track-key); } }
+                                ActionButton { label: "Tambah ke playlist"; btn-height: 26px; clicked => { row-menu-idx = -1; root.open-add-to-playlist(pt.track-key); } }
+                                if !root.selected-playlist-is-system && pi > 0: ActionButton {
+                                    label: "Naik"; btn-height: 26px;
+                                    clicked => { row-menu-idx = -1; root.move-user-playlist-track(root.selected-playlist-id, pi, pi - 1); }
+                                }
+                                if !root.selected-playlist-is-system && pi + 1 < root.selected-playlist-tracks.length: ActionButton {
+                                    label: "Turun"; btn-height: 26px;
+                                    clicked => { row-menu-idx = -1; root.move-user-playlist-track(root.selected-playlist-id, pi, pi + 1); }
+                                }
+                                ActionButton {
+                                    label: "Hapus dari playlist"; btn-height: 26px;
+                                    clicked => { row-menu-idx = -1; root.remove-user-playlist-track(root.selected-playlist-id, pt.position); }
                                 }
                             }
                         }
@@ -2490,7 +2946,7 @@ export component ContentArea inherits Rectangle {
                 // 2B. SIDEBAR ROUTES: Jelajah & Unduhan
                 if search-query == "" && (active-route == "browse" || active-route == "songs"): VerticalLayout {
                     opacity: root.page-motion;
-                    spacing: 24px;
+                    spacing: ThemeTokens.space-title-to-content;
 
                     Text {
                         text: active-route == "browse" ? "Jelajah" : "Unduhan & Lagu";

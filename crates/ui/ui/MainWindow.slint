@@ -58,8 +58,11 @@ export component MainWindow inherits Window {
     in-out property <int> selected-playlist-id: 0;
     in-out property <string> selected-playlist-name: "";
     in-out property <string> selected-playlist-desc: "";
+    in-out property <string> selected-playlist-duration: "0 mnt";
     in-out property <bool> selected-playlist-is-system: false;
     in-out property <[PlaylistTrackUiItem]> selected-playlist-tracks;
+    callback toggle-track-like(string);
+    callback filter-playlist(string, string);
     in-out property <bool> add-to-playlist-modal-open: false;
     in-out property <string> add-to-playlist-track-key: "";
     in-out property <string> quick-new-playlist-name: "";
@@ -828,8 +831,12 @@ export component MainWindow inherits Window {
                         selected-playlist-id: root.selected-playlist-id;
                         selected-playlist-name: root.selected-playlist-name;
                         selected-playlist-desc: root.selected-playlist-desc;
+                        selected-playlist-duration: root.selected-playlist-duration;
                         selected-playlist-is-system: root.selected-playlist-is-system;
                         selected-playlist-tracks: root.selected-playlist-tracks;
+                        toggle-track-like(k) => { root.toggle-track-like(k); }
+                        filter-playlist(q, s) => { root.filter-playlist(q, s); }
+                        navigate(r) => { root.navigate(r); }
                         play-history-item(i) => { root.play-history-item(i); }
                         play-all-history => { root.play-all-history(); }
                         delete-history-item(id) => { root.delete-history-item(id); }

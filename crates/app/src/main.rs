@@ -3628,40 +3628,97 @@ fn sync_history_to_ui(window: &MainWindow, controller: &AppController) {
     }
 }
 
+fn format_total_duration_summary(total_secs: u64) -> String {
+    if total_secs == 0 {
+        return "0 mnt".to_string();
+    }
+    let mins = total_secs / 60;
+    if mins >= 60 {
+        format!("{} jam {} mnt", mins / 60, mins % 60)
+    } else {
+        format!("{} mnt", mins.max(1))
+    }
+}
+
 fn sync_playlist_detail_to_ui(window: &MainWindow, controller: &AppController, playlist_id: i32) {
+    sync_playlist_detail_filtered(window, controller, playlist_id, "", "recent");
+}
+
+fn sync_playlist_detail_filtered(
+    window: &MainWindow,
+    controller: &AppController,
+    playlist_id: i32,
+    query: &str,
+    sort_mode: &str,
+) {
     window.set_selected_playlist_id(playlist_id);
     if playlist_id == 0 {
         window.set_selected_playlist_tracks(ModelRc::new(VecModel::from(
             Vec::<PlaylistTrackUiItem>::new(),
         )));
+        window.set_selected_playlist_duration(SharedString::from("0 mnt"));
         return;
     }
+    let q_lower = query.trim().to_ascii_lowercase();
+    let liked_keys: std::collections::HashSet<String> = controller
+        .db
+        .list_liked_tracks()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(json, _)| {
+            serde_json::from_str::<SourceTrack>(&json)
+                .ok()
+                .map(|t| t.track_key)
+        })
+        .collect();
+
     if playlist_id == -1 {
         let rows = controller.db.list_liked_tracks().unwrap_or_default();
-        let mut raw_tracks = Vec::new();
-        let items: Vec<PlaylistTrackUiItem> = rows
+        let mut entries: Vec<(i32, SourceTrack, String)> = Vec::new();
+        let mut total_secs = 0_u64;
+        for (idx, (json, liked_at)) in rows.into_iter().enumerate() {
+            if let Ok(trk) = serde_json::from_str::<SourceTrack>(&json) {
+                total_secs = total_secs.saturating_add(u64::from(trk.duration_secs.unwrap_or(0)));
+                if q_lower.is_empty()
+                    || trk.title.to_ascii_lowercase().contains(&q_lower)
+                    || trk.artist.to_ascii_lowercase().contains(&q_lower)
+                    || trk.album.to_ascii_lowercase().contains(&q_lower)
+                {
+                    entries.push((idx as i32, trk, format_date_group(liked_at)));
+                }
+            }
+        }
+        match sort_mode {
+            "title" => entries.sort_by_key(|a| a.1.title.to_lowercase()),
+            "artist" => entries.sort_by_key(|a| a.1.artist.to_lowercase()),
+            _ => {}
+        }
+        let mut raw_tracks = Vec::with_capacity(entries.len());
+        let items: Vec<PlaylistTrackUiItem> = entries
             .into_iter()
-            .enumerate()
-            .filter_map(|(idx, (json, _))| {
-                serde_json::from_str::<SourceTrack>(&json).ok().map(|trk| {
-                    raw_tracks.push(trk.clone());
-                    PlaylistTrackUiItem {
-                        position: idx as i32,
-                        track_key: SharedString::from(&trk.track_key),
-                        title: SharedString::from(&trk.title),
-                        artist: SharedString::from(&trk.artist),
-                        album: SharedString::from(&trk.album),
-                        duration_text: SharedString::from(format_duration_opt(trk.duration_secs)),
-                        artwork: slint::Image::default(),
-                        has_artwork: false,
-                    }
-                })
+            .map(|(pos, trk, added_text)| {
+                raw_tracks.push(trk.clone());
+                PlaylistTrackUiItem {
+                    position: pos,
+                    track_key: SharedString::from(&trk.track_key),
+                    title: SharedString::from(&trk.title),
+                    artist: SharedString::from(&trk.artist),
+                    album: SharedString::from(&trk.album),
+                    duration_text: SharedString::from(format_duration_opt(trk.duration_secs)),
+                    added_text: SharedString::from(added_text),
+                    is_liked: true,
+                    artwork: slint::Image::default(),
+                    has_artwork: false,
+                }
             })
             .collect();
         window.set_selected_playlist_name(SharedString::from("Lagu yang Disukai"));
         window.set_selected_playlist_desc(SharedString::from(
             "Daftar lagu yang disukai secara lokal",
         ));
+        window.set_selected_playlist_duration(SharedString::from(format_total_duration_summary(
+            total_secs,
+        )));
         window.set_selected_playlist_is_system(true);
         window.set_selected_playlist_tracks(ModelRc::new(VecModel::from(items)));
         spawn_playlist_detail_artwork_loads(
@@ -3685,25 +3742,48 @@ fn sync_playlist_detail_to_ui(window: &MainWindow, controller: &AppController, p
         .db
         .get_user_playlist_tracks(i64::from(playlist_id))
         .unwrap_or_default();
-    let mut raw_tracks = Vec::new();
-    let items: Vec<PlaylistTrackUiItem> = rows
+    let mut entries: Vec<(i32, SourceTrack)> = Vec::new();
+    let mut total_secs = 0_u64;
+    for (pos, json) in rows {
+        if let Ok(trk) = serde_json::from_str::<SourceTrack>(&json) {
+            total_secs = total_secs.saturating_add(u64::from(trk.duration_secs.unwrap_or(0)));
+            if q_lower.is_empty()
+                || trk.title.to_ascii_lowercase().contains(&q_lower)
+                || trk.artist.to_ascii_lowercase().contains(&q_lower)
+                || trk.album.to_ascii_lowercase().contains(&q_lower)
+            {
+                entries.push((pos as i32, trk));
+            }
+        }
+    }
+    match sort_mode {
+        "title" => entries.sort_by_key(|a| a.1.title.to_lowercase()),
+        "artist" => entries.sort_by_key(|a| a.1.artist.to_lowercase()),
+        _ => {}
+    }
+    let mut raw_tracks = Vec::with_capacity(entries.len());
+    let items: Vec<PlaylistTrackUiItem> = entries
         .into_iter()
-        .filter_map(|(pos, json)| {
-            serde_json::from_str::<SourceTrack>(&json).ok().map(|trk| {
-                raw_tracks.push(trk.clone());
-                PlaylistTrackUiItem {
-                    position: pos as i32,
-                    track_key: SharedString::from(&trk.track_key),
-                    title: SharedString::from(&trk.title),
-                    artist: SharedString::from(&trk.artist),
-                    album: SharedString::from(&trk.album),
-                    duration_text: SharedString::from(format_duration_opt(trk.duration_secs)),
-                    artwork: slint::Image::default(),
-                    has_artwork: false,
-                }
-            })
+        .map(|(pos, trk)| {
+            let liked = liked_keys.contains(&trk.track_key);
+            raw_tracks.push(trk.clone());
+            PlaylistTrackUiItem {
+                position: pos,
+                track_key: SharedString::from(&trk.track_key),
+                title: SharedString::from(&trk.title),
+                artist: SharedString::from(&trk.artist),
+                album: SharedString::from(&trk.album),
+                duration_text: SharedString::from(format_duration_opt(trk.duration_secs)),
+                added_text: SharedString::from("Koleksi"),
+                is_liked: liked,
+                artwork: slint::Image::default(),
+                has_artwork: false,
+            }
         })
         .collect();
+    window.set_selected_playlist_duration(SharedString::from(format_total_duration_summary(
+        total_secs,
+    )));
     window.set_selected_playlist_tracks(ModelRc::new(VecModel::from(items)));
     spawn_playlist_detail_artwork_loads(
         &raw_tracks,
@@ -7028,6 +7108,46 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let st = ctrl.lock().unwrap();
             if let Some(win) = weak.upgrade() {
                 sync_playlist_detail_to_ui(&win, &st, pid);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_filter_playlist(move |q, sort_mode| {
+            let st = ctrl.lock().unwrap();
+            if let Some(win) = weak.upgrade() {
+                let pid = win.get_selected_playlist_id();
+                sync_playlist_detail_filtered(&win, &st, pid, q.as_str(), sort_mode.as_str());
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_track_like(move |key| {
+            let st = ctrl.lock().unwrap();
+            if let Some(trk) = find_track_by_key(&st, key.as_str()) {
+                let json = serde_json::to_string(&trk).unwrap_or_default();
+                let now_liked = st
+                    .db
+                    .toggle_liked_track(&trk.track_key, &trk.track_id, &json)
+                    .unwrap_or(false);
+                if let Some(win) = weak.upgrade() {
+                    let pid = win.get_selected_playlist_id();
+                    sync_playlist_detail_to_ui(&win, &st, pid);
+                    sync_user_playlists_to_ui(&win, &st);
+                    trigger_toast(
+                        &win,
+                        if now_liked {
+                            "Ditambahkan ke Lagu yang Disukai"
+                        } else {
+                            "Dihapus dari Lagu yang Disukai"
+                        },
+                    );
+                }
             }
         });
     }
