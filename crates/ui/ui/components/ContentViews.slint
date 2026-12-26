@@ -1,4 +1,4 @@
-import { ThemeTokens } from "../tokens.slint";
+import { ThemeTokens, UiStyle } from "../tokens.slint";
 import { VectorIcon, IconPaths } from "../icons.slint";
 import { ScrollView } from "std-widgets.slint";
 import { EqualizerView, EqUiModel, EqBandUiItem } from "EqualizerView.slint";
@@ -526,7 +526,7 @@ component SpotifyHorizontalShelf inherits VerticalLayout {
     callback see-all();
 
     property <length> card-gap: 14px;
-    property <length> card-w: 150px;
+    property <length> card-w: ThemeTokens.is-clean ? 168px : 150px;
     property <length> step-stride: root.card-w + root.card-gap;
     property <int> visible-cards: max(1, floor((root.width + root.card-gap) / root.step-stride));
     property <bool> shelf-scrolling: false;
@@ -1097,10 +1097,18 @@ component TopSongRow inherits Rectangle {
     callback clicked();
     callback artist-clicked(string, string);
 
-    height: 54px;
+    height: ThemeTokens.is-clean ? 52px : 54px;
     border-radius: ThemeTokens.radius-sm;
     background: row-ta.has-hover ? ThemeTokens.glass-bg-elevated : transparent;
     animate background { duration: ThemeTokens.dur-fast; }
+
+    if ThemeTokens.is-clean: Rectangle {
+        x: 10px;
+        y: parent.height - 1px;
+        width: max(0px, parent.width - 20px);
+        height: 1px;
+        background: ThemeTokens.border-subtle;
+    }
 
     row-ta := TouchArea {
         mouse-cursor: pointer;
@@ -1156,6 +1164,16 @@ component TopSongRow inherits Rectangle {
                 font-size: 11px;
                 clickable: item.artist != "";
                 artist-clicked(name, id) => { root.artist-clicked(name, id); }
+            }
+        }
+
+        if ThemeTokens.is-clean && item.duration-text != "": VerticalLayout {
+            alignment: center;
+            Text {
+                text: item.duration-text;
+                font-size: 12px;
+                color: ThemeTokens.text-secondary;
+                font-weight: 500;
             }
         }
 
@@ -1234,7 +1252,7 @@ export component ContentArea inherits Rectangle {
     in property <bool> update-accept-beta: false;
     in property <string> update-skipped-version: "";
     in property <bool> update-checking: false;
-    in property <string> current-app-version: "0.1.7";
+    in property <string> current-app-version: "0.2.0";
     callback refresh-memory-diagnostics();
     callback trim-memory-now();
     in property <image> home-hero-artwork;
@@ -1432,6 +1450,11 @@ export component ContentArea inherits Rectangle {
     callback toggle-light-mode();
     callback toggle-prefer-integrated-gpu();
     callback cycle-audio-priority();
+    callback set-ui-style(string);
+    callback set-clean-theme-mode(string);
+    callback set-clean-accent(string);
+    callback set-clean-density(string);
+    callback set-clean-font-scale(string);
 
     property <bool> compact-width: root.width < 940px;
     property <bool> yt-menu-open: false;
@@ -2039,6 +2062,42 @@ export component ContentArea inherits Rectangle {
                             }
                         }
 
+                        // Clean Filter Chips row (Beranda)
+                        if ThemeTokens.is-clean: HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            for chip in [
+                                { id: "all", label: "Semua" },
+                                { id: "music", label: "Musik" },
+                                { id: "mood", label: "Santai & Fokus" },
+                                { id: "podcast", label: "Podcast" },
+                            ]: Rectangle {
+                                height: 32px;
+                                width: ch-txt.preferred-width + 24px;
+                                border-radius: 16px;
+                                background: root.home-filter == chip.id
+                                    ? ThemeTokens.accent
+                                    : (ch-ta.has-hover ? ThemeTokens.bg-elevated : ThemeTokens.glass-bg);
+                                border-width: 1px;
+                                border-color: root.home-filter == chip.id ? ThemeTokens.accent : ThemeTokens.border-subtle;
+                                animate background { duration: 150ms; }
+                                ch-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.home-filter = chip.id; }
+                                }
+                                ch-txt := Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: chip.label;
+                                    font-size: 12px;
+                                    font-weight: root.home-filter == chip.id ? 600 : 500;
+                                    color: root.home-filter == chip.id ? #FFFFFF : ThemeTokens.text-primary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
                         // EMPTY / LOADING STATE: Shimmer Skeleton layout
                         if root.home-recents.length == 0 && root.home-shelves.length == 0 && root.home-listen-again.length == 0: VerticalLayout {
                             spacing: 20px;
@@ -2125,12 +2184,14 @@ export component ContentArea inherits Rectangle {
                         if root.home-recents.length > 0 || root.home-shelves.length > 0 || root.home-listen-again.length > 0: VerticalLayout {
                             spacing: ThemeTokens.space-between-sections;
 
-                            // a. "Terputar terakhir" (Recents): responsive 4/3/2 cols x up to 4 rows
+                            // a. "Terputar terakhir" (Recents): 2x4 in Clean, responsive 4/3/2 cols x up to 4 rows in Glass
                             if root.home-recents.length > 0: VerticalLayout {
                                 property <int> recents-cols: !root.recents-grid-mode
                                     ? 1
                                     : (root.width >= 1500px ? 4 : (root.width >= 1100px ? 3 : 2));
-                                property <int> recents-total: min(root.home-recents.length, 16);
+                                property <int> recents-total: ThemeTokens.is-clean
+                                    ? min(root.home-recents.length, 8)
+                                    : min(root.home-recents.length, 16);
                                 spacing: ThemeTokens.space-section-title-to-list;
 
                                 HorizontalLayout {
@@ -3409,8 +3470,89 @@ export component ContentArea inherits Rectangle {
                     if !root.artist-page.loading && root.artist-page.error == "": VerticalLayout {
                         spacing: 22px;
 
-                        // Hero Header
-                        Rectangle {
+                        // Clean Flat Artist Header (200px circular cover, 36px/700 title)
+                        if ThemeTokens.is-clean: Rectangle {
+                            border-radius: 12px;
+                            background: ThemeTokens.glass-bg;
+                            border-width: 1px;
+                            border-color: ThemeTokens.border-subtle;
+                            HorizontalLayout {
+                                padding: 24px;
+                                spacing: 24px;
+                                Rectangle {
+                                    width: 200px;
+                                    height: 200px;
+                                    border-radius: 100px;
+                                    background: ThemeTokens.bg-artwork;
+                                    border-width: 1px;
+                                    border-color: ThemeTokens.border-subtle;
+                                    clip: true;
+                                    if root.artist-page.has-hero-artwork: Image {
+                                        width: 100%;
+                                        height: 100%;
+                                        source: root.artist-page.hero-artwork;
+                                        image-fit: cover;
+                                        image-rendering: smooth;
+                                    }
+                                    if !root.artist-page.has-hero-artwork: VectorIcon {
+                                        x: 72px; y: 72px; icon-size: 56px;
+                                        path-data: IconPaths.artists;
+                                        icon-color: ThemeTokens.text-tertiary;
+                                    }
+                                }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 10px;
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text {
+                                            text: root.artist-page.is-local ? "ARTIS LOKAL" : "ARTIS YOUTUBE MUSIC";
+                                            font-size: 11px;
+                                            font-weight: 700;
+                                            color: ThemeTokens.accent;
+                                            vertical-alignment: center;
+                                        }
+                                        if root.artist-page.subscribers != "": Text {
+                                            text: "·  " + root.artist-page.subscribers;
+                                            font-size: 12px;
+                                            color: ThemeTokens.text-secondary;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    Text {
+                                        text: root.artist-page.name;
+                                        font-size: 36px;
+                                        font-weight: 700;
+                                        color: ThemeTokens.text-primary;
+                                        overflow: elide;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        ActionButton {
+                                            label: "Putar";
+                                            accent-style: true;
+                                            btn-height: 36px;
+                                            clicked => { root.play-artist-top(false); }
+                                        }
+                                        ActionButton {
+                                            label: "Acak";
+                                            btn-height: 36px;
+                                            clicked => { root.play-artist-top(true); }
+                                        }
+                                        ActionButton {
+                                            label: root.artist-page.is-followed ? "Mengikuti" : "Ikuti";
+                                            accent-style: root.artist-page.is-followed;
+                                            btn-height: 36px;
+                                            clicked => { root.toggle-follow-artist(); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Glass Hero Header
+                        if !ThemeTokens.is-clean: Rectangle {
                             height: 240px;
                             border-radius: ThemeTokens.radius-lg;
                             background: ThemeTokens.bg-artwork;
@@ -3577,10 +3719,19 @@ export component ContentArea inherits Rectangle {
                                 padding: 20px;
                                 spacing: 20px;
                                 Rectangle {
-                                    width: 150px; height: 150px; border-radius: 12px; clip: true;
+                                    width: ThemeTokens.is-clean ? 200px : 150px;
+                                    height: ThemeTokens.is-clean ? 200px : 150px;
+                                    border-radius: 12px;
+                                    clip: true;
                                     background: ThemeTokens.bg-artwork;
                                     if root.collection-page.has-artwork: Image { width: 100%; height: 100%; source: root.collection-page.artwork; image-fit: cover; }
-                                    if !root.collection-page.has-artwork: VectorIcon { x: 51px; y: 51px; icon-size: 48px; path-data: IconPaths.albums; icon-color: ThemeTokens.text-tertiary; }
+                                    if !root.collection-page.has-artwork: VectorIcon {
+                                        x: (parent.width - 48px) / 2;
+                                        y: (parent.height - 48px) / 2;
+                                        icon-size: 48px;
+                                        path-data: IconPaths.albums;
+                                        icon-color: ThemeTokens.text-tertiary;
+                                    }
                                 }
                                 VerticalLayout {
                                     horizontal-stretch: 1;
@@ -3592,7 +3743,10 @@ export component ContentArea inherits Rectangle {
                                     }
                                     Text {
                                         text: root.collection-page.title;
-                                        font-size: 28px; font-weight: 800; color: ThemeTokens.text-primary; overflow: elide;
+                                        font-size: ThemeTokens.is-clean ? 36px : 28px;
+                                        font-weight: ThemeTokens.is-clean ? 700 : 800;
+                                        color: ThemeTokens.text-primary;
+                                        overflow: elide;
                                     }
                                     if root.collection-page.subtitle != "": ArtistLink {
                                         artist-text: root.collection-page.subtitle;
@@ -3843,6 +3997,153 @@ export component ContentArea inherits Rectangle {
                                 description: "Simpan hasil dan TTL 7 hari untuk tidak ditemukan";
                                 action-label: "Hapus cache lirik";
                                 clicked => { root.clear-lyrics-cache(); }
+                            }
+
+                            Text {
+                                text: "TAMPILAN & GAYA ANTARMUKA";
+                                font-size: 10px;
+                                font-weight: 600;
+                                color: ThemeTokens.text-tertiary;
+                                letter-spacing: 0.7px;
+                            }
+                            HorizontalLayout {
+                                spacing: 12px;
+                                // Glass (Klasik) Preview Card
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    height: 112px;
+                                    border-radius: 12px;
+                                    background: ThemeTokens.glass-bg;
+                                    border-width: !ThemeTokens.is-clean ? 2px : 1px;
+                                    border-color: !ThemeTokens.is-clean ? ThemeTokens.accent : ThemeTokens.glass-border;
+                                    g-card-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.set-ui-style("glass"); }
+                                    }
+                                    VerticalLayout {
+                                        padding: 12px;
+                                        spacing: 8px;
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            Rectangle {
+                                                width: 44px; height: 28px; border-radius: 6px;
+                                                background: @linear-gradient(180deg, #000000 0%, #4C0909 100%);
+                                                border-width: 1px; border-color: #FFFFFF24;
+                                            }
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                alignment: center;
+                                                Text { text: "Glass (Klasik)"; font-size: 13px; font-weight: 600; color: ThemeTokens.text-primary; }
+                                                Text { text: "Gradient hitam-burgundy & liquid glass"; font-size: 11px; color: ThemeTokens.text-secondary; overflow: elide; }
+                                            }
+                                            if !ThemeTokens.is-clean: VerticalLayout {
+                                                alignment: center;
+                                                Rectangle {
+                                                    width: 20px; height: 20px; border-radius: 10px;
+                                                    background: ThemeTokens.accent;
+                                                    VectorIcon { x: 4px; y: 4px; icon-size: 12px; path-data: IconPaths.check; icon-color: #FFFFFF; }
+                                                }
+                                            }
+                                        }
+                                        Text { text: "Pintasan cepat: Ctrl+Shift+T"; font-size: 10px; color: ThemeTokens.text-tertiary; }
+                                    }
+                                }
+                                // Clean Preview Card
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    height: 112px;
+                                    border-radius: 12px;
+                                    background: ThemeTokens.glass-bg;
+                                    border-width: ThemeTokens.is-clean ? 2px : 1px;
+                                    border-color: ThemeTokens.is-clean ? ThemeTokens.accent : ThemeTokens.glass-border;
+                                    c-card-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.set-ui-style("clean"); }
+                                    }
+                                    VerticalLayout {
+                                        padding: 12px;
+                                        spacing: 8px;
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            Rectangle {
+                                                width: 44px; height: 28px; border-radius: 6px;
+                                                background: #0F0F11;
+                                                border-width: 1px; border-color: #FFFFFF22;
+                                                Rectangle { x: 0px; y: 0px; width: 12px; height: 28px; border-radius: 4px; background: #17171A; }
+                                                Rectangle { x: 2px; y: 8px; width: 3px; height: 10px; border-radius: 1.5px; background: #E5484D; }
+                                            }
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                alignment: center;
+                                                Text { text: "Clean"; font-size: 13px; font-weight: 600; color: ThemeTokens.text-primary; }
+                                                Text { text: "Datar, ringan, gelap/terang, sidebar penuh"; font-size: 11px; color: ThemeTokens.text-secondary; overflow: elide; }
+                                            }
+                                            if ThemeTokens.is-clean: VerticalLayout {
+                                                alignment: center;
+                                                Rectangle {
+                                                    width: 20px; height: 20px; border-radius: 10px;
+                                                    background: ThemeTokens.accent;
+                                                    VectorIcon { x: 4px; y: 4px; icon-size: 12px; path-data: IconPaths.check; icon-color: #FFFFFF; }
+                                                }
+                                            }
+                                        }
+                                        Text { text: "Tanpa blur/gradient untuk GPU minimal"; font-size: 10px; color: ThemeTokens.text-tertiary; }
+                                    }
+                                }
+                            }
+                            if ThemeTokens.is-clean: SettingActionRow {
+                                title: "Mode warna (Clean)";
+                                description: "Pilih tema Gelap, Terang, atau ikuti sistem Windows";
+                                action-label: ThemeTokens.clean-theme-mode == "light" ? "Terang" : (ThemeTokens.clean-theme-mode == "system" ? "Ikuti sistem" : "Gelap");
+                                clicked => {
+                                    root.set-clean-theme-mode(
+                                        ThemeTokens.clean-theme-mode == "dark" ? "light" : (ThemeTokens.clean-theme-mode == "light" ? "system" : "dark")
+                                    );
+                                }
+                            }
+                            if ThemeTokens.is-clean: SettingActionRow {
+                                title: "Warna aksen (Clean)";
+                                description: "Aksen tunggal untuk tombol utama, progress, dan item aktif";
+                                action-label: ThemeTokens.clean-accent-id == "crimson" ? "Merah" :
+                                    (ThemeTokens.clean-accent-id == "amber" ? "Amber" :
+                                    (ThemeTokens.clean-accent-id == "emerald" ? "Emerald" :
+                                    (ThemeTokens.clean-accent-id == "cobalt" ? "Biru" :
+                                    (ThemeTokens.clean-accent-id == "graphite" ? "Grafit" :
+                                    (ThemeTokens.clean-accent-id == "cover" ? "Dari cover" : "Burgundy")))));
+                                clicked => {
+                                    root.set-clean-accent(
+                                        ThemeTokens.clean-accent-id == "burgundy" ? "crimson" :
+                                        (ThemeTokens.clean-accent-id == "crimson" ? "amber" :
+                                        (ThemeTokens.clean-accent-id == "amber" ? "emerald" :
+                                        (ThemeTokens.clean-accent-id == "emerald" ? "cobalt" :
+                                        (ThemeTokens.clean-accent-id == "cobalt" ? "graphite" :
+                                        (ThemeTokens.clean-accent-id == "graphite" ? "cover" : "burgundy")))))
+                                    );
+                                }
+                            }
+                            if ThemeTokens.is-clean: SettingActionRow {
+                                title: "Kepadatan tata letak (Clean)";
+                                description: "Atur jarak baris dan padding antar elemen";
+                                action-label: ThemeTokens.clean-density == "compact" ? "Ringkas" : "Nyaman";
+                                clicked => {
+                                    root.set-clean-density(ThemeTokens.clean-density == "compact" ? "comfortable" : "compact");
+                                }
+                            }
+                            if ThemeTokens.is-clean: SettingActionRow {
+                                title: "Ukuran teks (Clean)";
+                                description: "Skala tipografi antarmuka Clean";
+                                action-label: ThemeTokens.clean-font-scale == "small" ? "Kecil" : (ThemeTokens.clean-font-scale == "large" ? "Besar" : "Normal");
+                                clicked => {
+                                    root.set-clean-font-scale(
+                                        ThemeTokens.clean-font-scale == "small" ? "normal" : (ThemeTokens.clean-font-scale == "normal" ? "large" : "small")
+                                    );
+                                }
+                            }
+                            if !ThemeTokens.is-clean: Text {
+                                text: "Opsi mode Terang/Gelap, aksen, kepadatan, dan ukuran teks tersedia saat gaya Clean aktif.";
+                                font-size: 11px;
+                                color: ThemeTokens.text-tertiary;
+                                wrap: word-wrap;
                             }
 
                             Text {

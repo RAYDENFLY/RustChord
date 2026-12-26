@@ -46,18 +46,21 @@ RustChord is an independent, open-source desktop music player built primarily wi
 
 ## Features
 
-Statuses reflect the current codebase (`v0.1.0`):
+Statuses reflect the current codebase (`v0.2.0`):
 
-### Native Desktop Experience
-| Feature | Status | Notes |
-|---|---|---|
-| Native Rust + Slint desktop UI (no Electron runtime) | **Implemented** | `bitchord-app` + `bitchord-ui` (`Slint 1.19`, `femtovg` / software fallback) |
-| Custom macOS-style frameless title bar | **Implemented** | `no-frame: true`, traffic-light controls, Win32 native drag/resize/Aero Snap, Windows 11 rounded corners |
-| Responsive Home layout & Dark/Light themes | **Implemented** | `Terputar terakhir` responsive 4×4 grid, `150px` horizontal shelves with draggable sliders, `#000000 → #4C0909` liquid glass |
-| Shared segmented tab bar (`SegmentedTabBar`) | **Implemented** | Equal-width slots and smooth `250ms` pill slide in `SidePanel` and `Settings` |
-| Dedicated Search page & persistent history | **Implemented** | Recent search query chips and recently played items from search persisted in SQLite |
-| Mini-player window | **Implemented** | Always-on-top toggle, live synced lyric crossfade, seekbar, transport controls |
-| Fullscreen player & SidePanel lyrics | **Implemented** | Monotonic `Instant`-backed lyric sync, 16px padding → 50% auto-center, floating `A-`/`A+` controls, `"Ikuti lirik"` follow guard |
+### Native Desktop Experience (Style Matrix: Glass vs Clean)
+| Feature | Glass (Klasik) | Clean | Notes |
+|---|---|---|---|
+| Native Rust + Slint desktop UI | **Implemented** | **Implemented** | Shared `MainWindow` state, zero inactive shell instances |
+| Live style switch (`Ctrl+Shift+T`, Header, Settings, Tray) | **Implemented** | **Implemented** | `200ms` crossfade, zero restart, preserves playback & queue |
+| Navigation shell | Floating icon sidebar (`64px`) | Collapsible sidebar (`232px` / `72px`) + `56px` sticky header | Persisted `sidebar_collapsed` |
+| Color & accent customization | Fixed `#000000 → #4C0909` liquid glass | Dark / Light / System + 6 accents + Cover-adaptive + Density + Font scale | Persisted in `settings.toml` (`UiPreferences`) |
+| Home & Track lists | `4×4` Recents + `150px` shelves | Filter chips + `2×4` Recents + `168px` shelves + `52px` table | Shared `ContentArea` models |
+| Artist / Album / Playlist pages | Desaturated hero backdrop | Flat `200px` cover header (`36px` bold title) | Shared `ArtistPageUiModel` / `CollectionPageUiModel` |
+| Fullscreen Player & Mini Window | Blurred ambient + `170px` glass mini | Solid + `<=10%` static cover tint + `150px` (`72px` cover) flat mini | Shared `FullscreenPlayerView` & `MiniPlayerWindow` |
+| Custom macOS-style frameless title bar | **Implemented** | **Implemented** | `no-frame: true`, traffic-light controls, Win32 drag/resize |
+| Dedicated Search page & persistent history | **Implemented** | **Implemented** | Recent search query chips & played items in SQLite |
+| Synced lyrics & Autoplay queue | **Implemented** | **Implemented** | Monotonic `Instant` sync, LRCLIB / YT Music / Lyrics.ovh / Local |
 | Queue, autoplay & resilient track switching | **Implemented** | Manual queue + YouTube Music radio autoplay, generation-guarded `Next`/`Prev`/`Play` recovery with 10s timeout & retry |
 
 ### Music Sources

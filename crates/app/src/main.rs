@@ -1680,6 +1680,13 @@ fn spawn_track_artwork_load(
                     win.set_track_artwork(img);
                     win.set_ambient_artwork(amb_img);
                     win.set_has_track_artwork(true);
+                    let max_c = (ambient.r.max(ambient.g).max(ambient.b).max(1)) as f32;
+                    let scale = (196.0 / max_c).clamp(1.0, 6.0);
+                    let cr = ((ambient.r as f32 * scale).round() as u8).max(48);
+                    let cg = ((ambient.g as f32 * scale).round() as u8).max(24);
+                    let cb = ((ambient.b as f32 * scale).round() as u8).max(32);
+                    win.global::<ThemeTokens>()
+                        .set_clean_cover_accent(slint::Color::from_rgb_u8(cr, cg, cb));
                 }
                 trigger_ambient_color(ambient);
             });
@@ -4660,8 +4667,37 @@ fn sync_performance_settings_to_ui(window: &MainWindow, controller: &AppControll
     let tokens = window.global::<ThemeTokens>();
     tokens.set_power_saver_mode(effective_power_saver);
     tokens.set_reduced_motion(effective_reduced);
+    tokens.set_style(if controller.settings.ui.ui_style == "clean" {
+        bitchord_ui::UiStyle::Clean
+    } else {
+        bitchord_ui::UiStyle::Glass
+    });
+    tokens.set_clean_theme_mode(SharedString::from(
+        controller.settings.ui.clean_theme_mode.clone(),
+    ));
+    tokens.set_clean_accent_id(SharedString::from(
+        controller.settings.ui.clean_accent.clone(),
+    ));
+    tokens.set_clean_density(SharedString::from(
+        controller.settings.ui.clean_density.clone(),
+    ));
+    tokens.set_clean_font_scale(SharedString::from(
+        controller.settings.ui.clean_font_scale.clone(),
+    ));
+    #[cfg(windows)]
+    tokens.set_system_is_dark(perf_win::is_windows_system_dark());
     UI_MOTION.with(|m| {
         m.borrow_mut().reduced_motion = effective_reduced;
+    });
+}
+
+fn trigger_style_crossfade(win: &MainWindow) {
+    win.set_style_fade(0.75);
+    let weak = win.as_weak();
+    slint::Timer::single_shot(Duration::from_millis(20), move || {
+        if let Some(w) = weak.upgrade() {
+            w.set_style_fade(1.0);
+        }
     });
 }
 
@@ -5503,22 +5539,24 @@ fn sync_tray_snapshot(force_balloon: bool) {
         let Some(ctrl) = sh.controller.clone() else {
             return;
         };
-        let (track_key, title, artist, is_playing, notify_enabled, hotkeys_enabled) = {
-            let st = ctrl.lock().unwrap();
-            let snap = st.playback_ctrl.snapshot();
-            let (tk, ttl, art) = match snap.current_track {
-                Some(ref t) => (Some(t.track_key.clone()), t.title.clone(), t.artist.clone()),
-                None => (None, String::new(), String::new()),
+        let (track_key, title, artist, is_playing, notify_enabled, hotkeys_enabled, is_clean_style) =
+            {
+                let st = ctrl.lock().unwrap();
+                let snap = st.playback_ctrl.snapshot();
+                let (tk, ttl, art) = match snap.current_track {
+                    Some(ref t) => (Some(t.track_key.clone()), t.title.clone(), t.artist.clone()),
+                    None => (None, String::new(), String::new()),
+                };
+                (
+                    tk,
+                    ttl,
+                    art,
+                    snap.state == PlaybackState::Playing,
+                    st.settings.performance.tray_notifications,
+                    st.settings.performance.hotkeys_enabled,
+                    st.settings.ui.ui_style == "clean",
+                )
             };
-            (
-                tk,
-                ttl,
-                art,
-                snap.state == PlaybackState::Playing,
-                st.settings.performance.tray_notifications,
-                st.settings.performance.hotkeys_enabled,
-            )
-        };
         let bg_mode = sh.main_window.is_none();
         let changed = force_balloon
             || sh.last_tray_track_key != track_key
@@ -5553,6 +5591,7 @@ fn sync_tray_snapshot(force_balloon: bool) {
                 track_label,
                 is_playing,
                 background_mode: bg_mode,
+                is_clean_style,
                 hotkeys_enabled,
             },
             balloon,
@@ -6583,6 +6622,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 },
                 is_playing: pb.state == PlaybackState::Playing,
                 background_mode: start_in_background,
+                is_clean_style: st.settings.ui.ui_style == "clean",
                 hotkeys_enabled,
             }
         };
@@ -6616,6 +6656,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     } else {
                         enter_tray_only_mode();
                     }
+                }
+                tray::TrayCommand::ToggleUiStyle => {
+                    let (next_style, weak_main) = {
+                        let mut st = ctrl_inner.lock().unwrap();
+                        let next = if st.settings.ui.ui_style == "clean" {
+                            "glass"
+                        } else {
+                            "clean"
+                        };
+                        st.settings.ui.ui_style = next.to_string();
+                        st.persist_settings();
+                        let w =
+                            UI_SHELL.with(|c| c.borrow().main_window.as_ref().map(|m| m.as_weak()));
+                        (next.to_string(), w)
+                    };
+                    if let Some(w) = weak_main
+                        && let Some(win) = w.upgrade()
+                    {
+                        let st = ctrl_inner.lock().unwrap();
+                        sync_performance_settings_to_ui(&win, &st);
+                        trigger_style_crossfade(&win);
+                        trigger_toast(&win, &format!("Gaya UI: {next_style}"));
+                    }
+                    sync_tray_snapshot(false);
                 }
                 tray::TrayCommand::Quit => {
                     quit_app_cleanly();
@@ -11844,6 +11908,104 @@ fn attach_main_window(
             }
         });
     }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_set_ui_style(move |style_id| {
+            let normalized = if style_id.as_str() == "clean" {
+                "clean"
+            } else {
+                "glass"
+            };
+            let mut state = ctrl.lock().unwrap();
+            if state.settings.ui.ui_style != normalized {
+                state.settings.ui.ui_style = normalized.to_string();
+                state.persist_settings();
+                if let Some(win) = weak.upgrade() {
+                    sync_performance_settings_to_ui(&win, &state);
+                    trigger_style_crossfade(&win);
+                }
+                drop(state);
+                sync_tray_snapshot(false);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_ui_style(move || {
+            let mut state = ctrl.lock().unwrap();
+            let next = if state.settings.ui.ui_style == "clean" {
+                "glass"
+            } else {
+                "clean"
+            };
+            state.settings.ui.ui_style = next.to_string();
+            state.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                sync_performance_settings_to_ui(&win, &state);
+                trigger_style_crossfade(&win);
+                trigger_toast(
+                    &win,
+                    if next == "clean" {
+                        "Gaya antarmuka: Clean"
+                    } else {
+                        "Gaya antarmuka: Glass (Klasik)"
+                    },
+                );
+            }
+            drop(state);
+            sync_tray_snapshot(false);
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_set_clean_theme_mode(move |mode| {
+            let mut state = ctrl.lock().unwrap();
+            state.settings.ui.clean_theme_mode = mode.to_string();
+            state.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                sync_performance_settings_to_ui(&win, &state);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_set_clean_accent(move |accent| {
+            let mut state = ctrl.lock().unwrap();
+            state.settings.ui.clean_accent = accent.to_string();
+            state.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                sync_performance_settings_to_ui(&win, &state);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_set_clean_density(move |density| {
+            let mut state = ctrl.lock().unwrap();
+            state.settings.ui.clean_density = density.to_string();
+            state.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                sync_performance_settings_to_ui(&win, &state);
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_set_clean_font_scale(move |scale| {
+            let mut state = ctrl.lock().unwrap();
+            state.settings.ui.clean_font_scale = scale.to_string();
+            state.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                sync_performance_settings_to_ui(&win, &state);
+            }
+        });
+    }
     window.on_window_minimize_clicked(|| {
         #[cfg(windows)]
         frameless_win::minimize_window();
@@ -12340,6 +12502,39 @@ mod tests {
         assert!(
             after <= baseline + 32 * 1024 * 1024,
             "working set grew unexpectedly: before={baseline}, after={after}"
+        );
+    }
+
+    #[test]
+    fn live_ui_style_switch_30_cycles_preserves_state_and_bounds_memory() {
+        let rt = Arc::new(
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap(),
+        );
+        let mut ctrl = AppController::new(AppSettings::default(), None, rt);
+        ctrl.settings.audio.volume = 0.62;
+        ctrl.shuffle_enabled = true;
+        assert_eq!(ctrl.settings.ui.ui_style, "glass");
+
+        let baseline = diagnostics::read_process_memory().working_set_bytes;
+        for cycle in 0..30 {
+            let next_style = if cycle % 2 == 0 { "clean" } else { "glass" };
+            ctrl.settings.ui.ui_style = next_style.to_string();
+            ctrl.settings.ui.clean_theme_mode =
+                if cycle % 3 == 0 { "light" } else { "dark" }.to_string();
+            ctrl.settings.ui.clean_accent =
+                if cycle % 4 == 0 { "ocean" } else { "burgundy" }.to_string();
+            assert_eq!(ctrl.settings.audio.volume, 0.62);
+            assert!(ctrl.shuffle_enabled);
+        }
+        diagnostics::trim_process_working_set(true);
+        let after = diagnostics::read_process_memory().working_set_bytes;
+        assert_eq!(ctrl.settings.ui.ui_style, "glass");
+        assert!(
+            after <= baseline + 16 * 1024 * 1024,
+            "working set grew unexpectedly across 30 style switches: before={baseline}, after={after}"
         );
     }
 }

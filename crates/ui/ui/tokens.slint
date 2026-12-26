@@ -1,7 +1,13 @@
-// Centralized Burgundy-Dark Design Tokens for RustCord Desktop.
-// Spacing follows strict 4 / 8 / 12 / 16 / 24 / 32 scale; zero purple/blue hues.
+// Centralized Design Tokens for RustCord Desktop (Glass & Clean styles).
+// Spacing follows strict 4 / 8 / 12 / 16 / 24 / 32 scale.
+
+export enum UiStyle {
+    glass,
+    clean,
+}
 
 export global ThemeTokens {
+    in-out property <UiStyle> style: UiStyle.glass;
     in-out property <bool> is-dark: true;
     in-out property <bool> reduced-motion: false;
     in-out property <bool> power-saver-mode: false;
@@ -10,70 +16,97 @@ export global ThemeTokens {
     // 0.0..1.0 oscillating phase for 3-bar active playing equalizer indicator
     in-out property <float> eq-bar-phase: 0.0;
 
-    // Base Surfaces (Linear Gradient #000000 -> #4C0909 in Dark mode)
-    out property <color> bg-start: is-dark ? #000000 : #F4F1F2;
-    out property <color> bg-end: is-dark ? #4C0909 : #EDE1E3;
+    // Clean Style Preferences
+    in-out property <string> clean-theme-mode: "dark"; // "dark" | "light" | "system"
+    in-out property <bool> system-is-dark: true;
+    in-out property <string> clean-accent-id: "burgundy"; // "burgundy" | "crimson" | "amber" | "emerald" | "cobalt" | "graphite" | "cover"
+    in-out property <color> clean-cover-accent: #E5484D;
+    in-out property <string> clean-density: "comfortable"; // "comfortable" | "compact"
+    in-out property <string> clean-font-scale: "normal"; // "small" | "normal" | "large"
+
+    out property <bool> is-clean: style == UiStyle.clean;
+    out property <bool> clean-dark: clean-theme-mode == "dark" || (clean-theme-mode == "system" && system-is-dark);
+    out property <bool> clean-compact: clean-density == "compact";
+    out property <float> font-mult: !is-clean ? 1.0 : (clean-font-scale == "small" ? 0.90 : (clean-font-scale == "large" ? 1.15 : 1.0));
+
+    // Clean Accent Palette (single accent, high contrast >= 4.5:1)
+    out property <color> clean-accent-resolved:
+        clean-accent-id == "cover" ? clean-cover-accent :
+        (clean-accent-id == "crimson" ? #DC3E42 :
+        (clean-accent-id == "amber" ? (clean-dark ? #F59E0B : #B45309) :
+        (clean-accent-id == "emerald" ? (clean-dark ? #10B981 : #047857) :
+        (clean-accent-id == "cobalt" ? (clean-dark ? #3B82F6 : #1D4ED8) :
+        (clean-accent-id == "graphite" ? (clean-dark ? #8E8E98 : #3F3F46) :
+        (clean-dark ? #E5484D : #C82832))))));
+
+    // Base Surfaces (Glass = #000000 -> #4C0909 gradient; Clean = flat #0F0F11 / #FAFAFB)
+    out property <color> bg-start: is-clean ? (clean-dark ? #0F0F11 : #FAFAFB) : (is-dark ? #000000 : #F4F1F2);
+    out property <color> bg-end: is-clean ? bg-start : (is-dark ? #4C0909 : #EDE1E3);
     out property <brush> bg-gradient: @linear-gradient(180deg, bg-start 0%, bg-end 100%);
     out property <color> bg-window: bg-start;
-    out property <color> bg-sidebar: is-dark ? #FFFFFF0A : #FFFFFFC8;
-    out property <color> bg-bar: is-dark ? #15151AD8 : #F7F7FCE0;
-    out property <color> bg-panel: is-dark ? #14090CE0 : #F7F4F5E8;
-    out property <color> bg-elevated: is-dark ? #FFFFFF12 : #FFFFFFE6;
-    out property <color> bg-interactive: is-dark ? #FFFFFF1C : #E9E4E6;
-    out property <color> bg-hover: is-dark ? #FFFFFF14 : #0000000B;
-    out property <color> bg-active-nav: is-dark ? #C42A4028 : #C42A4018;
-    out property <color> bg-input: is-dark ? #FFFFFF0C : #FFFFFFC0;
-    out property <color> bg-input-focus: is-dark ? #FFFFFF16 : #FFFFFF;
-    out property <color> bg-artwork: is-dark ? #1A080A : #E7E2E4;
+    out property <color> bg-sidebar: is-clean ? (clean-dark ? #141417 : #F4F4F6) : (is-dark ? #FFFFFF0A : #FFFFFFC8);
+    out property <color> bg-bar: is-clean ? (clean-dark ? #17171A : #FFFFFF) : (is-dark ? #15151AD8 : #F7F7FCE0);
+    out property <color> bg-panel: is-clean ? (clean-dark ? #17171A : #FFFFFF) : (is-dark ? #14090CE0 : #F7F4F5E8);
+    out property <color> bg-elevated: is-clean ? (clean-dark ? #1F1F23 : #F1F1F4) : (is-dark ? #FFFFFF12 : #FFFFFFE6);
+    out property <color> bg-interactive: is-clean ? (clean-dark ? #26262B : #E7E7EC) : (is-dark ? #FFFFFF1C : #E9E4E6);
+    out property <color> bg-hover: is-clean ? (clean-dark ? #1F1F23 : #F1F1F4) : (is-dark ? #FFFFFF14 : #0000000B);
+    out property <color> bg-active-nav: is-clean ? (clean-dark ? #1F1F23 : #EEEEF2) : (is-dark ? #C42A4028 : #C42A4018);
+    out property <color> bg-input: is-clean ? (clean-dark ? #17171A : #F1F1F4) : (is-dark ? #FFFFFF0C : #FFFFFFC0);
+    out property <color> bg-input-focus: is-clean ? (clean-dark ? #1F1F23 : #FFFFFF) : (is-dark ? #FFFFFF16 : #FFFFFF);
+    out property <color> bg-artwork: is-clean ? (clean-dark ? #1F1F23 : #EAEAEF) : (is-dark ? #1A080A : #E7E2E4);
 
-    // Glass & Card Surface Tokens (rgba(255,255,255,0.05) + border rgba(255,255,255,0.09))
-    out property <color> glass-bg: is-dark ? #FFFFFF0D : #FFFFFFC4;
-    out property <color> glass-bg-elevated: is-dark ? #FFFFFF14 : #FFFFFFE4;
-    out property <color> glass-bg-hover: is-dark ? #FFFFFF1C : #FFFFFFF4;
-    out property <color> glass-dock-bg: is-dark ? #FFFFFF0F : #F7F7FCE6;
-    out property <brush> glass-sheen: is-dark
-        ? @linear-gradient(180deg, #FFFFFF1A 0%, #FFFFFF05 100%)
-        : @linear-gradient(180deg, #FFFFFFE6 0%, #FFFFFFA8 100%);
-    out property <color> glass-border: is-dark ? #FFFFFF1F : #00000016;
-    out property <color> glass-border-hover: is-dark ? #FFFFFF28 : #0000002E;
-    out property <color> glass-highlight-top: is-dark ? #FFFFFF26 : #FFFFFFD8;
-    out property <color> glass-shadow-card: is-dark ? #00000060 : #00000016;
-    out property <color> glass-shadow-dock: is-dark ? #00000080 : #00000024;
-    out property <color> shimmer-fill: is-dark
-        ? (shimmer-phase > 0.5 ? #FFFFFF12 : #FFFFFF09)
-        : (shimmer-phase > 0.5 ? #00000014 : #0000000A);
+    // Glass & Card Surface Tokens
+    out property <color> glass-bg: is-clean ? (clean-dark ? #17171A : #FFFFFF) : (is-dark ? #FFFFFF0D : #FFFFFFC4);
+    out property <color> glass-bg-elevated: is-clean ? (clean-dark ? #1F1F23 : #F1F1F4) : (is-dark ? #FFFFFF14 : #FFFFFFE4);
+    out property <color> glass-bg-hover: is-clean ? (clean-dark ? #242429 : #EAEAEF) : (is-dark ? #FFFFFF1C : #FFFFFFF4);
+    out property <color> glass-dock-bg: is-clean ? bg-bar : (is-dark ? #FFFFFF0F : #F7F7FCE6);
+    out property <brush> glass-sheen: is-clean
+        ? @linear-gradient(180deg, transparent 0%, transparent 100%)
+        : (is-dark
+            ? @linear-gradient(180deg, #FFFFFF1A 0%, #FFFFFF05 100%)
+            : @linear-gradient(180deg, #FFFFFFE6 0%, #FFFFFFA8 100%));
+    out property <color> glass-border: is-clean ? (clean-dark ? #FFFFFF12 : #00000014) : (is-dark ? #FFFFFF1F : #00000016);
+    out property <color> glass-border-hover: is-clean ? (clean-dark ? #FFFFFF22 : #00000024) : (is-dark ? #FFFFFF28 : #0000002E);
+    out property <color> glass-highlight-top: is-clean ? transparent : (is-dark ? #FFFFFF26 : #FFFFFFD8);
+    out property <color> glass-shadow-card: is-clean ? (clean-dark ? #00000024 : #00000010) : (is-dark ? #00000060 : #00000016);
+    out property <color> glass-shadow-dock: is-clean ? (clean-dark ? #00000038 : #00000016) : (is-dark ? #00000080 : #00000024);
+    out property <color> shimmer-fill: is-clean
+        ? (clean-dark ? #1F1F23 : #E8E8ED)
+        : (is-dark
+            ? (shimmer-phase > 0.5 ? #FFFFFF12 : #FFFFFF09)
+            : (shimmer-phase > 0.5 ? #00000014 : #0000000A));
 
     // Borders
     out property <color> border-subtle: glass-border;
     out property <color> border-strong: glass-border-hover;
-    out property <color> border-focus: #C42A40;
+    out property <color> border-focus: is-clean ? clean-accent-resolved : #C42A40;
 
-    // Typography (WCAG AA compliant: white primary, rgba(255,255,255,0.65) secondary)
-    out property <color> text-primary: is-dark ? #FFFFFF : #161012;
-    out property <color> text-secondary: is-dark ? #FFFFFFA6 : #574F52;
-    out property <color> text-tertiary: is-dark ? #FFFFFF7A : #6C6366;
+    // Typography (WCAG AA compliant)
+    out property <color> text-primary: is-clean ? (clean-dark ? #F2F2F3 : #141416) : (is-dark ? #FFFFFF : #161012);
+    out property <color> text-secondary: is-clean ? (clean-dark ? #A0A0A8 : #5C5C66) : (is-dark ? #FFFFFFA6 : #574F52);
+    out property <color> text-tertiary: is-clean ? (clean-dark ? #6E6E76 : #8A8A94) : (is-dark ? #FFFFFF7A : #6C6366);
     out property <color> text-on-scrim: #F6F4F5;
 
-    // Brighter Burgundy Crimson Accent (#C42A40 -> #8A1828) for contrast over #4C0909
-    out property <color> accent: #C42A40;
-    out property <color> accent-hover: #D9354D;
-    out property <color> accent-pressed: #7A1424;
-    out property <color> accent-grad-start: #C42A40;
-    out property <color> accent-grad-end: #8A1828;
-    out property <color> accent-glow: #C42A4066;
+    // Accent
+    out property <color> accent: is-clean ? clean-accent-resolved : #C42A40;
+    out property <color> accent-hover: is-clean ? clean-accent-resolved : #D9354D;
+    out property <color> accent-pressed: is-clean ? clean-accent-resolved : #7A1424;
+    out property <color> accent-grad-start: is-clean ? clean-accent-resolved : #C42A40;
+    out property <color> accent-grad-end: is-clean ? clean-accent-resolved : #8A1828;
+    out property <color> accent-glow: is-clean ? transparent : #C42A4066;
     out property <color> accent-text: #FFFFFF;
-    out property <color> semantic-ok: is-dark ? #34D399 : #15803D;
-    out property <color> semantic-warn: is-dark ? #FBBF24 : #B45309;
-    out property <color> semantic-err: is-dark ? #F87171 : #B91C1C;
-    out property <color> track-bg: is-dark ? #FFFFFF26 : #0000001C;
+    out property <color> semantic-ok: (is-clean ? clean-dark : is-dark) ? #34D399 : #15803D;
+    out property <color> semantic-warn: (is-clean ? clean-dark : is-dark) ? #FBBF24 : #B45309;
+    out property <color> semantic-err: (is-clean ? clean-dark : is-dark) ? #F87171 : #B91C1C;
+    out property <color> track-bg: (is-clean ? clean-dark : is-dark) ? #FFFFFF26 : #0000001C;
 
     // Typography Scale
-    out property <length> font-display: 32px;
-    out property <length> font-h1: 22px;
-    out property <length> font-h2: 18px;
-    out property <length> font-body: 13px;
-    out property <length> font-caption: 12px;
-    out property <length> font-micro: 10px;
+    out property <length> font-display: 28px * font-mult;
+    out property <length> font-h1: 20px * font-mult;
+    out property <length> font-h2: 16px * font-mult;
+    out property <length> font-body: 13px * font-mult;
+    out property <length> font-caption: 12px * font-mult;
+    out property <length> font-micro: 10px * font-mult;
 
     // Strict Spacing Scale (4 / 8 / 12 / 16 / 24 / 32)
     out property <length> space-1: 4px;

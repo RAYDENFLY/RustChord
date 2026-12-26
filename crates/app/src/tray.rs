@@ -31,6 +31,7 @@ const CMD_PREV: usize = 1003;
 const CMD_OPEN_MAIN: usize = 1004;
 const CMD_OPEN_MINI: usize = 1005;
 const CMD_TOGGLE_BG: usize = 1006;
+const CMD_TOGGLE_STYLE: usize = 1007;
 const CMD_QUIT: usize = 1008;
 
 const HK_PLAY_PAUSE: i32 = 1;
@@ -47,6 +48,7 @@ pub enum TrayCommand {
     OpenMini,
     ToggleMini,
     ToggleBackgroundMode,
+    ToggleUiStyle,
     Quit,
 }
 
@@ -56,6 +58,7 @@ pub struct TrayStateSnapshot {
     pub track_label: String,
     pub is_playing: bool,
     pub background_mode: bool,
+    pub is_clean_style: bool,
     pub hotkeys_enabled: bool,
 }
 
@@ -276,6 +279,17 @@ fn show_context_menu(hwnd: HWND, shared: &Arc<Mutex<SharedTrayState>>) {
             CMD_TOGGLE_BG,
             windows::core::PCWSTR(bg_lbl.as_ptr()),
         );
+        let style_lbl = to_wide_null(if snap.is_clean_style {
+            "Gaya UI: Clean (klik untuk Glass)"
+        } else {
+            "Gaya UI: Glass (klik untuk Clean)"
+        });
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING,
+            CMD_TOGGLE_STYLE,
+            windows::core::PCWSTR(style_lbl.as_ptr()),
+        );
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         let quit_lbl = to_wide_null("Keluar");
         let _ = AppendMenuW(
@@ -306,6 +320,7 @@ fn show_context_menu(hwnd: HWND, shared: &Arc<Mutex<SharedTrayState>>) {
             CMD_OPEN_MAIN => Some(TrayCommand::OpenMain),
             CMD_OPEN_MINI => Some(TrayCommand::OpenMini),
             CMD_TOGGLE_BG => Some(TrayCommand::ToggleBackgroundMode),
+            CMD_TOGGLE_STYLE => Some(TrayCommand::ToggleUiStyle),
             CMD_QUIT => Some(TrayCommand::Quit),
             _ => None,
         };

@@ -3,8 +3,8 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Win32::System::Registry::{
-    HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey, RegCreateKeyExW,
-    RegDeleteValueW, RegSetValueExW,
+    HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_DWORD,
+    RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegGetValueW, RegSetValueExW,
 };
 use windows::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentThread, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
@@ -104,4 +104,25 @@ pub fn apply_integrated_gpu_preference(enable: bool) {
         exe = %exe_str,
         "Updated Windows UserGpuPreferences"
     );
+}
+
+/// Returns `true` when Windows AppsUseLightTheme == 0 (dark mode) or key is absent.
+pub fn is_windows_system_dark() -> bool {
+    let mut val: u32 = 0;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            w!("AppsUseLightTheme"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&mut val as *mut u32).cast::<c_void>()),
+            Some(&mut size),
+        )
+    };
+    if status.is_ok() && KEY_READ.0 != 0 {
+        return val == 0;
+    }
+    true
 }

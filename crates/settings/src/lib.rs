@@ -298,6 +298,16 @@ pub struct UiPreferences {
     pub active_panel: SidePanelKind,
     pub compact_sidebar: bool,
     pub last_search_query: String,
+    /// `"glass"` (Klasik, default) or `"clean"`.
+    pub ui_style: String,
+    /// `"dark"`, `"light"`, or `"system"` (applies to Clean style).
+    pub clean_theme_mode: String,
+    /// `"burgundy"`, `"crimson"`, `"amber"`, `"emerald"`, `"cobalt"`, `"graphite"`, or `"cover"`.
+    pub clean_accent: String,
+    /// `"comfortable"` or `"compact"`.
+    pub clean_density: String,
+    /// `"small"`, `"normal"`, or `"large"`.
+    pub clean_font_scale: String,
 }
 
 impl Default for UiPreferences {
@@ -306,6 +316,11 @@ impl Default for UiPreferences {
             active_panel: SidePanelKind::None,
             compact_sidebar: false,
             last_search_query: String::new(),
+            ui_style: "glass".to_string(),
+            clean_theme_mode: "dark".to_string(),
+            clean_accent: "burgundy".to_string(),
+            clean_density: "comfortable".to_string(),
+            clean_font_scale: "normal".to_string(),
         }
     }
 }

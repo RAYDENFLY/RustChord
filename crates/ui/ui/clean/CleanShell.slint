@@ -1,0 +1,1433 @@
+import { ThemeTokens, UiStyle } from "../tokens.slint";
+import { VectorIcon, IconPaths } from "../icons.slint";
+import { ArtistLink } from "../components/ArtistLink.slint";
+import { VolumeSlider, ProgressSeekBar } from "../components/VolumeSlider.slint";
+import { ContentArea, SearchResultItem, AddonUiItem, EqUiModel, EqBandUiItem, HomeShelfUiItem, EnhancedUiModel, HistoryUiItem, UserPlaylistUiItem, PlaylistTrackUiItem, DownloadUiItem, ArtistShelfUiItem, ArtistPageUiModel, CollectionPageUiModel } from "../components/ContentViews.slint";
+import { SidePanel, TrackDetailsModel, AudioOutputUiModel, AudioDeviceUiItem, QueueUiItem, AutoplayUiItem, LyricLineUiItem } from "../components/SidePanel.slint";
+
+component CleanNavItem inherits Rectangle {
+    in property <string> label;
+    in property <string> icon-path;
+    in property <bool> active: false;
+    in property <bool> collapsed: false;
+    in property <string> badge-text: "";
+    callback clicked();
+
+    height: ThemeTokens.clean-compact ? 34px : 38px;
+    border-radius: 8px;
+    background: active
+        ? ThemeTokens.bg-active-nav
+        : (ta.has-hover ? ThemeTokens.bg-hover : transparent);
+    animate background { duration: 150ms; easing: ThemeTokens.ease-out; }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    // 3px left accent indicator on active item
+    if root.active: Rectangle {
+        x: 0px;
+        y: (parent.height - self.height) / 2;
+        width: 3px;
+        height: 18px;
+        border-radius: 2px;
+        background: ThemeTokens.accent;
+    }
+
+    HorizontalLayout {
+        padding-left: root.collapsed ? 0px : 12px;
+        padding-right: root.collapsed ? 0px : 10px;
+        spacing: 10px;
+        alignment: root.collapsed ? center : start;
+
+        VerticalLayout {
+            alignment: center;
+            VectorIcon {
+                icon-size: 20px;
+                path-data: root.icon-path;
+                icon-color: root.active ? ThemeTokens.accent : (ta.has-hover ? ThemeTokens.text-primary : ThemeTokens.text-secondary);
+            }
+        }
+
+        if !root.collapsed: Text {
+            horizontal-stretch: 1;
+            text: root.label;
+            font-size: ThemeTokens.font-body;
+            font-weight: root.active ? 600 : 400;
+            color: root.active ? ThemeTokens.text-primary : (ta.has-hover ? ThemeTokens.text-primary : ThemeTokens.text-secondary);
+            overflow: elide;
+            vertical-alignment: center;
+        }
+
+        if !root.collapsed && root.badge-text != "": VerticalLayout {
+            alignment: center;
+            Rectangle {
+                height: 18px;
+                width: btxt.preferred-width + 10px;
+                border-radius: 9px;
+                background: ThemeTokens.bg-interactive;
+                btxt := Text {
+                    width: 100%;
+                    height: 100%;
+                    text: root.badge-text;
+                    font-size: 10px;
+                    font-weight: 600;
+                    color: ThemeTokens.text-secondary;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
+
+component CleanIconBtn inherits Rectangle {
+    in property <string> icon-path;
+    in property <bool> active: false;
+    in property <bool> enabled: true;
+    in property <length> btn-size: 36px;
+    in property <length> icon-sz: 18px;
+    callback clicked();
+
+    width: btn-size;
+    height: btn-size;
+    border-radius: 8px;
+    background: active
+        ? ThemeTokens.bg-active-nav
+        : (enabled && ta.has-hover ? ThemeTokens.bg-hover : transparent);
+    opacity: enabled ? 1.0 : 0.42;
+    animate background { duration: 150ms; easing: ThemeTokens.ease-out; }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    VectorIcon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        icon-size: root.icon-sz;
+        path-data: root.icon-path;
+        icon-color: root.active ? ThemeTokens.accent : (ta.has-hover ? ThemeTokens.text-primary : ThemeTokens.text-secondary);
+    }
+}
+
+export component CleanShell inherits Rectangle {
+    // Shared state bindings from MainWindow
+    in-out property <string> active-route;
+    in-out property <string> page-title;
+    in-out property <bool> can-go-back;
+    in-out property <bool> can-go-forward;
+    in-out property <string> search-query;
+    in property <bool> search-loading;
+    in property <string> search-error;
+    in property <[SearchResultItem]> search-results;
+    in property <[string]> recent-search-queries;
+    in property <[SearchResultItem]> search-played-items;
+    in-out property <bool> sidebar-collapsed: false;
+    in-out property <string> settings-tab: "general";
+    in-out property <string> home-subtab: "home";
+
+    // Playback & Track
+    in property <string> track-title;
+    in property <string> track-subtitle;
+    in property <string> track-artist;
+    in property <string> track-artist-id;
+    in property <[string]> track-artists;
+    in property <string> playback-status: "Siap";
+    in property <bool> is-playing;
+    in property <bool> is-favorite;
+    in property <bool> shuffle-enabled;
+    in property <int> repeat-mode;
+    in property <float> progress;
+    in property <string> elapsed-text;
+    in property <string> duration-text;
+    in property <float> volume;
+    in property <bool> muted;
+    in property <bool> bit-perfect-exclusive;
+    in property <image> track-artwork;
+    in property <bool> has-track-artwork;
+    in property <string> active-panel;
+
+    // Account
+    in property <bool> yt-signed-in;
+    in property <string> yt-account-name;
+    in property <string> yt-account-status;
+    in property <image> yt-account-avatar;
+    in property <bool> has-yt-account-avatar;
+
+    // Collections & Playlists
+    in property <[UserPlaylistUiItem]> user-playlists;
+
+    // ContentArea pass-through properties
+    in property <[SearchResultItem]> home-featured;
+    in property <[SearchResultItem]> home-listen-again;
+    in property <[SearchResultItem]> home-for-you;
+    in property <[SearchResultItem]> home-hits;
+    in property <[SearchResultItem]> home-similar;
+    in property <string> home-similar-title: "Mirip & Berikutnya";
+    in property <[SearchResultItem]> home-liked;
+    in property <[SearchResultItem]> home-recents;
+    in property <[HomeShelfUiItem]> home-shelves;
+    in property <bool> home-loading;
+    in property <string> home-error;
+    in property <bool> home-has-more;
+    in property <bool> home-continuation-loading;
+    in property <string> home-greeting-name: "Pendengar RustCord";
+    in property <string> home-time-greeting;
+    in property <image> home-hero-artwork;
+    in property <bool> has-home-hero-artwork: false;
+    in property <float> page-motion: 1.0;
+    in property <float> page-stagger-ms: 500.0;
+    in property <float> search-motion: 1.0;
+    in property <float> search-stagger-ms: 500.0;
+
+    in-out property <string> addon-url-input: "";
+    in property <string> addon-status-message: "";
+    in property <bool> addon-busy: false;
+    in property <[AddonUiItem]> addons;
+    in property <bool> yt-enabled;
+    in property <string> yt-health: "Siap";
+    in property <string> yt-last-connected: "Belum dikueri";
+    in property <string> yt-proxy-mode: "Inherit";
+    in property <string> yt-account-email: "";
+    in property <bool> global-proxy-enabled: false;
+    in-out property <string> global-proxy-protocol: "http";
+    in-out property <string> global-proxy-host: "";
+    in-out property <string> global-proxy-port: "";
+
+    in property <EqUiModel> eq;
+    in property <[EqBandUiItem]> eq-bands;
+    in property <EnhancedUiModel> enhanced;
+    in property <[string]> custom-eq-presets;
+
+    in property <bool> lyrics-lrclib-enabled: true;
+    in property <bool> lyrics-yt-enabled: true;
+    in property <bool> lyrics-ovh-enabled: true;
+    in property <bool> lyrics-local-enabled: true;
+    in property <bool> lyrics-prefer-synced: true;
+    in property <string> lyrics-priority-text: "LRCLIB -> YouTube Music -> Lyrics.ovh -> Lokal";
+    in property <bool> discord-rpc-enabled: true;
+    in property <bool> discord-show-cover: true;
+    in property <bool> discord-hide-when-paused: false;
+    in property <string> discord-status-display: "track";
+    in property <string> discord-status-text: "Menunggu Discord desktop";
+    in property <string> discord-diagnostics-text: "";
+    in-out property <string> discord-app-id: "";
+    in property <string> update-status-text: "Siap";
+    in property <bool> update-auto-check: true;
+    in property <bool> update-accept-beta: false;
+    in property <string> update-skipped-version: "";
+    in property <bool> update-checking: false;
+    in property <bool> close-main-on-mini: true;
+    in property <bool> start-in-background: false;
+    in property <string> close-action: "ask";
+    in property <bool> tray-notifications: false;
+    in property <bool> hotkeys-enabled: false;
+    in property <bool> light-mode: false;
+    in property <bool> prefer-integrated-gpu: true;
+    in property <string> audio-priority: "normal";
+    in property <string> settings-path: "%APPDATA%\\RustCord\\settings.toml";
+    in property <bool> power-saver-mode: false;
+    in property <bool> reduced-motion-enabled: false;
+    in property <bool> auto-power-saver-on-battery: true;
+    in property <string> renderer-backend: "auto";
+    in property <string> memory-diagnostics-text: "";
+
+    in property <[HistoryUiItem]> history-items;
+    in property <int> selected-playlist-id: 0;
+    in property <string> selected-playlist-name: "";
+    in property <string> selected-playlist-desc: "";
+    in property <string> selected-playlist-duration: "0 mnt";
+    in property <bool> selected-playlist-is-system: false;
+    in property <[PlaylistTrackUiItem]> selected-playlist-tracks;
+    in property <[DownloadUiItem]> download-items;
+    in property <string> download-dir: "";
+    in property <bool> prefer-offline-playback: true;
+    in property <ArtistPageUiModel> artist-page;
+    in property <CollectionPageUiModel> collection-page;
+
+    // SidePanel pass-through properties
+    in property <[QueueUiItem]> queue-items;
+    in property <[AutoplayUiItem]> autoplay-items;
+    in property <string> autoplay-seed-title: "";
+    in property <bool> autoplay-enabled: true;
+    in property <bool> autoplay-loading: false;
+    in property <string> autoplay-error: "";
+    in property <[LyricLineUiItem]> lyrics-lines;
+    in property <int> active-lyric-index: -1;
+    in property <bool> lyrics-synced: false;
+    in property <bool> lyrics-instrumental: false;
+    in property <string> lyrics-source-name: "";
+    in property <string> lyrics-status: "Lirik tidak tersedia untuk lagu ini.";
+    in property <float> lyrics-font-size: 22.0;
+    in property <TrackDetailsModel> track-details;
+    in property <AudioOutputUiModel> audio-output;
+    in property <[AudioDeviceUiItem]> audio-devices;
+
+    // Callbacks
+    callback navigate(string);
+    callback go-back();
+    callback go-forward();
+    callback search-changed(string);
+    callback select-search-result(int);
+    callback play-home-track(string);
+    callback toggle-play();
+    callback previous-track();
+    callback next-track();
+    callback seek-requested(float);
+    callback volume-changed(float);
+    callback toggle-mute();
+    callback toggle-favorite();
+    callback toggle-shuffle();
+    callback cycle-repeat();
+    callback toggle-panel(string);
+    callback close-panel();
+    callback toggle-fullscreen();
+    callback open-mini-player();
+    callback artist-clicked(string, string);
+    callback toggle-ui-style();
+    callback set-ui-style(string);
+    callback set-clean-theme-mode(string);
+    callback set-clean-accent(string);
+    callback set-clean-density(string);
+    callback set-clean-font-scale(string);
+
+    // ContentArea & SidePanel forwarded callbacks
+    callback download-track(string);
+    callback download-playlist-all(int);
+    callback pause-download(string);
+    callback resume-download(string);
+    callback cancel-download(string);
+    callback remove-download(string, bool);
+    callback play-download(string);
+    callback browse-download-dir();
+    callback open-download-dir();
+    callback toggle-prefer-offline();
+    callback open-collection(string, string, string);
+    callback play-artist-top(bool);
+    callback toggle-follow-artist();
+    callback play-collection(bool);
+    callback download-collection-all();
+    callback copy-discord-log();
+    callback check-for-updates();
+    callback toggle-update-auto-check();
+    callback toggle-update-accept-beta();
+    callback reset-skipped-update();
+    callback toggle-close-main-on-mini();
+    callback toggle-start-in-background();
+    callback cycle-close-action();
+    callback toggle-tray-notifications();
+    callback toggle-hotkeys-enabled();
+    callback toggle-light-mode();
+    callback toggle-prefer-integrated-gpu();
+    callback cycle-audio-priority();
+    callback delete-search-history-item(string);
+    callback clear-search-history();
+    callback play-search-played-item(int);
+    callback toggle-discord-rpc();
+    callback toggle-discord-show-cover();
+    callback toggle-discord-hide-when-paused();
+    callback set-discord-status-display(string);
+    callback reconnect-discord();
+    callback save-discord-app-id(string);
+    callback open-log-folder();
+    callback toggle-track-like(string);
+    callback filter-playlist(string, string);
+    callback play-history-item(int);
+    callback play-all-history();
+    callback delete-history-item(int);
+    callback clear-all-history();
+    callback open-user-playlist(int);
+    callback create-user-playlist(string, string);
+    callback rename-user-playlist(int, string);
+    callback delete-user-playlist(int);
+    callback play-user-playlist(int, bool);
+    callback play-user-playlist-track(int, int);
+    callback remove-user-playlist-track(int, int);
+    callback move-user-playlist-track(int, int, int);
+    callback open-add-to-playlist(string);
+    callback queue-add-track(string);
+    callback queue-play-next-track(string);
+    callback export-liked-json();
+    callback retry-home-feed();
+    callback load-more-home();
+    callback trigger-page-transition();
+    callback toggle-theme();
+    callback toggle-bit-perfect();
+    callback copy-settings-path();
+    callback toggle-autoplay();
+    callback toggle-lyrics-source(string);
+    callback move-lyrics-source(string, int);
+    callback toggle-lyrics-prefer-synced();
+    callback clear-lyrics-cache();
+    callback toggle-yt-enabled();
+    callback cycle-yt-proxy-mode();
+    callback connect-yt-account();
+    callback switch-yt-channel();
+    callback validate-yt-account();
+    callback disconnect-yt-account();
+    callback add-addon(string);
+    callback toggle-addon-enabled(int);
+    callback move-addon(int, int);
+    callback test-addon(int);
+    callback cycle-addon-quality(int);
+    callback remove-addon(int);
+    callback toggle-global-proxy();
+    callback cycle-global-proxy-protocol();
+    callback save-global-proxy(string, string);
+    callback toggle-eq-enabled();
+    callback toggle-eq-mode();
+    callback cycle-eq-preset();
+    callback select-eq-preset(string);
+    callback convert-eq-to-parametric();
+    callback toggle-auto-eq-genre();
+    callback toggle-enhanced();
+    callback set-enhanced-intensity(float);
+    callback set-enhanced-style(string);
+    callback toggle-enhanced-effect(string);
+    callback cycle-enhanced-crossfeed();
+    callback pick-autoeq-file();
+    callback save-custom-eq-preset(string);
+    callback rename-custom-eq-preset(string);
+    callback duplicate-custom-eq-preset(string);
+    callback delete-custom-eq-preset(string);
+    callback export-eq-json();
+    callback import-eq-json(string);
+    callback toggle-ab-compare();
+    callback reset-eq();
+    callback toggle-auto-preamp();
+    callback set-preamp-db(float);
+    callback toggle-band-enabled(int);
+    callback cycle-band-filter(int);
+    callback update-band(int, float, float, float);
+    callback switch-to-enhanced();
+    callback toggle-loudness();
+    callback toggle-limiter();
+    callback toggle-crossfade();
+    callback import-autoeq(string);
+    callback toggle-power-saver();
+    callback toggle-reduced-motion();
+    callback toggle-auto-power-saver-battery();
+    callback cycle-renderer-backend();
+    callback refresh-memory-diagnostics();
+    callback trim-memory-now();
+    callback set-lyrics-font-size(float);
+    callback refresh-audio-devices();
+    callback select-audio-device(string);
+    callback select-queue-item(int);
+    callback remove-manual-queue-item(int);
+    callback move-manual-queue-item(int, int);
+    callback play-autoplay-item(int);
+    callback autoplay-play-next(int);
+    callback autoplay-add-to-queue(int);
+    callback remove-autoplay-item(int);
+    callback refresh-autoplay();
+    callback seek-lyric(float);
+    callback refresh-lyrics(string, string);
+
+    property <bool> is-narrow: root.width < 1100px;
+    property <bool> eff-collapsed: root.sidebar-collapsed || root.is-narrow;
+    property <length> sb-width: root.eff-collapsed ? 72px : 232px;
+    property <bool> session-expired: !root.yt-signed-in && root.yt-account-status == "Perlu Hubungkan Ulang";
+
+    background: ThemeTokens.bg-window;
+
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+
+        // Main Workspace (Sidebar + Content + Pushing Right Panel)
+        HorizontalLayout {
+            vertical-stretch: 1;
+
+            // Left Clean Sidebar (232px -> 72px collapsed)
+            Rectangle {
+                width: root.sb-width;
+                background: ThemeTokens.bg-sidebar;
+                animate width { duration: 150ms; easing: ThemeTokens.ease-out; }
+
+                // Right hairline separator
+                Rectangle {
+                    x: parent.width - 1px;
+                    y: 0px;
+                    width: 1px;
+                    height: parent.height;
+                    background: ThemeTokens.border-subtle;
+                }
+
+                VerticalLayout {
+                    padding-top: 12px;
+                    padding-bottom: 12px;
+                    padding-left: root.eff-collapsed ? 10px : 12px;
+                    padding-right: root.eff-collapsed ? 10px : 12px;
+                    spacing: 10px;
+
+                    // Sidebar top: Brand + Collapse toggle
+                    HorizontalLayout {
+                        height: 36px;
+                        spacing: 8px;
+                        if !root.eff-collapsed: Text {
+                            horizontal-stretch: 1;
+                            text: "RustCord";
+                            font-size: 16px;
+                            font-weight: 700;
+                            color: ThemeTokens.text-primary;
+                            vertical-alignment: center;
+                        }
+                        CleanIconBtn {
+                            icon-path: IconPaths.sidebar-toggle;
+                            btn-size: 36px;
+                            icon-sz: 18px;
+                            clicked => { root.sidebar-collapsed = !root.sidebar-collapsed; }
+                        }
+                    }
+
+                    // Compact Search trigger (Ctrl+F)
+                    if !root.eff-collapsed: Rectangle {
+                        height: 36px;
+                        border-radius: 8px;
+                        background: ThemeTokens.bg-input;
+                        border-width: 1px;
+                        border-color: sb-srch-ta.has-hover ? ThemeTokens.border-strong : ThemeTokens.border-subtle;
+                        sb-srch-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.navigate("search"); }
+                        }
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 8px;
+                            VerticalLayout {
+                                alignment: center;
+                                VectorIcon { icon-size: 15px; path-data: IconPaths.search; icon-color: ThemeTokens.text-tertiary; }
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: root.search-query != "" ? root.search-query : "Cari lagu, artis...";
+                                font-size: 12px;
+                                color: root.search-query != "" ? ThemeTokens.text-primary : ThemeTokens.text-tertiary;
+                                overflow: elide;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    // Group: Menu
+                    if !root.eff-collapsed: Text {
+                        text: "Menu";
+                        font-size: 11px;
+                        font-weight: 600;
+                        color: ThemeTokens.text-tertiary;
+                    }
+                    VerticalLayout {
+                        spacing: 2px;
+                        CleanNavItem {
+                            label: "Beranda";
+                            icon-path: IconPaths.home;
+                            active: root.active-route == "listen-now";
+                            collapsed: root.eff-collapsed;
+                            clicked => { root.navigate("listen-now"); }
+                        }
+                        CleanNavItem {
+                            label: "Jelajah";
+                            icon-path: IconPaths.browse;
+                            active: root.active-route == "browse";
+                            collapsed: root.eff-collapsed;
+                            clicked => { root.navigate("browse"); }
+                        }
+                        CleanNavItem {
+                            label: "Pencarian";
+                            icon-path: IconPaths.search;
+                            active: root.active-route == "search";
+                            collapsed: root.eff-collapsed;
+                            clicked => { root.navigate("search"); }
+                        }
+                    }
+
+                    // Group: Perpustakaan
+                    if !root.eff-collapsed: Text {
+                        text: "Perpustakaan";
+                        font-size: 11px;
+                        font-weight: 600;
+                        color: ThemeTokens.text-tertiary;
+                    }
+                    VerticalLayout {
+                        spacing: 2px;
+                        CleanNavItem {
+                            label: "Lagu yang Disukai";
+                            icon-path: IconPaths.heart-outline;
+                            active: root.active-route == "playlists" && root.selected-playlist-id == 0;
+                            collapsed: root.eff-collapsed;
+                            clicked => {
+                                root.navigate("playlists");
+                                root.open-user-playlist(0);
+                            }
+                        }
+                        CleanNavItem {
+                            label: "Riwayat";
+                            icon-path: IconPaths.clock;
+                            active: root.active-route == "recently-added";
+                            collapsed: root.eff-collapsed;
+                            clicked => { root.navigate("recently-added"); }
+                        }
+                        CleanNavItem {
+                            label: "Unduhan";
+                            icon-path: IconPaths.downloads;
+                            active: root.active-route == "songs";
+                            collapsed: root.eff-collapsed;
+                            clicked => { root.navigate("songs"); }
+                        }
+                        CleanNavItem {
+                            label: "Musik Lokal";
+                            icon-path: IconPaths.songs;
+                            active: root.active-route == "local";
+                            collapsed: root.eff-collapsed;
+                            clicked => { root.navigate("local"); }
+                        }
+                        CleanNavItem {
+                            label: "Playlist";
+                            icon-path: IconPaths.playlists;
+                            active: root.active-route == "playlists" && root.selected-playlist-id != 0;
+                            collapsed: root.eff-collapsed;
+                            clicked => { root.navigate("playlists"); }
+                        }
+                    }
+
+                    // Scrollable User Playlists + "+ Playlist baru"
+                    if !root.eff-collapsed: Flickable {
+                        vertical-stretch: 1;
+                        content-height: pl-col.preferred-height;
+                        pl-col := VerticalLayout {
+                            spacing: 2px;
+                            for pl[pidx] in root.user-playlists: Rectangle {
+                                height: 32px;
+                                border-radius: 8px;
+                                background: pl-ta.has-hover ? ThemeTokens.bg-hover : transparent;
+                                pl-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.navigate("playlists");
+                                        root.open-user-playlist(pl.id);
+                                    }
+                                }
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 10px;
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: pl.name;
+                                        font-size: 12px;
+                                        color: ThemeTokens.text-secondary;
+                                        overflow: elide;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                height: 34px;
+                                border-radius: 8px;
+                                background: newpl-ta.has-hover ? ThemeTokens.bg-hover : transparent;
+                                newpl-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.navigate("playlists"); }
+                                }
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    spacing: 8px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        VectorIcon { icon-size: 15px; path-data: IconPaths.plus; icon-color: ThemeTokens.accent; }
+                                    }
+                                    Text {
+                                        text: "Playlist baru";
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        color: ThemeTokens.accent;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if root.eff-collapsed: Rectangle { vertical-stretch: 1; }
+
+                    // Bottom Account & Settings row
+                    Rectangle {
+                        height: 44px;
+                        border-radius: 8px;
+                        background: root.active-route == "settings"
+                            ? ThemeTokens.bg-active-nav
+                            : (acc-sb-ta.has-hover ? ThemeTokens.bg-hover : transparent);
+                        acc-sb-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.search-query = "";
+                                root.navigate("settings");
+                            }
+                        }
+                        HorizontalLayout {
+                            padding-left: root.eff-collapsed ? 0px : 8px;
+                            padding-right: root.eff-collapsed ? 0px : 8px;
+                            spacing: 10px;
+                            alignment: root.eff-collapsed ? center : start;
+
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 28px;
+                                    height: 28px;
+                                    border-radius: 14px;
+                                    clip: true;
+                                    background: ThemeTokens.bg-elevated;
+                                    if root.has-yt-account-avatar: Image { width: 100%; height: 100%; source: root.yt-account-avatar; image-fit: cover; }
+                                    if !root.has-yt-account-avatar: VectorIcon { x: 6px; y: 6px; icon-size: 16px; path-data: IconPaths.artists; icon-color: ThemeTokens.text-secondary; }
+                                }
+                            }
+                            if !root.eff-collapsed: VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 1px;
+                                Text {
+                                    text: root.yt-signed-in && root.yt-account-name != "" ? root.yt-account-name : "Pengaturan";
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    color: ThemeTokens.text-primary;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: root.session-expired ? "Sesi berakhir" : "Pengaturan & Akun";
+                                    font-size: 11px;
+                                    color: root.session-expired ? ThemeTokens.semantic-warn : ThemeTokens.text-tertiary;
+                                    overflow: elide;
+                                }
+                            }
+                            if !root.eff-collapsed: VerticalLayout {
+                                alignment: center;
+                                VectorIcon { icon-size: 16px; path-data: IconPaths.settings; icon-color: ThemeTokens.text-secondary; }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Center Content Column (56px sticky header + ContentArea)
+            VerticalLayout {
+                horizontal-stretch: 1;
+
+                // 56px Sticky Header
+                Rectangle {
+                    height: 56px;
+                    background: ThemeTokens.bg-window;
+
+                    Rectangle {
+                        x: 0px;
+                        y: parent.height - 1px;
+                        width: parent.width;
+                        height: 1px;
+                        background: ThemeTokens.border-subtle;
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 24px;
+                        padding-right: 24px;
+                        spacing: 12px;
+
+                        VerticalLayout {
+                            alignment: center;
+                            HorizontalLayout {
+                                spacing: 4px;
+                                CleanIconBtn {
+                                    icon-path: IconPaths.chevron-left;
+                                    enabled: root.can-go-back;
+                                    clicked => { root.go-back(); }
+                                }
+                                CleanIconBtn {
+                                    icon-path: IconPaths.chevron-right;
+                                    enabled: root.can-go-forward;
+                                    clicked => { root.go-forward(); }
+                                }
+                            }
+                        }
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: root.page-title;
+                            font-size: 16px;
+                            font-weight: 600;
+                            color: ThemeTokens.text-primary;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        // Quick Style Toggle (Clean <-> Glass)
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                height: 34px;
+                                width: st-row.preferred-width + 20px;
+                                border-radius: 8px;
+                                background: st-ta.has-hover ? ThemeTokens.bg-elevated : ThemeTokens.bg-input;
+                                border-width: 1px;
+                                border-color: ThemeTokens.border-subtle;
+                                st-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.toggle-ui-style(); }
+                                }
+                                st-row := HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    spacing: 6px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        VectorIcon { icon-size: 15px; path-data: IconPaths.palette; icon-color: ThemeTokens.accent; }
+                                    }
+                                    Text {
+                                        text: "Gaya: Clean";
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        color: ThemeTokens.text-primary;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            CleanIconBtn {
+                                icon-path: IconPaths.settings;
+                                active: root.active-route == "settings";
+                                clicked => {
+                                    root.search-query = "";
+                                    if (root.active-route == "settings") {
+                                        root.navigate("listen-now");
+                                    } else {
+                                        root.navigate("settings");
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Main Content Body (max-width 1400px, left-aligned)
+                Rectangle {
+                    vertical-stretch: 1;
+                    background: ThemeTokens.bg-window;
+                    clip: true;
+
+                    clean-content-area := ContentArea {
+                        x: 0px;
+                        y: 0px;
+                        width: min(parent.width, 1400px);
+                        height: parent.height;
+                        active-route: root.active-route;
+                        search-query <=> root.search-query;
+                        search-loading: root.search-loading;
+                        search-error: root.search-error;
+                        search-results: root.search-results;
+                        recent-search-queries: root.recent-search-queries;
+                        search-played-items: root.search-played-items;
+
+                        home-greeting-name: root.home-greeting-name;
+                        home-time-greeting: root.home-time-greeting;
+                        home-hero-artwork: root.home-hero-artwork;
+                        has-home-hero-artwork: root.has-home-hero-artwork;
+                        home-featured: root.home-featured;
+                        home-listen-again: root.home-listen-again;
+                        home-for-you: root.home-for-you;
+                        home-hits: root.home-hits;
+                        home-similar: root.home-similar;
+                        home-similar-title: root.home-similar-title;
+                        home-liked: root.home-liked;
+                        home-recents: root.home-recents;
+                        home-shelves: root.home-shelves;
+                        home-loading: root.home-loading;
+                        home-error: root.home-error;
+                        home-has-more: root.home-has-more;
+                        home-continuation-loading: root.home-continuation-loading;
+                        page-motion: root.page-motion;
+                        page-stagger-ms: root.page-stagger-ms;
+                        search-motion: root.search-motion;
+                        search-stagger-ms: root.search-stagger-ms;
+                        playing-track-title: root.track-title;
+                        is-playing: root.is-playing;
+
+                        addon-url-input <=> root.addon-url-input;
+                        addon-status-message: root.addon-status-message;
+                        addon-busy: root.addon-busy;
+                        addons: root.addons;
+                        yt-enabled: root.yt-enabled;
+                        yt-health: root.yt-health;
+                        yt-last-connected: root.yt-last-connected;
+                        yt-proxy-mode: root.yt-proxy-mode;
+                        yt-signed-in: root.yt-signed-in;
+                        yt-account-name: root.yt-account-name;
+                        yt-account-email: root.yt-account-email;
+                        yt-account-status: root.yt-account-status;
+                        yt-account-avatar: root.yt-account-avatar;
+                        has-yt-account-avatar: root.has-yt-account-avatar;
+                        global-proxy-enabled: root.global-proxy-enabled;
+                        global-proxy-protocol <=> root.global-proxy-protocol;
+                        global-proxy-host <=> root.global-proxy-host;
+                        global-proxy-port <=> root.global-proxy-port;
+
+                        eq: root.eq;
+                        eq-bands: root.eq-bands;
+                        enhanced: root.enhanced;
+                        custom-eq-presets: root.custom-eq-presets;
+
+                        lyrics-lrclib-enabled: root.lyrics-lrclib-enabled;
+                        lyrics-yt-enabled: root.lyrics-yt-enabled;
+                        lyrics-ovh-enabled: root.lyrics-ovh-enabled;
+                        lyrics-local-enabled: root.lyrics-local-enabled;
+                        lyrics-prefer-synced: root.lyrics-prefer-synced;
+                        lyrics-priority-text: root.lyrics-priority-text;
+                        autoplay-enabled: root.autoplay-enabled;
+
+                        discord-rpc-enabled: root.discord-rpc-enabled;
+                        discord-show-cover: root.discord-show-cover;
+                        discord-hide-when-paused: root.discord-hide-when-paused;
+                        discord-status-display: root.discord-status-display;
+                        discord-status-text: root.discord-status-text;
+                        discord-diagnostics-text: root.discord-diagnostics-text;
+                        discord-app-id <=> root.discord-app-id;
+                        update-status-text: root.update-status-text;
+                        update-auto-check: root.update-auto-check;
+                        update-accept-beta: root.update-accept-beta;
+                        update-skipped-version: root.update-skipped-version;
+                        update-checking: root.update-checking;
+                        close-main-on-mini: root.close-main-on-mini;
+                        start-in-background: root.start-in-background;
+                        close-action: root.close-action;
+                        tray-notifications: root.tray-notifications;
+                        hotkeys-enabled: root.hotkeys-enabled;
+                        light-mode: root.light-mode;
+                        prefer-integrated-gpu: root.prefer-integrated-gpu;
+                        audio-priority: root.audio-priority;
+                        settings-path: root.settings-path;
+                        bit-perfect-exclusive: root.bit-perfect-exclusive;
+                        power-saver-mode: root.power-saver-mode;
+                        reduced-motion-enabled: root.reduced-motion-enabled;
+                        auto-power-saver-on-battery: root.auto-power-saver-on-battery;
+                        renderer-backend: root.renderer-backend;
+                        memory-diagnostics-text: root.memory-diagnostics-text;
+                        audio-device-label: root.audio-output.device-name;
+                        audio-format-label: root.audio-output.sample-rate + " · " + root.audio-output.sample-format;
+
+                        history-items: root.history-items;
+                        user-playlists: root.user-playlists;
+                        selected-playlist-id: root.selected-playlist-id;
+                        selected-playlist-name: root.selected-playlist-name;
+                        selected-playlist-desc: root.selected-playlist-desc;
+                        selected-playlist-duration: root.selected-playlist-duration;
+                        selected-playlist-is-system: root.selected-playlist-is-system;
+                        selected-playlist-tracks: root.selected-playlist-tracks;
+                        download-items: root.download-items;
+                        download-dir: root.download-dir;
+                        prefer-offline-playback: root.prefer-offline-playback;
+                        artist-page: root.artist-page;
+                        collection-page: root.collection-page;
+                        settings-tab <=> root.settings-tab;
+                        home-subtab <=> root.home-subtab;
+
+                        navigate(r) => { root.navigate(r); }
+                        search-changed(q) => { root.search-changed(q); }
+                        focus-search => { root.navigate("search"); }
+                        select-search-result(idx) => { root.select-search-result(idx); }
+                        play-home-track(key) => { root.play-home-track(key); }
+                        open-settings => {
+                            root.search-query = "";
+                            root.navigate("settings");
+                        }
+                        go-home => {
+                            root.search-query = "";
+                            root.home-subtab = "home";
+                            root.navigate("listen-now");
+                        }
+                        open-panel(p) => { root.toggle-panel(p); }
+                        open-mini-player => { root.open-mini-player(); }
+                        artist-clicked(n, id) => { root.artist-clicked(n, id); }
+                        open-collection(bid, t, k) => { root.open-collection(bid, t, k); }
+                        play-artist-top(s) => { root.play-artist-top(s); }
+                        toggle-follow-artist => { root.toggle-follow-artist(); }
+                        play-collection(s) => { root.play-collection(s); }
+                        download-collection-all => { root.download-collection-all(); }
+                        retry-home-feed => { root.retry-home-feed(); }
+                        load-more-home => { root.load-more-home(); }
+                        trigger-page-transition => { root.trigger-page-transition(); }
+                        toggle-yt-enabled => { root.toggle-yt-enabled(); }
+                        cycle-yt-proxy-mode => { root.cycle-yt-proxy-mode(); }
+                        connect-yt-account => { root.connect-yt-account(); }
+                        switch-yt-channel => { root.switch-yt-channel(); }
+                        validate-yt-account => { root.validate-yt-account(); }
+                        disconnect-yt-account => { root.disconnect-yt-account(); }
+                        add-addon(u) => { root.add-addon(u); }
+                        toggle-addon-enabled(idx) => { root.toggle-addon-enabled(idx); }
+                        move-addon(idx, d) => { root.move-addon(idx, d); }
+                        test-addon(idx) => { root.test-addon(idx); }
+                        cycle-addon-quality(idx) => { root.cycle-addon-quality(idx); }
+                        remove-addon(idx) => { root.remove-addon(idx); }
+                        toggle-global-proxy => { root.toggle-global-proxy(); }
+                        cycle-global-proxy-protocol => { root.cycle-global-proxy-protocol(); }
+                        save-global-proxy(h, p) => { root.save-global-proxy(h, p); }
+                        toggle-theme => { root.toggle-theme(); }
+                        toggle-bit-perfect => { root.toggle-bit-perfect(); }
+                        toggle-favorite => { root.toggle-favorite(); }
+                        toggle-shuffle => { root.toggle-shuffle(); }
+                        toggle-autoplay => { root.toggle-autoplay(); }
+                        toggle-power-saver => { root.toggle-power-saver(); }
+                        toggle-reduced-motion => { root.toggle-reduced-motion(); }
+                        toggle-auto-power-saver-battery => { root.toggle-auto-power-saver-battery(); }
+                        cycle-renderer-backend => { root.cycle-renderer-backend(); }
+                        toggle-close-main-on-mini => { root.toggle-close-main-on-mini(); }
+                        toggle-start-in-background => { root.toggle-start-in-background(); }
+                        cycle-close-action => { root.cycle-close-action(); }
+                        toggle-tray-notifications => { root.toggle-tray-notifications(); }
+                        toggle-hotkeys-enabled => { root.toggle-hotkeys-enabled(); }
+                        toggle-light-mode => { root.toggle-light-mode(); }
+                        toggle-prefer-integrated-gpu => { root.toggle-prefer-integrated-gpu(); }
+                        cycle-audio-priority => { root.cycle-audio-priority(); }
+                        set-ui-style(s) => { root.set-ui-style(s); }
+                        set-clean-theme-mode(m) => { root.set-clean-theme-mode(m); }
+                        set-clean-accent(a) => { root.set-clean-accent(a); }
+                        set-clean-density(d) => { root.set-clean-density(d); }
+                        set-clean-font-scale(f) => { root.set-clean-font-scale(f); }
+                        copy-settings-path => { root.copy-settings-path(); }
+                        open-log-folder => { root.open-log-folder(); }
+                        toggle-eq-enabled => { root.toggle-eq-enabled(); }
+                        toggle-eq-mode => { root.toggle-eq-mode(); }
+                        cycle-eq-preset => { root.cycle-eq-preset(); }
+                        select-eq-preset(name) => { root.select-eq-preset(name); }
+                        convert-eq-to-parametric => { root.convert-eq-to-parametric(); }
+                        toggle-auto-eq-genre => { root.toggle-auto-eq-genre(); }
+                        toggle-enhanced => { root.toggle-enhanced(); }
+                        set-enhanced-intensity(v) => { root.set-enhanced-intensity(v); }
+                        set-enhanced-style(s) => { root.set-enhanced-style(s); }
+                        toggle-enhanced-effect(e) => { root.toggle-enhanced-effect(e); }
+                        cycle-enhanced-crossfeed => { root.cycle-enhanced-crossfeed(); }
+                        toggle-ab-compare => { root.toggle-ab-compare(); }
+                        pick-autoeq-file => { root.pick-autoeq-file(); }
+                        save-custom-eq-preset(n) => { root.save-custom-eq-preset(n); }
+                        rename-custom-eq-preset(n) => { root.rename-custom-eq-preset(n); }
+                        duplicate-custom-eq-preset(n) => { root.duplicate-custom-eq-preset(n); }
+                        delete-custom-eq-preset(n) => { root.delete-custom-eq-preset(n); }
+                        export-eq-json => { root.export-eq-json(); }
+                        import-eq-json(j) => { root.import-eq-json(j); }
+                        reset-eq => { root.reset-eq(); }
+                        toggle-auto-preamp => { root.toggle-auto-preamp(); }
+                        set-preamp-db(db) => { root.set-preamp-db(db); }
+                        toggle-band-enabled(i) => { root.toggle-band-enabled(i); }
+                        cycle-band-filter(i) => { root.cycle-band-filter(i); }
+                        update-band(i, f, g, q) => { root.update-band(i, f, g, q); }
+                        switch-to-enhanced => { root.switch-to-enhanced(); }
+                        toggle-loudness => { root.toggle-loudness(); }
+                        toggle-limiter => { root.toggle-limiter(); }
+                        toggle-crossfade => { root.toggle-crossfade(); }
+                        import-autoeq(t) => { root.import-autoeq(t); }
+                        toggle-lyrics-prefer-synced => { root.toggle-lyrics-prefer-synced(); }
+                        toggle-lyrics-source(s) => { root.toggle-lyrics-source(s); }
+                        move-lyrics-source(s, d) => { root.move-lyrics-source(s, d); }
+                        clear-lyrics-cache => { root.clear-lyrics-cache(); }
+                        toggle-discord-rpc => { root.toggle-discord-rpc(); }
+                        toggle-discord-show-cover => { root.toggle-discord-show-cover(); }
+                        toggle-discord-hide-when-paused => { root.toggle-discord-hide-when-paused(); }
+                        set-discord-status-display(m) => { root.set-discord-status-display(m); }
+                        reconnect-discord => { root.reconnect-discord(); }
+                        save-discord-app-id(id) => { root.save-discord-app-id(id); }
+                        copy-discord-log => { root.copy-discord-log(); }
+                        check-for-updates => { root.check-for-updates(); }
+                        toggle-update-auto-check => { root.toggle-update-auto-check(); }
+                        toggle-update-accept-beta => { root.toggle-update-accept-beta(); }
+                        reset-skipped-update => { root.reset-skipped-update(); }
+                        refresh-memory-diagnostics => { root.refresh-memory-diagnostics(); }
+                        trim-memory-now => { root.trim-memory-now(); }
+                        play-history-item(idx) => { root.play-history-item(idx); }
+                        play-all-history => { root.play-all-history(); }
+                        delete-history-item(id) => { root.delete-history-item(id); }
+                        clear-all-history => { root.clear-all-history(); }
+                        open-user-playlist(id) => { root.open-user-playlist(id); }
+                        create-user-playlist(n, d) => { root.create-user-playlist(n, d); }
+                        rename-user-playlist(id, n) => { root.rename-user-playlist(id, n); }
+                        delete-user-playlist(id) => { root.delete-user-playlist(id); }
+                        play-user-playlist(id, sh) => { root.play-user-playlist(id, sh); }
+                        play-user-playlist-track(pid, pos) => { root.play-user-playlist-track(pid, pos); }
+                        remove-user-playlist-track(pid, pos) => { root.remove-user-playlist-track(pid, pos); }
+                        move-user-playlist-track(pid, f, t) => { root.move-user-playlist-track(pid, f, t); }
+                        open-add-to-playlist(k) => { root.open-add-to-playlist(k); }
+                        toggle-track-like(k) => { root.toggle-track-like(k); }
+                        filter-playlist(q, s) => { root.filter-playlist(q, s); }
+                        queue-add-track(k) => { root.queue-add-track(k); }
+                        queue-play-next-track(k) => { root.queue-play-next-track(k); }
+                        export-liked-json => { root.export-liked-json(); }
+                        download-track(k) => { root.download-track(k); }
+                        download-playlist-all(pid) => { root.download-playlist-all(pid); }
+                        pause-download(k) => { root.pause-download(k); }
+                        resume-download(k) => { root.resume-download(k); }
+                        cancel-download(k) => { root.cancel-download(k); }
+                        remove-download(k, d) => { root.remove-download(k, d); }
+                        play-download(k) => { root.play-download(k); }
+                        browse-download-dir => { root.browse-download-dir(); }
+                        open-download-dir => { root.open-download-dir(); }
+                        toggle-prefer-offline => { root.toggle-prefer-offline(); }
+                        delete-search-history-item(q) => { root.delete-search-history-item(q); }
+                        clear-search-history => { root.clear-search-history(); }
+                        play-search-played-item(i) => { root.play-search-played-item(i); }
+                    }
+                }
+            }
+
+            // Right Pushing Panel (340px) when desktop wide & active-panel != "none"
+            if !root.is-narrow && root.active-panel != "none": Rectangle {
+                width: 340px;
+                background: ThemeTokens.bg-panel;
+
+                Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: 1px;
+                    height: parent.height;
+                    background: ThemeTokens.border-subtle;
+                }
+
+                SidePanel {
+                    width: 100%;
+                    height: 100%;
+                    active-panel: root.active-panel;
+                    track-title: root.track-title;
+                    bit-perfect-exclusive: root.bit-perfect-exclusive;
+                    is-playing: root.is-playing;
+                    volume: root.volume;
+                    playback-status: root.playback-status;
+                    track-details: root.track-details;
+                    audio-output: root.audio-output;
+                    enhanced: root.enhanced;
+                    audio-devices: root.audio-devices;
+                    queue-items: root.queue-items;
+                    autoplay-enabled: root.autoplay-enabled;
+                    autoplay-loading: root.autoplay-loading;
+                    autoplay-error: root.autoplay-error;
+                    autoplay-seed-title: root.autoplay-seed-title;
+                    autoplay-items: root.autoplay-items;
+                    lyrics-lines: root.lyrics-lines;
+                    active-lyric-index: root.active-lyric-index;
+                    lyrics-font-size: root.lyrics-font-size;
+                    lyrics-synced: root.lyrics-synced;
+                    lyrics-instrumental: root.lyrics-instrumental;
+                    lyrics-source-name: root.lyrics-source-name;
+                    lyrics-status: root.lyrics-status;
+
+                    select-panel(p) => { root.toggle-panel(p); }
+                    close-panel => { root.close-panel(); }
+                    toggle-bit-perfect => { root.toggle-bit-perfect(); }
+                    refresh-audio-devices => { root.refresh-audio-devices(); }
+                    select-audio-device(id) => { root.select-audio-device(id); }
+                    select-queue-item(i) => { root.select-queue-item(i); }
+                    remove-manual-queue-item(i) => { root.remove-manual-queue-item(i); }
+                    move-manual-queue-item(i, d) => { root.move-manual-queue-item(i, d); }
+                    play-autoplay-item(i) => { root.play-autoplay-item(i); }
+                    autoplay-play-next(i) => { root.autoplay-play-next(i); }
+                    autoplay-add-to-queue(i) => { root.autoplay-add-to-queue(i); }
+                    remove-autoplay-item(i) => { root.remove-autoplay-item(i); }
+                    refresh-autoplay => { root.refresh-autoplay(); }
+                    toggle-autoplay => { root.toggle-autoplay(); }
+                    reconnect-yt => { root.connect-yt-account(); }
+                    artist-clicked(n, id) => { root.artist-clicked(n, id); }
+                    open-equalizer => {
+                        root.search-query = "";
+                        root.navigate("settings");
+                        root.settings-tab = "equalizer";
+                    }
+                    seek-lyric(s) => { root.seek-lyric(s); }
+                    set-lyrics-font-size(d) => { root.set-lyrics-font-size(d); }
+                    refresh-lyrics(t, a) => { root.refresh-lyrics(t, a); }
+                }
+            }
+        }
+
+        // Full-width Solid Bottom Player Bar (76px, 3-zone grid: 1fr | auto | 1fr)
+        Rectangle {
+            height: 76px;
+            background: ThemeTokens.bg-bar;
+
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: 1px;
+                background: ThemeTokens.border-subtle;
+            }
+
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 16px;
+
+                // Left Zone (1fr): 48px Cover + Title + ArtistLink + Heart
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 12px;
+
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 48px;
+                            height: 48px;
+                            border-radius: 8px;
+                            background: ThemeTokens.bg-artwork;
+                            border-width: 1px;
+                            border-color: ThemeTokens.border-subtle;
+                            clip: true;
+
+                            np-art-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.toggle-fullscreen(); }
+                            }
+                            if root.has-track-artwork: Image { width: 100%; height: 100%; source: root.track-artwork; image-fit: cover; }
+                            if !root.has-track-artwork: VectorIcon { x: 14px; y: 14px; icon-size: 20px; path-data: IconPaths.songs; icon-color: ThemeTokens.text-secondary; }
+                        }
+                    }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        spacing: 2px;
+
+                        Text {
+                            text: root.track-title;
+                            font-size: 13px;
+                            font-weight: 600;
+                            color: ThemeTokens.text-primary;
+                            overflow: elide;
+                        }
+                        if root.track-artist != "": ArtistLink {
+                            artist-text: root.track-artist;
+                            primary-artist-id: root.track-artist-id;
+                            artist-parts: root.track-artists;
+                            font-size: 12px;
+                            text-color: ThemeTokens.text-secondary;
+                            clickable: true;
+                            artist-clicked(n, id) => { root.artist-clicked(n, id); }
+                        }
+                        if root.track-artist == "": Text {
+                            text: root.track-subtitle;
+                            font-size: 12px;
+                            color: ThemeTokens.text-secondary;
+                            overflow: elide;
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        CleanIconBtn {
+                            icon-path: root.is-favorite ? IconPaths.heart-filled : IconPaths.heart-outline;
+                            active: root.is-favorite;
+                            clicked => { root.toggle-favorite(); }
+                        }
+                    }
+                }
+
+                // Center Zone (auto, truly centered): Controls + Seekbar
+                VerticalLayout {
+                    width: clamp(parent.width * 0.40, 320px, 540px);
+                    alignment: center;
+                    spacing: 4px;
+
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 8px;
+
+                        CleanIconBtn {
+                            icon-path: IconPaths.shuffle;
+                            active: root.shuffle-enabled;
+                            btn-size: 32px;
+                            icon-sz: 16px;
+                            clicked => { root.toggle-shuffle(); }
+                        }
+                        CleanIconBtn {
+                            icon-path: IconPaths.previous;
+                            btn-size: 32px;
+                            icon-sz: 18px;
+                            clicked => { root.previous-track(); }
+                        }
+                        Rectangle {
+                            width: 40px;
+                            height: 40px;
+                            border-radius: 20px;
+                            background: ThemeTokens.accent;
+                            cpb-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.toggle-play(); }
+                            }
+                            VectorIcon {
+                                x: 11px;
+                                y: 11px;
+                                icon-size: 18px;
+                                path-data: root.is-playing ? IconPaths.pause : IconPaths.play;
+                                icon-color: #FFFFFF;
+                            }
+                        }
+                        CleanIconBtn {
+                            icon-path: IconPaths.next;
+                            btn-size: 32px;
+                            icon-sz: 18px;
+                            clicked => { root.next-track(); }
+                        }
+                        CleanIconBtn {
+                            icon-path: root.repeat-mode == 2 ? IconPaths.repeat-one : IconPaths.repeat;
+                            active: root.repeat-mode > 0;
+                            btn-size: 32px;
+                            icon-sz: 16px;
+                            clicked => { root.cycle-repeat(); }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: root.elapsed-text;
+                            font-size: 11px;
+                            color: ThemeTokens.text-secondary;
+                            width: 34px;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            ProgressSeekBar {
+                                progress: root.progress;
+                                seek-requested(r) => { root.seek-requested(r); }
+                            }
+                        }
+                        Text {
+                            text: root.duration-text;
+                            font-size: 11px;
+                            color: ThemeTokens.text-secondary;
+                            width: 34px;
+                            horizontal-alignment: left;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                // Right Zone (1fr): Lyrics, Queue, Output/Effects, Mini, Volume (100px)
+                HorizontalLayout {
+                    horizontal-stretch: 1;
+                    alignment: end;
+                    spacing: 4px;
+
+                    VerticalLayout {
+                        alignment: center;
+                        CleanIconBtn {
+                            icon-path: IconPaths.lyrics;
+                            active: root.active-panel == "lyrics";
+                            clicked => { root.toggle-panel("lyrics"); }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        CleanIconBtn {
+                            icon-path: IconPaths.queue;
+                            active: root.active-panel == "queue";
+                            clicked => { root.toggle-panel("queue"); }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        CleanIconBtn {
+                            icon-path: IconPaths.audio-output;
+                            active: root.active-panel == "audio";
+                            clicked => { root.toggle-panel("audio"); }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        CleanIconBtn {
+                            icon-path: IconPaths.mini-window;
+                            clicked => { root.open-mini-player(); }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        VolumeSlider {
+                            volume: root.volume;
+                            muted: root.muted;
+                            locked: root.bit-perfect-exclusive;
+                            slider-width: 100px;
+                            volume-changed(v) => { root.volume-changed(v); }
+                            toggle-mute => { root.toggle-mute(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Narrow screen overlay SidePanel (< 1100px)
+    if root.is-narrow && root.active-panel != "none": Rectangle {
+        x: parent.width - min(parent.width, 340px);
+        y: 56px;
+        width: min(parent.width, 340px);
+        height: max(0px, parent.height - 56px - 76px);
+        background: ThemeTokens.bg-panel;
+        border-width: 1px;
+        border-color: ThemeTokens.border-subtle;
+
+        SidePanel {
+            width: 100%;
+            height: 100%;
+            active-panel: root.active-panel;
+            track-title: root.track-title;
+            bit-perfect-exclusive: root.bit-perfect-exclusive;
+            is-playing: root.is-playing;
+            volume: root.volume;
+            playback-status: root.playback-status;
+            track-details: root.track-details;
+            audio-output: root.audio-output;
+            enhanced: root.enhanced;
+            audio-devices: root.audio-devices;
+            queue-items: root.queue-items;
+            autoplay-enabled: root.autoplay-enabled;
+            autoplay-loading: root.autoplay-loading;
+            autoplay-error: root.autoplay-error;
+            autoplay-seed-title: root.autoplay-seed-title;
+            autoplay-items: root.autoplay-items;
+            lyrics-lines: root.lyrics-lines;
+            active-lyric-index: root.active-lyric-index;
+            lyrics-font-size: root.lyrics-font-size;
+            lyrics-synced: root.lyrics-synced;
+            lyrics-instrumental: root.lyrics-instrumental;
+            lyrics-source-name: root.lyrics-source-name;
+            lyrics-status: root.lyrics-status;
+
+            select-panel(p) => { root.toggle-panel(p); }
+            close-panel => { root.close-panel(); }
+            toggle-bit-perfect => { root.toggle-bit-perfect(); }
+            refresh-audio-devices => { root.refresh-audio-devices(); }
+            select-audio-device(id) => { root.select-audio-device(id); }
+            select-queue-item(i) => { root.select-queue-item(i); }
+            remove-manual-queue-item(i) => { root.remove-manual-queue-item(i); }
+            move-manual-queue-item(i, d) => { root.move-manual-queue-item(i, d); }
+            play-autoplay-item(i) => { root.play-autoplay-item(i); }
+            autoplay-play-next(i) => { root.autoplay-play-next(i); }
+            autoplay-add-to-queue(i) => { root.autoplay-add-to-queue(i); }
+            remove-autoplay-item(i) => { root.remove-autoplay-item(i); }
+            refresh-autoplay => { root.refresh-autoplay(); }
+            toggle-autoplay => { root.toggle-autoplay(); }
+            reconnect-yt => { root.connect-yt-account(); }
+            artist-clicked(n, id) => { root.artist-clicked(n, id); }
+            open-equalizer => {
+                root.search-query = "";
+                root.navigate("settings");
+                root.settings-tab = "equalizer";
+            }
+            seek-lyric(s) => { root.seek-lyric(s); }
+            set-lyrics-font-size(d) => { root.set-lyrics-font-size(d); }
+            refresh-lyrics(t, a) => { root.refresh-lyrics(t, a); }
+        }
+    }
+}

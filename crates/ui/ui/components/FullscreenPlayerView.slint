@@ -167,13 +167,13 @@ export component FullscreenPlayerView inherits Rectangle {
         }
     }
 
-    background: ThemeTokens.bg-gradient;
+    background: ThemeTokens.is-clean ? ThemeTokens.bg-window : ThemeTokens.bg-gradient;
 
     // Swallow stray clicks on FullscreenPlayerView background so they never bleed behind
     TouchArea {}
 
-    // Layer 1: Fixed #000000 -> #4C0909 linear gradient
-    Rectangle {
+    // Layer 1: Fixed #000000 -> #4C0909 linear gradient (Glass only)
+    if !ThemeTokens.is-clean: Rectangle {
         width: 100%;
         height: 100%;
         background: ThemeTokens.bg-gradient;
@@ -182,8 +182,8 @@ export component FullscreenPlayerView inherits Rectangle {
     TouchArea {}
     }
 
-    // Layer 2: Rust-blurred 64x64 cover art backdrop behind glass panel (zero per-frame blur cost)
-    if root.has-track-artwork && !ThemeTokens.power-saver-mode: Image {
+    // Layer 2: Rust-blurred 64x64 cover art backdrop behind glass panel (Glass only)
+    if !ThemeTokens.is-clean && root.has-track-artwork && !ThemeTokens.power-saver-mode: Image {
         width: 100%;
         height: 100%;
         source: root.ambient-artwork;
@@ -192,39 +192,39 @@ export component FullscreenPlayerView inherits Rectangle {
         animate opacity { duration: ThemeTokens.dur-ambient; easing: ThemeTokens.ease-in-out; }
     }
 
-    // Layer 3: Subtle dimmed dominant cover-art tint
+    // Layer 3: Subtle dimmed dominant cover-art tint (<=12% static tint in Clean)
     if !ThemeTokens.power-saver-mode: Rectangle {
         width: 100%;
         height: 100%;
         background: ThemeTokens.ambient-tint;
-        opacity: root.has-track-artwork ? 0.14 : 0.0;
+        opacity: root.has-track-artwork ? (ThemeTokens.is-clean ? 0.10 : 0.14) : 0.0;
         animate opacity, background { duration: ThemeTokens.dur-ambient; easing: ThemeTokens.ease-in-out; }
     }
 
-    // Large Rounded Liquid Glass Panel (radius 24px)
+    // Large Rounded Liquid Glass Panel (Glass) or Flat Full-Bleed Surface (Clean)
     panel := Rectangle {
-        x: 16px;
-        y: 16px;
-        width: max(320px, parent.width - 32px);
-        height: max(320px, parent.height - 32px);
-        border-radius: ThemeTokens.radius-dock;
-        background: ThemeTokens.glass-bg;
-        border-width: 1px;
+        x: ThemeTokens.is-clean ? 0px : 16px;
+        y: ThemeTokens.is-clean ? 0px : 16px;
+        width: ThemeTokens.is-clean ? parent.width : max(320px, parent.width - 32px);
+        height: ThemeTokens.is-clean ? parent.height : max(320px, parent.height - 32px);
+        border-radius: ThemeTokens.is-clean ? 0px : ThemeTokens.radius-dock;
+        background: ThemeTokens.is-clean ? transparent : ThemeTokens.glass-bg;
+        border-width: ThemeTokens.is-clean ? 0px : 1px;
         border-color: ThemeTokens.glass-border;
-        drop-shadow-blur: ThemeTokens.power-saver-mode ? 0px : 18px;
+        drop-shadow-blur: (ThemeTokens.is-clean || ThemeTokens.power-saver-mode) ? 0px : 18px;
         drop-shadow-offset-y: 8px;
         drop-shadow-color: ThemeTokens.glass-shadow-dock;
         clip: true;
 
-        // Top-to-bottom linear glass sheen layer
-        Rectangle {
+        // Top-to-bottom linear glass sheen layer (Glass only)
+        if !ThemeTokens.is-clean: Rectangle {
             width: 100%;
             height: 100%;
             background: ThemeTokens.glass-sheen;
         }
 
-        // Top specular glass highlight
-        Rectangle {
+        // Top specular glass highlight (Glass only)
+        if !ThemeTokens.is-clean: Rectangle {
             x: 28px;
             y: 1px;
             width: max(0px, parent.width - 56px);

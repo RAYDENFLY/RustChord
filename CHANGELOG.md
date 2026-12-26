@@ -2,6 +2,22 @@
 
 All notable changes to **RustCord** will be documented in this file.
 
+## [0.2.0] - 2026-12-26
+
+### Added
+- **Dual UI Style Architecture (`Glass (Klasik)` & `Clean`):**
+  - Menambahkan enum `UiStyle { glass, clean }` dan resolver token dinamis di `ThemeTokens` (`tokens.slint`) sehingga seluruh komponen bersama (`VolumeSlider`, `ProgressSeekBar`, `ArtistLink`, `SidePanel`, `ContentArea`, `FullscreenPlayerView`, `MiniPlayerWindow`) beradaptasi otomatis tanpa duplikasi logika Rust.
+  - Menambahkan `CleanShell.slint` (`crates/ui/ui/clean/CleanShell.slint`): sidebar kiri `232px` yang dapat diciutkan menjadi `72px` (`sidebar_collapsed`), sticky top bar `56px`, player bar solid 3-zona `76px` di bagian bawah, dan `SidePanel` kanan `340px` yang mendorong konten pada layar lebar (overlay pada layar sempit `< 1100px`).
+  - Memastikan shell tidak aktif tidak di-instantiate (`if !ThemeTokens.is-clean` vs `if ThemeTokens.is-clean`) agar zero overhead instance Slint.
+- **Kustomisasi Gaya `Clean` (`Pengaturan > Umum > Tampilan & Gaya Antarmuka`):**
+  - Dua kartu pratinjau visual (`Glass (Klasik)` dan `Clean`) dengan switching langsung (crossfade `200ms`, tanpa restart, menjaga pemutaran/antrean/scroll/panel).
+  - Pemilih mode warna (`Gelap`, `Terang`, `Ikuti Sistem` via Windows `AppsUseLightTheme`), 6 preset warna aksen (`Burgundy`, `Crimson`, `Ocean`, `Emerald`, `Amber`, `Monochrome`) + mode `Ikuti Cover Lagu` (`clean-cover-accent`), kepadatan (`Nyaman` / `Kompak`), dan skala teks (`Normal` / `Besar`), semuanya dipersistensikan di `UiPreferences` (`settings.toml`).
+  - Tombol cepat ganti gaya di header (`Gaya: Clean` / ikon palet), pintasan `Ctrl+Shift+T`, dan item menu pada System Tray Windows.
+- **Tata Letak Konten & Pemutar Gaya `Clean`:**
+  - Beranda `Clean`: chip filter horizontal (`Semua`, `Musik`, `Santai & Fokus`, `Podcast`), grid `Terputar terakhir` `2×4`, shelf horizontal `168px`, dan baris tabel lagu `52px` dengan garis pemisah halus dan durasi tabular.
+  - Halaman Artis & Koleksi `Clean`: header datar dengan sampul `200×200` (lingkaran untuk Artis, `radius 12px` untuk Album/Playlist) dan judul `36px / 700`.
+  - `FullscreenPlayerView` & `MiniPlayerWindow` adaptif `Clean`: permukaan solid datar (dengan tint sampul statis `<= 10%` di Fullscreen) dan Jendela Mini `420×150` dengan sampul `72px`.
+
 ## [0.1.7] - 2026-12-23
 
 ### Added

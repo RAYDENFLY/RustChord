@@ -1,13 +1,14 @@
-import { ThemeTokens } from "tokens.slint";
+import { ThemeTokens, UiStyle } from "tokens.slint";
 import { VectorIcon, IconPaths } from "icons.slint";
 import { SidePanel, TrackDetailsModel, AudioOutputUiModel, AudioDeviceUiItem, QueueUiItem, AutoplayUiItem, LyricLineUiItem } from "components/SidePanel.slint";
 import { IconSidebar } from "components/IconSidebar.slint";
 import { ContentArea, SearchResultItem, AddonUiItem, EqUiModel, EqBandUiItem, HomeShelfUiItem, EnhancedUiModel, HistoryUiItem, UserPlaylistUiItem, PlaylistTrackUiItem, DownloadUiItem, ArtistShelfUiItem, ArtistPageUiModel, CollectionPageUiModel } from "components/ContentViews.slint";
+import { CleanShell } from "clean/CleanShell.slint";
 import { FullscreenPlayerView } from "components/FullscreenPlayerView.slint";
 import { NowPlayingBar } from "components/NowPlayingBar.slint";
 import { MiniPlayerWindow } from "MiniPlayerWindow.slint";
 
-export { ThemeTokens, SearchResultItem, AddonUiItem, HomeShelfUiItem, TrackDetailsModel, AudioOutputUiModel, AudioDeviceUiItem, QueueUiItem, AutoplayUiItem, LyricLineUiItem, EqUiModel, EqBandUiItem, EnhancedUiModel, HistoryUiItem, UserPlaylistUiItem, PlaylistTrackUiItem, DownloadUiItem, ArtistShelfUiItem, ArtistPageUiModel, CollectionPageUiModel, MiniPlayerWindow }
+export { ThemeTokens, UiStyle, SearchResultItem, AddonUiItem, HomeShelfUiItem, TrackDetailsModel, AudioOutputUiModel, AudioDeviceUiItem, QueueUiItem, AutoplayUiItem, LyricLineUiItem, EqUiModel, EqBandUiItem, EnhancedUiModel, HistoryUiItem, UserPlaylistUiItem, PlaylistTrackUiItem, DownloadUiItem, ArtistShelfUiItem, ArtistPageUiModel, CollectionPageUiModel, MiniPlayerWindow }
 
 export component MainWindow inherits Window {
     title: "RustCord";
@@ -22,6 +23,8 @@ export component MainWindow inherits Window {
 
     in-out property <bool> window-focused: true;
     in-out property <bool> window-maximized: false;
+    in-out property <bool> sidebar-collapsed: false;
+    in-out property <float> style-fade: 1.0;
     in-out property <image> mesh-backdrop;
     in-out property <string> active-route: "listen-now";
     in-out property <string> page-title: "Beranda";
@@ -376,6 +379,12 @@ export component MainWindow inherits Window {
     callback toggle-light-mode();
     callback toggle-prefer-integrated-gpu();
     callback cycle-audio-priority();
+    callback set-ui-style(string);
+    callback toggle-ui-style();
+    callback set-clean-theme-mode(string);
+    callback set-clean-accent(string);
+    callback set-clean-density(string);
+    callback set-clean-font-scale(string);
     callback resolve-close-prompt(string, bool);
     callback toggle-reduced-motion();
     callback toggle-auto-power-saver-battery();
@@ -383,6 +392,9 @@ export component MainWindow inherits Window {
 
     property <bool> compact-layout: root.width < 1020px;
     property <bool> narrow-window: root.width < 1100px;
+    property <int> search-focus-seq: 0;
+    property <int> glass-scroll-seq: 0;
+    property <int> glass-scroll-cmd: 0;
 
     key-handler := FocusScope {
         width: 100%;
@@ -397,7 +409,11 @@ export component MainWindow inherits Window {
                 if (root.active-route == "settings") {
                     root.navigate("listen-now");
                 }
-                top-search-input.focus();
+                if (ThemeTokens.is-clean) {
+                    root.navigate("search");
+                } else {
+                    root.search-focus-seq += 1;
+                }
                 return accept;
             }
             if (event.modifiers.alt && event.text == Key.LeftArrow) {
@@ -435,6 +451,10 @@ export component MainWindow inherits Window {
                 root.toggle-mute();
                 return accept;
             }
+            if (event.modifiers.control && event.modifiers.shift && (event.text == "t" || event.text == "T")) {
+                root.toggle-ui-style();
+                return accept;
+            }
             if (event.text == "l" || event.text == "L") {
                 root.toggle-panel("lyrics");
                 return accept;
@@ -443,29 +463,35 @@ export component MainWindow inherits Window {
                 root.toggle-panel("queue");
                 return accept;
             }
-            if (!root.fullscreen-open) {
+            if (!root.fullscreen-open && !ThemeTokens.is-clean) {
                 if (event.text == Key.PageDown) {
-                    content-area.scroll-by-key(-380px);
+                    root.glass-scroll-cmd = 1;
+                    root.glass-scroll-seq += 1;
                     return accept;
                 }
                 if (event.text == Key.PageUp) {
-                    content-area.scroll-by-key(380px);
+                    root.glass-scroll-cmd = 2;
+                    root.glass-scroll-seq += 1;
                     return accept;
                 }
                 if (event.text == Key.Home) {
-                    content-area.scroll-to-top();
+                    root.glass-scroll-cmd = 3;
+                    root.glass-scroll-seq += 1;
                     return accept;
                 }
                 if (event.text == Key.End) {
-                    content-area.scroll-to-bottom();
+                    root.glass-scroll-cmd = 4;
+                    root.glass-scroll-seq += 1;
                     return accept;
                 }
                 if (event.text == Key.DownArrow) {
-                    content-area.scroll-by-key(-96px);
+                    root.glass-scroll-cmd = 5;
+                    root.glass-scroll-seq += 1;
                     return accept;
                 }
                 if (event.text == Key.UpArrow) {
-                    content-area.scroll-by-key(96px);
+                    root.glass-scroll-cmd = 6;
+                    root.glass-scroll-seq += 1;
                     return accept;
                 }
             }
@@ -480,13 +506,14 @@ export component MainWindow inherits Window {
         }
 
         // Main Liquid Glass Workspace: below 36px custom macOS-style title bar
-        Rectangle {
+        if !ThemeTokens.is-clean: Rectangle {
             x: 0px;
             y: 36px;
             width: 100%;
             height: max(0px, parent.height - 36px);
             background: transparent;
-            opacity: 1.0 - (clamp(root.fullscreen-morph, 0.0, 1.0) * 0.28);
+            opacity: (1.0 - (clamp(root.fullscreen-morph, 0.0, 1.0) * 0.28)) * root.style-fade;
+            animate opacity { duration: 200ms; easing: ThemeTokens.ease-out; }
 
             HorizontalLayout {
                 width: 100%;
@@ -518,7 +545,7 @@ export component MainWindow inherits Window {
                             if (root.active-route == "settings") {
                                 root.navigate("listen-now");
                             }
-                            top-search-input.focus();
+                            root.search-focus-seq += 1;
                         }
                         tooltip-hover(hovered, text, cy) => {
                             if (hovered && text != "") {
@@ -683,6 +710,8 @@ export component MainWindow inherits Window {
                                         Rectangle {
                                             horizontal-stretch: 1;
                                             top-search-input := TextInput {
+                                                property <int> focus-seq: root.search-focus-seq;
+                                                changed focus-seq => { self.focus(); }
                                                 width: 100%;
                                                 height: 100%;
                                                 text <=> root.search-query;
@@ -965,6 +994,15 @@ export component MainWindow inherits Window {
                         height: 100%;
 
                         content-area := ContentArea {
+                            property <int> scroll-seq: root.glass-scroll-seq;
+                            changed scroll-seq => {
+                                if (root.glass-scroll-cmd == 1) { self.scroll-by-key(-380px); }
+                                else if (root.glass-scroll-cmd == 2) { self.scroll-by-key(380px); }
+                                else if (root.glass-scroll-cmd == 3) { self.scroll-to-top(); }
+                                else if (root.glass-scroll-cmd == 4) { self.scroll-to-bottom(); }
+                                else if (root.glass-scroll-cmd == 5) { self.scroll-by-key(-96px); }
+                                else if (root.glass-scroll-cmd == 6) { self.scroll-by-key(96px); }
+                            }
                             horizontal-stretch: 1;
                             min-width: 0px;
                             height: 100%;
@@ -1025,6 +1063,11 @@ export component MainWindow inherits Window {
                             toggle-light-mode => { root.toggle-light-mode(); }
                             toggle-prefer-integrated-gpu => { root.toggle-prefer-integrated-gpu(); }
                             cycle-audio-priority => { root.cycle-audio-priority(); }
+                            set-ui-style(s) => { root.set-ui-style(s); }
+                            set-clean-theme-mode(m) => { root.set-clean-theme-mode(m); }
+                            set-clean-accent(a) => { root.set-clean-accent(a); }
+                            set-clean-density(d) => { root.set-clean-density(d); }
+                            set-clean-font-scale(f) => { root.set-clean-font-scale(f); }
                             delete-search-history-item(q) => { root.delete-search-history-item(q); }
                             clear-search-history => { root.clear-search-history(); }
                             play-search-played-item(i) => { root.play-search-played-item(i); }
@@ -1125,7 +1168,7 @@ export component MainWindow inherits Window {
                         audio-format-label: root.audio-output.sample-rate + " · " + root.audio-output.sample-format;
                         play-home-track(k) => { root.play-home-track(k); }
                         search-changed(q) => { root.search-changed(q); }
-                        focus-search => { top-search-input.focus(); }
+                        focus-search => { root.search-focus-seq += 1; }
                         open-settings => {
                             root.search-query = "";
                             root.navigate("settings");
@@ -1407,6 +1450,324 @@ export component MainWindow inherits Window {
                 }
             }
             }
+        }
+
+        // Clean Workspace (only instantiated when ThemeTokens.style == UiStyle.clean)
+        if ThemeTokens.is-clean: CleanShell {
+            x: 0px;
+            y: 36px;
+            width: 100%;
+            height: max(0px, parent.height - 36px);
+            opacity: (1.0 - (clamp(root.fullscreen-morph, 0.0, 1.0) * 0.28)) * root.style-fade;
+            animate opacity { duration: 200ms; easing: ThemeTokens.ease-out; }
+
+            active-route <=> root.active-route;
+            page-title <=> root.page-title;
+            can-go-back <=> root.can-go-back;
+            can-go-forward <=> root.can-go-forward;
+            search-query <=> root.search-query;
+            search-loading: root.search-loading;
+            search-error: root.search-error;
+            search-results: root.search-results;
+            recent-search-queries: root.recent-search-queries;
+            search-played-items: root.search-played-items;
+            sidebar-collapsed <=> root.sidebar-collapsed;
+            settings-tab <=> root.settings-tab;
+            home-subtab <=> root.home-subtab;
+
+            track-title: root.track-title;
+            track-subtitle: root.track-subtitle;
+            track-artist: root.track-artist;
+            track-artist-id: root.track-artist-id;
+            track-artists: root.track-artists;
+            playback-status: root.playback-status;
+            is-playing: root.is-playing;
+            is-favorite: root.is-favorite;
+            shuffle-enabled: root.shuffle-enabled;
+            repeat-mode: root.repeat-mode;
+            progress: root.progress;
+            elapsed-text: root.elapsed-text;
+            duration-text: root.duration-text;
+            volume: root.volume;
+            muted: root.muted;
+            bit-perfect-exclusive: root.bit-perfect-exclusive;
+            track-artwork: root.track-artwork;
+            has-track-artwork: root.has-track-artwork;
+            active-panel: root.active-panel;
+
+            yt-enabled: root.yt-enabled;
+            yt-health: root.yt-health;
+            yt-last-connected: root.yt-last-connected;
+            yt-proxy-mode: root.yt-proxy-mode;
+            yt-signed-in: root.yt-signed-in;
+            yt-account-name: root.yt-account-name;
+            yt-account-email: root.yt-account-email;
+            yt-account-status: root.yt-account-status;
+            yt-account-avatar: root.yt-account-avatar;
+            has-yt-account-avatar: root.has-yt-account-avatar;
+
+            home-greeting-name: root.home-greeting-name;
+            home-time-greeting: root.home-time-greeting;
+            home-hero-artwork: root.home-hero-artwork;
+            has-home-hero-artwork: root.has-home-hero-artwork;
+            home-featured: root.home-featured;
+            home-listen-again: root.home-listen-again;
+            home-for-you: root.home-for-you;
+            home-hits: root.home-hits;
+            home-similar: root.home-similar;
+            home-similar-title: root.home-similar-title;
+            home-liked: root.home-liked;
+            home-recents: root.home-recents;
+            home-shelves: root.home-shelves;
+            home-has-more: root.home-has-more;
+            home-continuation-loading: root.home-continuation-loading;
+            home-loading: root.home-loading;
+            home-error: root.home-error;
+            page-motion: root.page-motion;
+            page-stagger-ms: root.page-stagger-ms;
+            search-motion: root.search-motion;
+            search-stagger-ms: root.search-stagger-ms;
+
+            addon-url-input <=> root.addon-url-input;
+            addon-status-message: root.addon-status-message;
+            addon-busy: root.addon-busy;
+            addons: root.addons;
+            global-proxy-enabled: root.global-proxy-enabled;
+            global-proxy-protocol <=> root.global-proxy-protocol;
+            global-proxy-host <=> root.global-proxy-host;
+            global-proxy-port <=> root.global-proxy-port;
+
+            eq: root.eq;
+            eq-bands: root.eq-bands;
+            enhanced: root.enhanced;
+            custom-eq-presets: root.custom-eq-presets;
+
+            lyrics-lrclib-enabled: root.lyrics-lrclib-enabled;
+            lyrics-yt-enabled: root.lyrics-yt-enabled;
+            lyrics-ovh-enabled: root.lyrics-ovh-enabled;
+            lyrics-local-enabled: root.lyrics-local-enabled;
+            lyrics-prefer-synced: root.lyrics-prefer-synced;
+            lyrics-priority-text: root.lyrics-priority-text;
+
+            discord-rpc-enabled: root.discord-rpc-enabled;
+            discord-show-cover: root.discord-show-cover;
+            discord-hide-when-paused: root.discord-hide-when-paused;
+            discord-status-display: root.discord-status-display;
+            discord-status-text: root.discord-status-text;
+            discord-diagnostics-text: root.discord-diagnostics-text;
+            discord-app-id <=> root.discord-app-id;
+            update-status-text: root.update-status-text;
+            update-auto-check: root.update-auto-check;
+            update-accept-beta: root.update-accept-beta;
+            update-skipped-version: root.update-skipped-version;
+            update-checking: root.update-checking;
+            close-main-on-mini: root.close-main-on-mini;
+            start-in-background: root.start-in-background;
+            close-action: root.close-action;
+            tray-notifications: root.tray-notifications;
+            hotkeys-enabled: root.hotkeys-enabled;
+            light-mode: root.light-mode;
+            prefer-integrated-gpu: root.prefer-integrated-gpu;
+            audio-priority: root.audio-priority;
+            settings-path: root.settings-path;
+            power-saver-mode: root.power-saver-mode;
+            reduced-motion-enabled: root.reduced-motion-enabled;
+            auto-power-saver-on-battery: root.auto-power-saver-on-battery;
+            renderer-backend: root.renderer-backend;
+            memory-diagnostics-text: root.memory-diagnostics-text;
+
+            history-items: root.history-items;
+            user-playlists: root.user-playlists;
+            selected-playlist-id: root.selected-playlist-id;
+            selected-playlist-name: root.selected-playlist-name;
+            selected-playlist-desc: root.selected-playlist-desc;
+            selected-playlist-duration: root.selected-playlist-duration;
+            selected-playlist-is-system: root.selected-playlist-is-system;
+            selected-playlist-tracks: root.selected-playlist-tracks;
+            download-items: root.download-items;
+            download-dir: root.download-dir;
+            prefer-offline-playback: root.prefer-offline-playback;
+            artist-page: root.artist-page;
+            collection-page: root.collection-page;
+
+            queue-items: root.queue-items;
+            autoplay-items: root.autoplay-items;
+            autoplay-seed-title: root.autoplay-seed-title;
+            autoplay-enabled: root.autoplay-enabled;
+            autoplay-loading: root.autoplay-loading;
+            autoplay-error: root.autoplay-error;
+            lyrics-lines: root.lyrics-lines;
+            active-lyric-index: root.active-lyric-index;
+            lyrics-synced: root.lyrics-synced;
+            lyrics-instrumental: root.lyrics-instrumental;
+            lyrics-source-name: root.lyrics-source-name;
+            lyrics-status: root.lyrics-status;
+            lyrics-font-size: root.lyrics-font-size;
+            track-details: root.track-details;
+            audio-output: root.audio-output;
+            audio-devices: root.audio-devices;
+
+            navigate(r) => { root.navigate(r); }
+            go-back => { root.go-back(); }
+            go-forward => { root.go-forward(); }
+            search-changed(q) => { root.search-changed(q); }
+            select-search-result(i) => { root.select-search-result(i); }
+            play-home-track(k) => { root.play-home-track(k); }
+            toggle-play => { root.toggle-play(); }
+            previous-track => { root.previous-track(); }
+            next-track => { root.next-track(); }
+            seek-requested(r) => { root.seek-requested(r); }
+            volume-changed(v) => { root.volume-changed(v); }
+            toggle-mute => { root.toggle-mute(); }
+            toggle-favorite => { root.toggle-favorite(); }
+            toggle-shuffle => { root.toggle-shuffle(); }
+            cycle-repeat => { root.cycle-repeat(); }
+            toggle-panel(p) => { root.toggle-panel(p); }
+            close-panel => { root.close-panel(); }
+            toggle-fullscreen => { root.toggle-fullscreen(); }
+            open-mini-player => { root.open-mini-player(); }
+            artist-clicked(n, id) => { root.artist-clicked(n, id); }
+            toggle-ui-style => { root.toggle-ui-style(); }
+            set-ui-style(s) => { root.set-ui-style(s); }
+            set-clean-theme-mode(m) => { root.set-clean-theme-mode(m); }
+            set-clean-accent(a) => { root.set-clean-accent(a); }
+            set-clean-density(d) => { root.set-clean-density(d); }
+            set-clean-font-scale(f) => { root.set-clean-font-scale(f); }
+            download-track(k) => { root.download-track(k); }
+            download-playlist-all(pid) => { root.download-playlist-all(pid); }
+            pause-download(k) => { root.pause-download(k); }
+            resume-download(k) => { root.resume-download(k); }
+            cancel-download(k) => { root.cancel-download(k); }
+            remove-download(k, d) => { root.remove-download(k, d); }
+            play-download(k) => { root.play-download(k); }
+            browse-download-dir => { root.browse-download-dir(); }
+            open-download-dir => { root.open-download-dir(); }
+            toggle-prefer-offline => { root.toggle-prefer-offline(); }
+            open-collection(bid, t, k) => { root.open-collection(bid, t, k); }
+            play-artist-top(s) => { root.play-artist-top(s); }
+            toggle-follow-artist => { root.toggle-follow-artist(); }
+            play-collection(s) => { root.play-collection(s); }
+            download-collection-all => { root.download-collection-all(); }
+            copy-discord-log => { root.copy-discord-log(); }
+            check-for-updates => { root.check-for-updates(); }
+            toggle-update-auto-check => { root.toggle-update-auto-check(); }
+            toggle-update-accept-beta => { root.toggle-update-accept-beta(); }
+            reset-skipped-update => { root.reset-skipped-update(); }
+            toggle-close-main-on-mini => { root.toggle-close-main-on-mini(); }
+            toggle-start-in-background => { root.toggle-start-in-background(); }
+            cycle-close-action => { root.cycle-close-action(); }
+            toggle-tray-notifications => { root.toggle-tray-notifications(); }
+            toggle-hotkeys-enabled => { root.toggle-hotkeys-enabled(); }
+            toggle-light-mode => { root.toggle-light-mode(); }
+            toggle-prefer-integrated-gpu => { root.toggle-prefer-integrated-gpu(); }
+            cycle-audio-priority => { root.cycle-audio-priority(); }
+            delete-search-history-item(q) => { root.delete-search-history-item(q); }
+            clear-search-history => { root.clear-search-history(); }
+            play-search-played-item(i) => { root.play-search-played-item(i); }
+            toggle-discord-rpc => { root.toggle-discord-rpc(); }
+            toggle-discord-show-cover => { root.toggle-discord-show-cover(); }
+            toggle-discord-hide-when-paused => { root.toggle-discord-hide-when-paused(); }
+            set-discord-status-display(m) => { root.set-discord-status-display(m); }
+            reconnect-discord => { root.reconnect-discord(); }
+            save-discord-app-id(id) => { root.save-discord-app-id(id); }
+            open-log-folder => { root.open-log-folder(); }
+            toggle-track-like(k) => { root.toggle-track-like(k); }
+            filter-playlist(q, s) => { root.filter-playlist(q, s); }
+            play-history-item(i) => { root.play-history-item(i); }
+            play-all-history => { root.play-all-history(); }
+            delete-history-item(id) => { root.delete-history-item(id); }
+            clear-all-history => { root.clear-all-history(); }
+            open-user-playlist(id) => { root.open-user-playlist(id); }
+            create-user-playlist(n, d) => { root.create-user-playlist(n, d); }
+            rename-user-playlist(id, n) => { root.rename-user-playlist(id, n); }
+            delete-user-playlist(id) => { root.delete-user-playlist(id); }
+            play-user-playlist(id, sh) => { root.play-user-playlist(id, sh); }
+            play-user-playlist-track(pid, pos) => { root.play-user-playlist-track(pid, pos); }
+            remove-user-playlist-track(pid, pos) => { root.remove-user-playlist-track(pid, pos); }
+            move-user-playlist-track(pid, f, t) => { root.move-user-playlist-track(pid, f, t); }
+            open-add-to-playlist(k) => {
+                root.add-to-playlist-track-key = k;
+                root.quick-new-playlist-name = "";
+                root.add-to-playlist-modal-open = true;
+            }
+            queue-add-track(k) => { root.queue-add-track(k); }
+            queue-play-next-track(k) => { root.queue-play-next-track(k); }
+            export-liked-json => { root.export-liked-json(); }
+            retry-home-feed => { root.retry-home-feed(); }
+            load-more-home => { root.load-more-home(); }
+            trigger-page-transition => { root.trigger-page-transition(); }
+            toggle-theme => { root.toggle-theme(); }
+            toggle-bit-perfect => { root.toggle-bit-perfect(); }
+            copy-settings-path => { root.copy-settings-path(); }
+            toggle-autoplay => { root.toggle-autoplay(); }
+            toggle-lyrics-source(id) => { root.toggle-lyrics-source(id); }
+            move-lyrics-source(id, d) => { root.move-lyrics-source(id, d); }
+            toggle-lyrics-prefer-synced => { root.toggle-lyrics-prefer-synced(); }
+            clear-lyrics-cache => { root.clear-lyrics-cache(); }
+            toggle-yt-enabled => { root.toggle-yt-enabled(); }
+            cycle-yt-proxy-mode => { root.cycle-yt-proxy-mode(); }
+            connect-yt-account => { root.connect-yt-account(); }
+            switch-yt-channel => { root.switch-yt-channel(); }
+            validate-yt-account => { root.validate-yt-account(); }
+            disconnect-yt-account => { root.disconnect-yt-account(); }
+            add-addon(u) => { root.add-addon(u); }
+            toggle-addon-enabled(idx) => { root.toggle-addon-enabled(idx); }
+            move-addon(idx, d) => { root.move-addon(idx, d); }
+            test-addon(idx) => { root.test-addon(idx); }
+            cycle-addon-quality(idx) => { root.cycle-addon-quality(idx); }
+            remove-addon(idx) => { root.remove-addon(idx); }
+            toggle-global-proxy => { root.toggle-global-proxy(); }
+            cycle-global-proxy-protocol => { root.cycle-global-proxy-protocol(); }
+            save-global-proxy(h, p) => { root.save-global-proxy(h, p); }
+            toggle-eq-enabled => { root.toggle-eq-enabled(); }
+            toggle-eq-mode => { root.toggle-eq-mode(); }
+            cycle-eq-preset => { root.cycle-eq-preset(); }
+            select-eq-preset(p) => { root.select-eq-preset(p); }
+            convert-eq-to-parametric => { root.convert-eq-to-parametric(); }
+            toggle-auto-eq-genre => { root.toggle-auto-eq-genre(); }
+            toggle-enhanced => { root.toggle-enhanced(); }
+            set-enhanced-intensity(v) => { root.set-enhanced-intensity(v); }
+            set-enhanced-style(s) => { root.set-enhanced-style(s); }
+            toggle-enhanced-effect(e) => { root.toggle-enhanced-effect(e); }
+            cycle-enhanced-crossfeed => { root.cycle-enhanced-crossfeed(); }
+            pick-autoeq-file => { root.pick-autoeq-file(); }
+            save-custom-eq-preset(n) => { root.save-custom-eq-preset(n); }
+            rename-custom-eq-preset(n) => { root.rename-custom-eq-preset(n); }
+            duplicate-custom-eq-preset(n) => { root.duplicate-custom-eq-preset(n); }
+            delete-custom-eq-preset(n) => { root.delete-custom-eq-preset(n); }
+            export-eq-json => { root.export-eq-json(); }
+            import-eq-json(j) => { root.import-eq-json(j); }
+            toggle-ab-compare => { root.toggle-ab-compare(); }
+            reset-eq => { root.reset-eq(); }
+            toggle-auto-preamp => { root.toggle-auto-preamp(); }
+            set-preamp-db(db) => { root.set-preamp-db(db); }
+            toggle-band-enabled(i) => { root.toggle-band-enabled(i); }
+            cycle-band-filter(i) => { root.cycle-band-filter(i); }
+            update-band(i, f, g, q) => { root.update-band(i, f, g, q); }
+            switch-to-enhanced => { root.switch-to-enhanced(); }
+            toggle-loudness => { root.toggle-loudness(); }
+            toggle-limiter => { root.toggle-limiter(); }
+            toggle-crossfade => { root.toggle-crossfade(); }
+            import-autoeq(t) => { root.import-autoeq(t); }
+            toggle-power-saver => { root.toggle-power-saver(); }
+            toggle-reduced-motion => { root.toggle-reduced-motion(); }
+            toggle-auto-power-saver-battery => { root.toggle-auto-power-saver-battery(); }
+            cycle-renderer-backend => { root.cycle-renderer-backend(); }
+            refresh-memory-diagnostics => { root.refresh-memory-diagnostics(); }
+            trim-memory-now => { root.trim-memory-now(); }
+            set-lyrics-font-size(d) => { root.set-lyrics-font-size(d); }
+            refresh-audio-devices => { root.refresh-audio-devices(); }
+            select-audio-device(id) => { root.select-audio-device(id); }
+            select-queue-item(idx) => { root.select-queue-item(idx); }
+            remove-manual-queue-item(idx) => { root.remove-manual-queue-item(idx); }
+            move-manual-queue-item(idx, d) => { root.move-manual-queue-item(idx, d); }
+            play-autoplay-item(idx) => { root.play-autoplay-item(idx); }
+            autoplay-play-next(idx) => { root.autoplay-play-next(idx); }
+            autoplay-add-to-queue(idx) => { root.autoplay-add-to-queue(idx); }
+            remove-autoplay-item(idx) => { root.remove-autoplay-item(idx); }
+            refresh-autoplay => { root.refresh-autoplay(); }
+            seek-lyric(s) => { root.seek-lyric(s); }
+            refresh-lyrics(t, a) => { root.refresh-lyrics(t, a); }
         }
 
         // Floating Glass Toast Notification above Mini Player (slide-in + auto fade-out)
@@ -1925,7 +2286,7 @@ export component MainWindow inherits Window {
             y: 0px;
             width: 100%;
             height: 36px;
-            background: transparent;
+            background: ThemeTokens.is-clean ? ThemeTokens.bg-sidebar : transparent;
 
             // Drag & Double-click area across entire title bar (outside buttons)
             title-drag-ta := TouchArea {

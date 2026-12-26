@@ -49,7 +49,7 @@ export component MiniPlayerWindow inherits Window {
     icon: @image-url("../../../assets/icons/rustcord-256.png");
     no-frame: true;
     preferred-width: 420px;
-    preferred-height: 170px;
+    preferred-height: ThemeTokens.is-clean ? 150px : 170px;
     min-width: 360px;
     min-height: 150px;
     always-on-top: root.stay-on-top;
@@ -130,12 +130,12 @@ export component MiniPlayerWindow inherits Window {
         width: 100%;
         height: 100%;
         border-radius: 16px;
-        background: ThemeTokens.bg-gradient;
+        background: ThemeTokens.is-clean ? ThemeTokens.bg-panel : ThemeTokens.bg-gradient;
         border-width: 1px;
-        border-color: rgba(255, 255, 255, 0.12);
+        border-color: ThemeTokens.is-clean ? ThemeTokens.border-subtle : rgba(255, 255, 255, 0.12);
         clip: true;
 
-        if root.has-track-artwork: Image {
+        if !ThemeTokens.is-clean && root.has-track-artwork: Image {
             width: 100%;
             height: 100%;
             source: root.ambient-artwork;
@@ -143,15 +143,15 @@ export component MiniPlayerWindow inherits Window {
             opacity: 0.18;
         }
 
-        // Liquid glass sheen
-        Rectangle {
+        // Liquid glass sheen (Glass only)
+        if !ThemeTokens.is-clean: Rectangle {
             width: 100%;
             height: 100%;
             background: ThemeTokens.glass-sheen;
         }
 
-        // Top specular highlight
-        Rectangle {
+        // Top specular highlight (Glass only)
+        if !ThemeTokens.is-clean: Rectangle {
             x: 16px;
             y: 1px;
             width: max(0px, parent.width - 32px);
@@ -213,14 +213,14 @@ export component MiniPlayerWindow inherits Window {
                 VerticalLayout {
                     alignment: center;
                     Rectangle {
-                        property <length> art-sz: root.narrow-mode ? 56px : 80px;
+                        property <length> art-sz: root.narrow-mode ? 56px : (ThemeTokens.is-clean ? 72px : 80px);
                         width: art-sz;
                         height: art-sz;
                         border-radius: 12px;
                         background: ThemeTokens.bg-artwork;
                         border-width: 1px;
                         border-color: ThemeTokens.glass-border;
-                        drop-shadow-blur: 14px;
+                        drop-shadow-blur: ThemeTokens.is-clean ? 0px : 14px;
                         drop-shadow-offset-y: 4px;
                         drop-shadow-color: rgba(0, 0, 0, 0.55);
                         clip: true;
