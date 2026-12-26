@@ -58,11 +58,9 @@ export component MainWindow inherits Window {
     in-out property <string> close-action: "ask";
     in-out property <bool> tray-notifications: false;
     in-out property <bool> hotkeys-enabled: false;
-    in-out property <string> game-mode: "hide";
-    in-out property <bool> game-mode-safe-buffer: true;
-    in-out property <bool> game-mode-pause-discord: false;
-    in-out property <string> game-processes-text: "";
-    in-out property <[string]> running-processes-list;
+    in-out property <bool> light-mode: false;
+    in-out property <bool> prefer-integrated-gpu: true;
+    in-out property <string> audio-priority: "normal";
     in-out property <bool> close-prompt-open: false;
     in-out property <bool> close-prompt-remember: true;
     in-out property <string> active-panel: "none";
@@ -375,11 +373,9 @@ export component MainWindow inherits Window {
     callback cycle-close-action();
     callback toggle-tray-notifications();
     callback toggle-hotkeys-enabled();
-    callback cycle-game-mode();
-    callback toggle-game-mode-safe-buffer();
-    callback toggle-game-mode-pause-discord();
-    callback refresh-running-processes();
-    callback add-game-process(string);
+    callback toggle-light-mode();
+    callback toggle-prefer-integrated-gpu();
+    callback cycle-audio-priority();
     callback resolve-close-prompt(string, bool);
     callback toggle-reduced-motion();
     callback toggle-auto-power-saver-battery();
@@ -1018,21 +1014,17 @@ export component MainWindow inherits Window {
                             close-action: root.close-action;
                             tray-notifications: root.tray-notifications;
                             hotkeys-enabled: root.hotkeys-enabled;
-                            game-mode: root.game-mode;
-                            game-mode-safe-buffer: root.game-mode-safe-buffer;
-                            game-mode-pause-discord: root.game-mode-pause-discord;
-                            game-processes-text: root.game-processes-text;
-                            running-processes-list: root.running-processes-list;
+                            light-mode: root.light-mode;
+                            prefer-integrated-gpu: root.prefer-integrated-gpu;
+                            audio-priority: root.audio-priority;
                             toggle-close-main-on-mini => { root.toggle-close-main-on-mini(); }
                             toggle-start-in-background => { root.toggle-start-in-background(); }
                             cycle-close-action => { root.cycle-close-action(); }
                             toggle-tray-notifications => { root.toggle-tray-notifications(); }
                             toggle-hotkeys-enabled => { root.toggle-hotkeys-enabled(); }
-                            cycle-game-mode => { root.cycle-game-mode(); }
-                            toggle-game-mode-safe-buffer => { root.toggle-game-mode-safe-buffer(); }
-                            toggle-game-mode-pause-discord => { root.toggle-game-mode-pause-discord(); }
-                            refresh-running-processes => { root.refresh-running-processes(); }
-                            add-game-process(p) => { root.add-game-process(p); }
+                            toggle-light-mode => { root.toggle-light-mode(); }
+                            toggle-prefer-integrated-gpu => { root.toggle-prefer-integrated-gpu(); }
+                            cycle-audio-priority => { root.cycle-audio-priority(); }
                             delete-search-history-item(q) => { root.delete-search-history-item(q); }
                             clear-search-history => { root.clear-search-history(); }
                             play-search-played-item(i) => { root.play-search-played-item(i); }

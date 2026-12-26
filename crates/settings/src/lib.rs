@@ -550,12 +550,12 @@ pub struct PerformanceSettings {
     pub close_action: String,
     pub tray_notifications: bool,
     pub hotkeys_enabled: bool,
-    /// `"off"`, `"hide"`, or `"hide_and_pause"`.
-    pub game_mode: String,
-    pub game_mode_pause_discord: bool,
-    pub game_mode_safe_buffer: bool,
-    pub game_processes: Vec<String>,
-    pub game_exclusions: Vec<String>,
+    /// Manual `"Mode ringan"`: forces Shared output, DSP off, EcoQoS, and stops unfocused UI rendering.
+    pub light_mode: bool,
+    /// Audio thread priority: `"normal"`, `"high"`, or `"pro"`.
+    pub audio_priority: String,
+    /// Set per-app `UserGpuPreferences` to Power Saving (integrated GPU) on Windows.
+    pub prefer_integrated_gpu: bool,
 }
 
 impl Default for PerformanceSettings {
@@ -570,29 +570,9 @@ impl Default for PerformanceSettings {
             close_action: "ask".to_string(),
             tray_notifications: false,
             hotkeys_enabled: false,
-            game_mode: "hide".to_string(),
-            game_mode_pause_discord: false,
-            game_mode_safe_buffer: true,
-            game_processes: vec![
-                "valorant.exe".to_string(),
-                "cs2.exe".to_string(),
-                "dota2.exe".to_string(),
-                "genshinimpact.exe".to_string(),
-                "eldenring.exe".to_string(),
-                "fortniteclient-win64-shipping.exe".to_string(),
-            ],
-            game_exclusions: vec![
-                "explorer.exe".to_string(),
-                "chrome.exe".to_string(),
-                "msedge.exe".to_string(),
-                "firefox.exe".to_string(),
-                "brave.exe".to_string(),
-                "opera.exe".to_string(),
-                "vlc.exe".to_string(),
-                "mpv.exe".to_string(),
-                "mpc-hc64.exe".to_string(),
-                "powerpnt.exe".to_string(),
-            ],
+            light_mode: false,
+            audio_priority: "normal".to_string(),
+            prefer_integrated_gpu: true,
         }
     }
 }

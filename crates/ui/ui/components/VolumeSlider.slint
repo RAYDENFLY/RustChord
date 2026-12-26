@@ -160,11 +160,11 @@ export component ProgressSeekBar inherits Rectangle {
 
     property <float> p: clamp(root.progress, 0.0, 1.0);
     property <bool> is-hovered: seek-ta.has-hover || seek-ta.pressed;
-    property <length> thumb-d: seek-ta.pressed ? 14px : 12px;
+    property <length> thumb-d: seek-ta.pressed ? 12px : 10px;
     property <length> thumb-x: root.p * max(0px, self.width - thumb-d);
     property <length> fill-w: (root.p <= 0.001 && !root.is-hovered) ? 0px : (thumb-x + thumb-d / 2);
 
-    height: 20px;
+    height: 16px;
     background: transparent;
 
     seek-ta := TouchArea {
@@ -191,8 +191,8 @@ export component ProgressSeekBar inherits Rectangle {
         x: 0px;
         y: (parent.height - self.height) / 2;
         width: parent.width;
-        height: 4px;
-        border-radius: 2px;
+        height: 3px;
+        border-radius: 1.5px;
         background: rgba(255, 255, 255, 0.20);
 
         Rectangle {
@@ -200,7 +200,7 @@ export component ProgressSeekBar inherits Rectangle {
             y: 0px;
             width: clamp(root.fill-w, 0px, parent.width);
             height: 100%;
-            border-radius: 2px;
+            border-radius: 1.5px;
             background: root.is-hovered ? ThemeTokens.accent : rgba(255, 255, 255, 0.90);
             animate background { duration: 150ms; }
         }

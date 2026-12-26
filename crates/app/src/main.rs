@@ -10,7 +10,7 @@ mod downloads;
 #[cfg(windows)]
 mod frameless_win;
 #[cfg(windows)]
-mod game_mode;
+mod perf_win;
 mod source_manager;
 #[cfg(windows)]
 mod tray;
@@ -1306,7 +1306,11 @@ fn init_ui_motion(window: &MainWindow) {
                     let Some(win) = weak.upgrade() else {
                         return;
                     };
-                    if !win.window().is_visible() {
+                    if !win.window().is_visible()
+                        || win.window().is_minimized()
+                        || !win.get_window_focused()
+                        || win.get_light_mode()
+                    {
                         return;
                     }
                     let feed_empty = (win.get_home_featured().row_count() == 0
@@ -1391,6 +1395,10 @@ fn ensure_motion_timer_running() {
                     if let Some(weak) = st.weak_ui.clone()
                         && let Some(win) = weak.upgrade()
                     {
+                        if !win.window().is_visible() || win.window().is_minimized() {
+                            st.timer.stop();
+                            return;
+                        }
                         let fs_val = st.fullscreen_spring.value.clamp(0.0, 1.0);
                         if (win.get_fullscreen_morph() - fs_val).abs() > 0.0005 {
                             win.set_fullscreen_morph(fs_val);
@@ -4620,13 +4628,20 @@ fn is_windows_on_battery() -> bool {
 fn sync_performance_settings_to_ui(window: &MainWindow, controller: &AppController) {
     let battery_saver =
         controller.settings.performance.auto_power_saver_on_battery && is_windows_on_battery();
-    let effective_power_saver = controller.settings.performance.power_saver_mode || battery_saver;
+    let light_mode = controller.settings.performance.light_mode;
+    let effective_power_saver =
+        controller.settings.performance.power_saver_mode || battery_saver || light_mode;
     let effective_reduced = controller.settings.performance.reduced_motion || effective_power_saver;
     window.set_power_saver_mode(effective_power_saver);
     window.set_reduced_motion_enabled(controller.settings.performance.reduced_motion);
     window.set_auto_power_saver_on_battery(
         controller.settings.performance.auto_power_saver_on_battery,
     );
+    window.set_light_mode(light_mode);
+    window.set_prefer_integrated_gpu(controller.settings.performance.prefer_integrated_gpu);
+    window.set_audio_priority(SharedString::from(
+        controller.settings.performance.audio_priority.clone(),
+    ));
     window.set_renderer_backend(SharedString::from(
         match controller.settings.performance.renderer_backend.as_str() {
             "femtovg" => "FemtoVG (GPU)",
@@ -4642,14 +4657,6 @@ fn sync_performance_settings_to_ui(window: &MainWindow, controller: &AppControll
     ));
     window.set_tray_notifications(controller.settings.performance.tray_notifications);
     window.set_hotkeys_enabled(controller.settings.performance.hotkeys_enabled);
-    window.set_game_mode(SharedString::from(
-        controller.settings.performance.game_mode.clone(),
-    ));
-    window.set_game_mode_safe_buffer(controller.settings.performance.game_mode_safe_buffer);
-    window.set_game_mode_pause_discord(controller.settings.performance.game_mode_pause_discord);
-    window.set_game_processes_text(SharedString::from(
-        controller.settings.performance.game_processes.join(", "),
-    ));
     let tokens = window.global::<ThemeTokens>();
     tokens.set_power_saver_mode(effective_power_saver);
     tokens.set_reduced_motion(effective_reduced);
@@ -5449,14 +5456,6 @@ fn pick_download_folder_dialog(initial_dir: &str) -> Option<String> {
     None
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ActiveUiMode {
-    MainOnly,
-    MainAndMini,
-    MiniOnly,
-    TrayOnly,
-}
-
 #[derive(Default)]
 struct UiShellState {
     main_window: Option<MainWindow>,
@@ -5468,9 +5467,6 @@ struct UiShellState {
     controller: Option<Arc<Mutex<AppController>>>,
     #[cfg(windows)]
     tray: Option<tray::TrayHandle>,
-    pre_game_mode: Option<ActiveUiMode>,
-    game_mode_active: bool,
-    game_mode_paused_by_us: bool,
     cached_lyrics_track_key: Option<String>,
     cached_lyrics_lines: Vec<LyricLineUiItem>,
     cached_lyrics_synced: bool,
@@ -5478,19 +5474,7 @@ struct UiShellState {
     cached_active_lyric_idx: i32,
     last_tray_track_key: Option<String>,
     last_tray_playing: Option<bool>,
-    last_tray_game_active: bool,
     last_tray_background_mode: bool,
-}
-
-impl UiShellState {
-    fn current_mode(&self) -> ActiveUiMode {
-        match (self.main_window.is_some(), self.mini_window.is_some()) {
-            (true, true) => ActiveUiMode::MainAndMini,
-            (true, false) => ActiveUiMode::MainOnly,
-            (false, true) => ActiveUiMode::MiniOnly,
-            (false, false) => ActiveUiMode::TrayOnly,
-        }
-    }
 }
 
 thread_local! {
@@ -5539,7 +5523,6 @@ fn sync_tray_snapshot(force_balloon: bool) {
         let changed = force_balloon
             || sh.last_tray_track_key != track_key
             || sh.last_tray_playing != Some(is_playing)
-            || sh.last_tray_game_active != sh.game_mode_active
             || sh.last_tray_background_mode != bg_mode;
         if !changed {
             return;
@@ -5547,18 +5530,14 @@ fn sync_tray_snapshot(force_balloon: bool) {
         let track_changed = sh.last_tray_track_key != track_key && track_key.is_some();
         sh.last_tray_track_key = track_key;
         sh.last_tray_playing = Some(is_playing);
-        sh.last_tray_game_active = sh.game_mode_active;
         sh.last_tray_background_mode = bg_mode;
 
-        let balloon =
-            if notify_enabled && track_changed && !title.is_empty() && !sh.game_mode_active {
-                Some((title.clone(), artist.clone()))
-            } else {
-                None
-            };
-        let tooltip = if sh.game_mode_active {
-            "RustCord — Mode Game aktif".to_string()
-        } else if !title.is_empty() {
+        let balloon = if notify_enabled && track_changed && !title.is_empty() {
+            Some((title.clone(), artist.clone()))
+        } else {
+            None
+        };
+        let tooltip = if !title.is_empty() {
             format!("RustCord — {title} · {artist}")
         } else {
             "RustCord".to_string()
@@ -5573,7 +5552,6 @@ fn sync_tray_snapshot(force_balloon: bool) {
                 tooltip,
                 track_label,
                 is_playing,
-                game_mode_active: sh.game_mode_active,
                 background_mode: bg_mode,
                 hotkeys_enabled,
             },
@@ -5617,6 +5595,8 @@ fn destroy_main_window(reason: &str) {
             });
             let _ = win.hide();
             drop(win);
+            #[cfg(windows)]
+            frameless_win::clear_main_hwnd();
         }
         sh.controller.clone()
     });
@@ -6040,7 +6020,10 @@ fn create_or_restore_main_window(steal_focus: bool) -> Result<(), slint::Platfor
     #[cfg(windows)]
     if let Some(hwnd) = frameless_win::find_and_store_main_hwnd() {
         frameless_win::configure_frameless_window(hwnd);
-        if !steal_focus {
+        if steal_focus {
+            frameless_win::restore_and_focus_main_window();
+            window.set_window_focused(true);
+        } else {
             frameless_win::show_window_no_activate(hwnd);
         }
     }
@@ -6505,120 +6488,6 @@ fn quit_app_cleanly() {
     let _ = slint::quit_event_loop();
 }
 
-#[cfg(windows)]
-fn set_current_thread_below_normal(below: bool) {
-    use windows::Win32::System::Threading::{
-        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL,
-    };
-    unsafe {
-        let prio = if below {
-            THREAD_PRIORITY_BELOW_NORMAL
-        } else {
-            THREAD_PRIORITY_NORMAL
-        };
-        let _ = SetThreadPriority(GetCurrentThread(), prio);
-    }
-}
-
-#[cfg(windows)]
-fn handle_game_mode_transition(detected: bool, reason: String) {
-    let Some(ctrl) = UI_SHELL.with(|c| c.borrow().controller.clone()) else {
-        return;
-    };
-    let (mode_setting, pause_discord, safe_buffer) = {
-        let st = ctrl.lock().unwrap();
-        (
-            st.settings.performance.game_mode.clone(),
-            st.settings.performance.game_mode_pause_discord,
-            st.settings.performance.game_mode_safe_buffer,
-        )
-    };
-    if mode_setting == "off" {
-        return;
-    }
-
-    if detected {
-        let already = UI_SHELL.with(|c| c.borrow().game_mode_active);
-        if already {
-            return;
-        }
-        let prev_mode = UI_SHELL.with(|c| {
-            let mut sh = c.borrow_mut();
-            let cur = sh.current_mode();
-            sh.pre_game_mode = Some(cur);
-            sh.game_mode_active = true;
-            cur
-        });
-        tracing::info!(
-            target: "rustcord::gamemode",
-            ?prev_mode,
-            %reason,
-            mode = %mode_setting,
-            safe_buffer,
-            "Entering Game Mode — hiding UI and trimming memory"
-        );
-        set_current_thread_below_normal(true);
-        if mode_setting == "hide_and_pause" {
-            let st = ctrl.lock().unwrap();
-            let is_playing = st.playback_ctrl.snapshot().state == PlaybackState::Playing;
-            if is_playing {
-                st.playback.dispatch(PlaybackCommand::TogglePlayPause);
-                UI_SHELL.with(|c| c.borrow_mut().game_mode_paused_by_us = true);
-            }
-        }
-        if pause_discord {
-            ctrl.lock().unwrap().discord_rpc.update_activity(None);
-        }
-        enter_tray_only_mode();
-        sync_tray_snapshot(false);
-    } else {
-        let (was_active, prev_mode, paused_by_us) = UI_SHELL.with(|c| {
-            let mut sh = c.borrow_mut();
-            let was = sh.game_mode_active;
-            sh.game_mode_active = false;
-            let prev = sh.pre_game_mode.take();
-            let paused = sh.game_mode_paused_by_us;
-            sh.game_mode_paused_by_us = false;
-            (was, prev, paused)
-        });
-        if !was_active {
-            return;
-        }
-        tracing::info!(
-            target: "rustcord::gamemode",
-            ?prev_mode,
-            %reason,
-            "Exiting Game Mode — restoring previous UI state without stealing focus"
-        );
-        set_current_thread_below_normal(false);
-        if paused_by_us {
-            ctrl.lock()
-                .unwrap()
-                .playback
-                .dispatch(PlaybackCommand::TogglePlayPause);
-        }
-        if pause_discord {
-            let st = ctrl.lock().unwrap();
-            let snap = st.playback_ctrl.snapshot();
-            sync_discord_presence(&st, &snap);
-        }
-        match prev_mode.unwrap_or(ActiveUiMode::MainOnly) {
-            ActiveUiMode::MainOnly => {
-                let _ = create_or_restore_main_window(false);
-            }
-            ActiveUiMode::MainAndMini => {
-                let _ = create_or_restore_main_window(false);
-                create_or_show_mini_window(false);
-            }
-            ActiveUiMode::MiniOnly => {
-                create_or_show_mini_window(false);
-            }
-            ActiveUiMode::TrayOnly => {}
-        }
-        sync_tray_snapshot(false);
-    }
-}
-
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     let log_dir = crate::diagnostics::rustcord_log_dir();
@@ -6634,6 +6503,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let runtime = Arc::new(
         tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
+            .on_thread_start(|| {
+                #[cfg(windows)]
+                perf_win::set_current_thread_low_priority(true);
+            })
             .enable_all()
             .build()?,
     );
@@ -6656,6 +6529,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "skia" => unsafe { std::env::set_var("SLINT_BACKEND", "winit-skia") },
             "femtovg" => unsafe { std::env::set_var("SLINT_BACKEND", "winit-femtovg") },
             _ => {}
+        }
+    }
+    #[cfg(windows)]
+    {
+        perf_win::apply_integrated_gpu_preference(settings.performance.prefer_integrated_gpu);
+        if settings.performance.light_mode {
+            perf_win::set_process_eco_qos(true);
         }
     }
 
@@ -6702,7 +6582,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "Tidak ada lagu diputar".to_string()
                 },
                 is_playing: pb.state == PlaybackState::Playing,
-                game_mode_active: false,
                 background_mode: start_in_background,
                 hotkeys_enabled,
             }
@@ -6737,10 +6616,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     } else {
                         enter_tray_only_mode();
                     }
-                }
-                tray::TrayCommand::ForceShowUi => {
-                    UI_SHELL.with(|c| c.borrow_mut().game_mode_active = false);
-                    let _ = create_or_restore_main_window(true);
                 }
                 tray::TrayCommand::Quit => {
                     quit_app_cleanly();
@@ -6894,48 +6769,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         });
-    }
-
-    // Background Game Mode monitor (lightweight 2s poll using standard Windows APIs only)
-    #[cfg(windows)]
-    {
-        let ctrl_gm = Arc::clone(&controller);
-        std::thread::Builder::new()
-            .name("rustcord-game-mode".into())
-            .spawn(move || {
-                let mut tracker = game_mode::GameDebounceTracker::default();
-                loop {
-                    std::thread::sleep(Duration::from_secs(2));
-                    let (enabled, procs, excl) = {
-                        let Ok(st) = ctrl_gm.try_lock() else {
-                            continue;
-                        };
-                        (
-                            st.settings.performance.game_mode != "off",
-                            st.settings.performance.game_processes.clone(),
-                            st.settings.performance.game_exclusions.clone(),
-                        )
-                    };
-                    if !enabled {
-                        tracker.reset();
-                        let _ = slint::invoke_from_event_loop(|| {
-                            handle_game_mode_transition(false, "disabled".into());
-                        });
-                        continue;
-                    }
-                    let res = game_mode::detect_game_now(&procs, &excl);
-                    if let Some(entered) = tracker.update(res.detected, Instant::now()) {
-                        let reason = match res.process_name {
-                            Some(p) => format!("{} ({p})", res.reason),
-                            None => res.reason,
-                        };
-                        let _ = slint::invoke_from_event_loop(move || {
-                            handle_game_mode_transition(entered, reason);
-                        });
-                    }
-                }
-            })
-            .ok();
     }
 
     if start_in_background {
@@ -7886,6 +7719,80 @@ fn attach_main_window(
     {
         let weak = window.as_weak();
         let ctrl = Arc::clone(&controller);
+        window.on_toggle_light_mode(move || {
+            let mut state = ctrl.lock().unwrap();
+            let next = !state.settings.performance.light_mode;
+            state.settings.performance.light_mode = next;
+            if next {
+                // Force Shared mode, DSP off, and EcoQoS
+                if state.settings.audio.bit_perfect_exclusive {
+                    state.toggle_bit_perfect();
+                }
+                state.settings.audio.enhanced.enabled = false;
+                state.dsp.eq.enabled = false;
+                state.dsp.enhanced.enabled = false;
+                state.push_dsp_config();
+                #[cfg(windows)]
+                perf_win::set_process_eco_qos(true);
+            } else {
+                #[cfg(windows)]
+                perf_win::set_process_eco_qos(false);
+            }
+            state.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                win.set_bit_perfect_exclusive(state.settings.audio.bit_perfect_exclusive);
+                sync_performance_settings_to_ui(&win, &state);
+                sync_eq_to_ui(&win, &state);
+                trigger_toast(
+                    &win,
+                    if next {
+                        "Mode ringan aktif (Shared, DSP mati, EcoQoS)"
+                    } else {
+                        "Mode ringan dimatikan"
+                    },
+                );
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_prefer_integrated_gpu(move || {
+            let mut state = ctrl.lock().unwrap();
+            let next = !state.settings.performance.prefer_integrated_gpu;
+            state.settings.performance.prefer_integrated_gpu = next;
+            #[cfg(windows)]
+            perf_win::apply_integrated_gpu_preference(next);
+            state.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                sync_performance_settings_to_ui(&win, &state);
+                trigger_toast(&win, "Preferensi GPU disimpan (berlaku setelah restart)");
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_cycle_audio_priority(move || {
+            let mut state = ctrl.lock().unwrap();
+            state.settings.performance.audio_priority =
+                match state.settings.performance.audio_priority.as_str() {
+                    "normal" => "high",
+                    "high" => "pro",
+                    _ => "normal",
+                }
+                .to_string();
+            let prio = state.settings.performance.audio_priority.clone();
+            state.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                sync_performance_settings_to_ui(&win, &state);
+                trigger_toast(&win, &format!("Prioritas audio: {prio}"));
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
         window.on_toggle_close_main_on_mini(move || {
             let mut state = ctrl.lock().unwrap();
             state.settings.performance.close_main_on_mini =
@@ -7961,92 +7868,6 @@ fn attach_main_window(
                         "Pintasan global dimatikan"
                     },
                 );
-            }
-        });
-    }
-    {
-        let weak = window.as_weak();
-        let ctrl = Arc::clone(&controller);
-        window.on_cycle_game_mode(move || {
-            let mut state = ctrl.lock().unwrap();
-            state.settings.performance.game_mode =
-                match state.settings.performance.game_mode.as_str() {
-                    "hide" => "hide_and_pause",
-                    "hide_and_pause" => "off",
-                    _ => "hide",
-                }
-                .to_string();
-            state.persist_settings();
-            if let Some(win) = weak.upgrade() {
-                sync_performance_settings_to_ui(&win, &state);
-            }
-        });
-    }
-    {
-        let weak = window.as_weak();
-        let ctrl = Arc::clone(&controller);
-        window.on_toggle_game_mode_safe_buffer(move || {
-            let mut state = ctrl.lock().unwrap();
-            state.settings.performance.game_mode_safe_buffer =
-                !state.settings.performance.game_mode_safe_buffer;
-            state.persist_settings();
-            if let Some(win) = weak.upgrade() {
-                sync_performance_settings_to_ui(&win, &state);
-            }
-        });
-    }
-    {
-        let weak = window.as_weak();
-        let ctrl = Arc::clone(&controller);
-        window.on_toggle_game_mode_pause_discord(move || {
-            let mut state = ctrl.lock().unwrap();
-            state.settings.performance.game_mode_pause_discord =
-                !state.settings.performance.game_mode_pause_discord;
-            state.persist_settings();
-            if let Some(win) = weak.upgrade() {
-                sync_performance_settings_to_ui(&win, &state);
-            }
-        });
-    }
-    {
-        let weak = window.as_weak();
-        window.on_refresh_running_processes(move || {
-            #[cfg(windows)]
-            let procs = game_mode::list_running_user_processes();
-            #[cfg(not(windows))]
-            let procs: Vec<String> = Vec::new();
-            if let Some(win) = weak.upgrade() {
-                let items: Vec<SharedString> = procs.into_iter().map(SharedString::from).collect();
-                win.set_running_processes_list(ModelRc::new(VecModel::from(items)));
-            }
-        });
-    }
-    {
-        let weak = window.as_weak();
-        let ctrl = Arc::clone(&controller);
-        window.on_add_game_process(move |proc_name| {
-            let trimmed = proc_name.trim().to_string();
-            if trimmed.is_empty() {
-                return;
-            }
-            let mut state = ctrl.lock().unwrap();
-            if !state
-                .settings
-                .performance
-                .game_processes
-                .iter()
-                .any(|p| p.eq_ignore_ascii_case(&trimmed))
-            {
-                state
-                    .settings
-                    .performance
-                    .game_processes
-                    .push(trimmed.clone());
-                state.persist_settings();
-            }
-            if let Some(win) = weak.upgrade() {
-                sync_performance_settings_to_ui(&win, &state);
-                trigger_toast(&win, &format!("Ditambahkan ke daftar game: {trimmed}"));
             }
         });
     }
@@ -8119,6 +7940,80 @@ fn attach_main_window(
     {
         let weak = window.as_weak();
         let ctrl = Arc::clone(&controller);
+        window.on_toggle_light_mode(move || {
+            let mut state = ctrl.lock().unwrap();
+            let next = !state.settings.performance.light_mode;
+            state.settings.performance.light_mode = next;
+            if next {
+                // Force Shared mode, DSP off, and EcoQoS
+                if state.settings.audio.bit_perfect_exclusive {
+                    state.toggle_bit_perfect();
+                }
+                state.settings.audio.enhanced.enabled = false;
+                state.dsp.eq.enabled = false;
+                state.dsp.enhanced.enabled = false;
+                state.push_dsp_config();
+                #[cfg(windows)]
+                perf_win::set_process_eco_qos(true);
+            } else {
+                #[cfg(windows)]
+                perf_win::set_process_eco_qos(false);
+            }
+            state.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                win.set_bit_perfect_exclusive(state.settings.audio.bit_perfect_exclusive);
+                sync_performance_settings_to_ui(&win, &state);
+                sync_eq_to_ui(&win, &state);
+                trigger_toast(
+                    &win,
+                    if next {
+                        "Mode ringan aktif (Shared, DSP mati, EcoQoS)"
+                    } else {
+                        "Mode ringan dimatikan"
+                    },
+                );
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_prefer_integrated_gpu(move || {
+            let mut state = ctrl.lock().unwrap();
+            let next = !state.settings.performance.prefer_integrated_gpu;
+            state.settings.performance.prefer_integrated_gpu = next;
+            #[cfg(windows)]
+            perf_win::apply_integrated_gpu_preference(next);
+            state.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                sync_performance_settings_to_ui(&win, &state);
+                trigger_toast(&win, "Preferensi GPU disimpan (berlaku setelah restart)");
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_cycle_audio_priority(move || {
+            let mut state = ctrl.lock().unwrap();
+            state.settings.performance.audio_priority =
+                match state.settings.performance.audio_priority.as_str() {
+                    "normal" => "high",
+                    "high" => "pro",
+                    _ => "normal",
+                }
+                .to_string();
+            let prio = state.settings.performance.audio_priority.clone();
+            state.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                sync_performance_settings_to_ui(&win, &state);
+                trigger_toast(&win, &format!("Prioritas audio: {prio}"));
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
         window.on_toggle_close_main_on_mini(move || {
             let mut state = ctrl.lock().unwrap();
             state.settings.performance.close_main_on_mini =
@@ -8194,92 +8089,6 @@ fn attach_main_window(
                         "Pintasan global dimatikan"
                     },
                 );
-            }
-        });
-    }
-    {
-        let weak = window.as_weak();
-        let ctrl = Arc::clone(&controller);
-        window.on_cycle_game_mode(move || {
-            let mut state = ctrl.lock().unwrap();
-            state.settings.performance.game_mode =
-                match state.settings.performance.game_mode.as_str() {
-                    "hide" => "hide_and_pause",
-                    "hide_and_pause" => "off",
-                    _ => "hide",
-                }
-                .to_string();
-            state.persist_settings();
-            if let Some(win) = weak.upgrade() {
-                sync_performance_settings_to_ui(&win, &state);
-            }
-        });
-    }
-    {
-        let weak = window.as_weak();
-        let ctrl = Arc::clone(&controller);
-        window.on_toggle_game_mode_safe_buffer(move || {
-            let mut state = ctrl.lock().unwrap();
-            state.settings.performance.game_mode_safe_buffer =
-                !state.settings.performance.game_mode_safe_buffer;
-            state.persist_settings();
-            if let Some(win) = weak.upgrade() {
-                sync_performance_settings_to_ui(&win, &state);
-            }
-        });
-    }
-    {
-        let weak = window.as_weak();
-        let ctrl = Arc::clone(&controller);
-        window.on_toggle_game_mode_pause_discord(move || {
-            let mut state = ctrl.lock().unwrap();
-            state.settings.performance.game_mode_pause_discord =
-                !state.settings.performance.game_mode_pause_discord;
-            state.persist_settings();
-            if let Some(win) = weak.upgrade() {
-                sync_performance_settings_to_ui(&win, &state);
-            }
-        });
-    }
-    {
-        let weak = window.as_weak();
-        window.on_refresh_running_processes(move || {
-            #[cfg(windows)]
-            let procs = game_mode::list_running_user_processes();
-            #[cfg(not(windows))]
-            let procs: Vec<String> = Vec::new();
-            if let Some(win) = weak.upgrade() {
-                let items: Vec<SharedString> = procs.into_iter().map(SharedString::from).collect();
-                win.set_running_processes_list(ModelRc::new(VecModel::from(items)));
-            }
-        });
-    }
-    {
-        let weak = window.as_weak();
-        let ctrl = Arc::clone(&controller);
-        window.on_add_game_process(move |proc_name| {
-            let trimmed = proc_name.trim().to_string();
-            if trimmed.is_empty() {
-                return;
-            }
-            let mut state = ctrl.lock().unwrap();
-            if !state
-                .settings
-                .performance
-                .game_processes
-                .iter()
-                .any(|p| p.eq_ignore_ascii_case(&trimmed))
-            {
-                state
-                    .settings
-                    .performance
-                    .game_processes
-                    .push(trimmed.clone());
-                state.persist_settings();
-            }
-            if let Some(win) = weak.upgrade() {
-                sync_performance_settings_to_ui(&win, &state);
-                trigger_toast(&win, &format!("Ditambahkan ke daftar game: {trimmed}"));
             }
         });
     }
@@ -8370,6 +8179,80 @@ fn attach_main_window(
     {
         let weak = window.as_weak();
         let ctrl = Arc::clone(&controller);
+        window.on_toggle_light_mode(move || {
+            let mut state = ctrl.lock().unwrap();
+            let next = !state.settings.performance.light_mode;
+            state.settings.performance.light_mode = next;
+            if next {
+                // Force Shared mode, DSP off, and EcoQoS
+                if state.settings.audio.bit_perfect_exclusive {
+                    state.toggle_bit_perfect();
+                }
+                state.settings.audio.enhanced.enabled = false;
+                state.dsp.eq.enabled = false;
+                state.dsp.enhanced.enabled = false;
+                state.push_dsp_config();
+                #[cfg(windows)]
+                perf_win::set_process_eco_qos(true);
+            } else {
+                #[cfg(windows)]
+                perf_win::set_process_eco_qos(false);
+            }
+            state.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                win.set_bit_perfect_exclusive(state.settings.audio.bit_perfect_exclusive);
+                sync_performance_settings_to_ui(&win, &state);
+                sync_eq_to_ui(&win, &state);
+                trigger_toast(
+                    &win,
+                    if next {
+                        "Mode ringan aktif (Shared, DSP mati, EcoQoS)"
+                    } else {
+                        "Mode ringan dimatikan"
+                    },
+                );
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_toggle_prefer_integrated_gpu(move || {
+            let mut state = ctrl.lock().unwrap();
+            let next = !state.settings.performance.prefer_integrated_gpu;
+            state.settings.performance.prefer_integrated_gpu = next;
+            #[cfg(windows)]
+            perf_win::apply_integrated_gpu_preference(next);
+            state.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                sync_performance_settings_to_ui(&win, &state);
+                trigger_toast(&win, "Preferensi GPU disimpan (berlaku setelah restart)");
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        window.on_cycle_audio_priority(move || {
+            let mut state = ctrl.lock().unwrap();
+            state.settings.performance.audio_priority =
+                match state.settings.performance.audio_priority.as_str() {
+                    "normal" => "high",
+                    "high" => "pro",
+                    _ => "normal",
+                }
+                .to_string();
+            let prio = state.settings.performance.audio_priority.clone();
+            state.persist_settings();
+            if let Some(win) = weak.upgrade() {
+                sync_performance_settings_to_ui(&win, &state);
+                trigger_toast(&win, &format!("Prioritas audio: {prio}"));
+            }
+        });
+    }
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
         window.on_toggle_close_main_on_mini(move || {
             let mut state = ctrl.lock().unwrap();
             state.settings.performance.close_main_on_mini =
@@ -8445,92 +8328,6 @@ fn attach_main_window(
                         "Pintasan global dimatikan"
                     },
                 );
-            }
-        });
-    }
-    {
-        let weak = window.as_weak();
-        let ctrl = Arc::clone(&controller);
-        window.on_cycle_game_mode(move || {
-            let mut state = ctrl.lock().unwrap();
-            state.settings.performance.game_mode =
-                match state.settings.performance.game_mode.as_str() {
-                    "hide" => "hide_and_pause",
-                    "hide_and_pause" => "off",
-                    _ => "hide",
-                }
-                .to_string();
-            state.persist_settings();
-            if let Some(win) = weak.upgrade() {
-                sync_performance_settings_to_ui(&win, &state);
-            }
-        });
-    }
-    {
-        let weak = window.as_weak();
-        let ctrl = Arc::clone(&controller);
-        window.on_toggle_game_mode_safe_buffer(move || {
-            let mut state = ctrl.lock().unwrap();
-            state.settings.performance.game_mode_safe_buffer =
-                !state.settings.performance.game_mode_safe_buffer;
-            state.persist_settings();
-            if let Some(win) = weak.upgrade() {
-                sync_performance_settings_to_ui(&win, &state);
-            }
-        });
-    }
-    {
-        let weak = window.as_weak();
-        let ctrl = Arc::clone(&controller);
-        window.on_toggle_game_mode_pause_discord(move || {
-            let mut state = ctrl.lock().unwrap();
-            state.settings.performance.game_mode_pause_discord =
-                !state.settings.performance.game_mode_pause_discord;
-            state.persist_settings();
-            if let Some(win) = weak.upgrade() {
-                sync_performance_settings_to_ui(&win, &state);
-            }
-        });
-    }
-    {
-        let weak = window.as_weak();
-        window.on_refresh_running_processes(move || {
-            #[cfg(windows)]
-            let procs = game_mode::list_running_user_processes();
-            #[cfg(not(windows))]
-            let procs: Vec<String> = Vec::new();
-            if let Some(win) = weak.upgrade() {
-                let items: Vec<SharedString> = procs.into_iter().map(SharedString::from).collect();
-                win.set_running_processes_list(ModelRc::new(VecModel::from(items)));
-            }
-        });
-    }
-    {
-        let weak = window.as_weak();
-        let ctrl = Arc::clone(&controller);
-        window.on_add_game_process(move |proc_name| {
-            let trimmed = proc_name.trim().to_string();
-            if trimmed.is_empty() {
-                return;
-            }
-            let mut state = ctrl.lock().unwrap();
-            if !state
-                .settings
-                .performance
-                .game_processes
-                .iter()
-                .any(|p| p.eq_ignore_ascii_case(&trimmed))
-            {
-                state
-                    .settings
-                    .performance
-                    .game_processes
-                    .push(trimmed.clone());
-                state.persist_settings();
-            }
-            if let Some(win) = weak.upgrade() {
-                sync_performance_settings_to_ui(&win, &state);
-                trigger_toast(&win, &format!("Ditambahkan ke daftar game: {trimmed}"));
             }
         });
     }
@@ -10651,6 +10448,7 @@ fn attach_main_window(
     {
         let weak = window.as_weak();
         let ctrl = Arc::clone(&controller);
+        let mut unfocused_lyric_tick: u8 = 0;
         lyric_sync_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(125),
@@ -10660,6 +10458,15 @@ fn attach_main_window(
                 };
                 if win.window().is_minimized() || !win.window().is_visible() {
                     return;
+                }
+                if !win.get_window_focused() {
+                    if win.get_light_mode() {
+                        return;
+                    }
+                    unfocused_lyric_tick = unfocused_lyric_tick.wrapping_add(1);
+                    if !unfocused_lyric_tick.is_multiple_of(2) {
+                        return;
+                    }
                 }
                 if !win.get_is_playing()
                     || !win.get_lyrics_synced()
@@ -10703,6 +10510,7 @@ fn attach_main_window(
         let weak = window.as_weak();
         let ctrl = Arc::clone(&controller);
         let mut last_ui_artwork_key: Option<String> = None;
+        let mut unfocused_pb_tick: u8 = 0;
         playback_timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(250),
@@ -10711,6 +10519,29 @@ fn attach_main_window(
                     return;
                 };
                 let ui_hidden = win.window().is_minimized() || !win.window().is_visible();
+                #[cfg(windows)]
+                let focused_now = if ui_hidden {
+                    false
+                } else {
+                    frameless_win::is_window_focused()
+                };
+                #[cfg(not(windows))]
+                let focused_now = !ui_hidden;
+                #[cfg(windows)]
+                {
+                    let want_eco = ui_hidden || !focused_now || win.get_light_mode();
+                    perf_win::set_process_eco_qos(want_eco);
+                }
+                let skip_unfocused_ui = if !ui_hidden && !focused_now {
+                    if win.get_light_mode() {
+                        true
+                    } else {
+                        unfocused_pb_tick = unfocused_pb_tick.wrapping_add(1);
+                        !unfocused_pb_tick.is_multiple_of(2)
+                    }
+                } else {
+                    false
+                };
                 let mut restore_artwork: Option<(
                     SourceTrack,
                     ArtworkPipeline,
@@ -10721,7 +10552,7 @@ fn attach_main_window(
                     let Ok(mut state) = ctrl.try_lock() else {
                         return;
                     };
-                    if !ui_hidden {
+                    if !ui_hidden && !skip_unfocused_ui {
                         if !win.get_has_track_artwork()
                             && let Some(ref trk) = state.playback_ctrl.snapshot().current_track
                             && last_ui_artwork_key.as_deref() != Some(&trk.track_key)

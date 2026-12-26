@@ -25,6 +25,10 @@ static ORIG_WNDPROC: AtomicIsize = AtomicIsize::new(0);
 static MINI_ORIG_WNDPROC: AtomicIsize = AtomicIsize::new(0);
 static MINI_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
 
+pub fn clear_main_hwnd() {
+    MAIN_HWND_RAW.store(0, Ordering::Relaxed);
+}
+
 pub fn find_and_store_main_hwnd() -> Option<HWND> {
     let hwnd = unsafe { FindWindowW(None, w!("RustCord")) }.ok()?;
     if hwnd.0.is_null() {
@@ -207,10 +211,13 @@ pub fn configure_frameless_window(hwnd: HWND) {
             );
         }
 
-        if ORIG_WNDPROC.load(Ordering::Relaxed) == 0 {
-            let prev =
-                SetWindowLongPtrW(hwnd, GWLP_WNDPROC, frameless_wndproc as *const () as isize);
-            ORIG_WNDPROC.store(prev, Ordering::Relaxed);
+        let cur_proc = GetWindowLongPtrW(hwnd, GWLP_WNDPROC);
+        let target_proc = frameless_wndproc as *const () as isize;
+        if cur_proc != target_proc {
+            let prev = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, target_proc);
+            if prev != target_proc {
+                ORIG_WNDPROC.store(prev, Ordering::Relaxed);
+            }
         }
 
         // Enable native Windows 11 rounded corners + shadow (DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2)

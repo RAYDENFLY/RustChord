@@ -32,10 +32,9 @@ use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 struct MmcssGuard(Option<HANDLE>);
 
 impl MmcssGuard {
-    fn enter_pro_audio() -> Self {
+    fn enter(task_name: windows::core::PCWSTR) -> Self {
         let mut task_index = 0u32;
-        let handle =
-            unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut task_index) }.ok();
+        let handle = unsafe { AvSetMmThreadCharacteristicsW(task_name, &mut task_index) }.ok();
         Self(handle)
     }
 }
@@ -381,7 +380,8 @@ fn run_exclusive_render_thread(
     }
 
     let _ = init_tx.send(Ok(buffer_frames));
-    let _mmcss = MmcssGuard::enter_pro_audio();
+    // Exclusive mode uses "Audio" MMCSS task by default (lower preemption impact than "Pro Audio").
+    let _mmcss = MmcssGuard::enter(w!("Audio"));
 
     while !stop_flag.load(Ordering::Acquire) {
         let wait = unsafe { WaitForSingleObject(event.0, 200) };

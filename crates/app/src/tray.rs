@@ -31,7 +31,6 @@ const CMD_PREV: usize = 1003;
 const CMD_OPEN_MAIN: usize = 1004;
 const CMD_OPEN_MINI: usize = 1005;
 const CMD_TOGGLE_BG: usize = 1006;
-const CMD_FORCE_SHOW_UI: usize = 1007;
 const CMD_QUIT: usize = 1008;
 
 const HK_PLAY_PAUSE: i32 = 1;
@@ -48,7 +47,6 @@ pub enum TrayCommand {
     OpenMini,
     ToggleMini,
     ToggleBackgroundMode,
-    ForceShowUi,
     Quit,
 }
 
@@ -58,7 +56,6 @@ pub struct TrayStateSnapshot {
     pub track_label: String,
     pub is_playing: bool,
     pub background_mode: bool,
-    pub game_mode_active: bool,
     pub hotkeys_enabled: bool,
 }
 
@@ -279,15 +276,6 @@ fn show_context_menu(hwnd: HWND, shared: &Arc<Mutex<SharedTrayState>>) {
             CMD_TOGGLE_BG,
             windows::core::PCWSTR(bg_lbl.as_ptr()),
         );
-        if snap.game_mode_active {
-            let force_lbl = to_wide_null("Paksa tampilkan UI (Mode Game aktif)");
-            let _ = AppendMenuW(
-                menu,
-                MF_STRING,
-                CMD_FORCE_SHOW_UI,
-                windows::core::PCWSTR(force_lbl.as_ptr()),
-            );
-        }
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         let quit_lbl = to_wide_null("Keluar");
         let _ = AppendMenuW(
@@ -318,7 +306,6 @@ fn show_context_menu(hwnd: HWND, shared: &Arc<Mutex<SharedTrayState>>) {
             CMD_OPEN_MAIN => Some(TrayCommand::OpenMain),
             CMD_OPEN_MINI => Some(TrayCommand::OpenMini),
             CMD_TOGGLE_BG => Some(TrayCommand::ToggleBackgroundMode),
-            CMD_FORCE_SHOW_UI => Some(TrayCommand::ForceShowUi),
             CMD_QUIT => Some(TrayCommand::Quit),
             _ => None,
         };

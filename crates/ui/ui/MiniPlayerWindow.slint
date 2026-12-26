@@ -555,12 +555,12 @@ export component MiniPlayerWindow inherits Window {
             }
         }
 
-        // Vertical Volume Popover Window (above speaker icon, never clipped by mini window bounds)
+        // Vertical Volume Popover Window (above speaker icon, compact height)
         volume-popup := PopupWindow {
-            x: clamp(root.width - 60px, 8px, max(8px, root.width - 56px));
-            y: max(-172px, -root.height + 12px);
-            width: 48px;
-            height: 172px;
+            x: clamp(root.width - 58px, 8px, max(8px, root.width - 54px));
+            y: max(-140px, -root.height + 10px);
+            width: 44px;
+            height: 138px;
             close-policy: close-on-click-outside;
 
             Rectangle {
@@ -609,7 +609,7 @@ export component MiniPlayerWindow inherits Window {
                             volume: root.volume;
                             muted: root.muted;
                             locked: root.bit-perfect-exclusive;
-                            slider-height: 110px;
+                            slider-height: 82px;
                             volume-changed(v) => { root.volume-changed(v); }
                             pointer-activity => { vol-leave-timer.restart(); }
                         }

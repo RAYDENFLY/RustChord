@@ -1190,12 +1190,9 @@ export component ContentArea inherits Rectangle {
     in property <string> close-action: "ask";
     in property <bool> tray-notifications: false;
     in property <bool> hotkeys-enabled: false;
-    in property <string> game-mode: "hide";
-    in property <bool> game-mode-safe-buffer: true;
-    in property <bool> game-mode-pause-discord: false;
-    in property <string> game-processes-text: "";
-    in property <[string]> running-processes-list;
-    in-out property <bool> game-proc-picker-open: false;
+    in property <bool> light-mode: false;
+    in property <bool> prefer-integrated-gpu: true;
+    in property <string> audio-priority: "normal";
 
     // Source & Addon Management state
     in property <bool> yt-enabled: true;
@@ -1432,11 +1429,9 @@ export component ContentArea inherits Rectangle {
     callback cycle-close-action();
     callback toggle-tray-notifications();
     callback toggle-hotkeys-enabled();
-    callback cycle-game-mode();
-    callback toggle-game-mode-safe-buffer();
-    callback toggle-game-mode-pause-discord();
-    callback refresh-running-processes();
-    callback add-game-process(string);
+    callback toggle-light-mode();
+    callback toggle-prefer-integrated-gpu();
+    callback cycle-audio-priority();
 
     property <bool> compact-width: root.width < 940px;
     property <bool> yt-menu-open: false;
@@ -3882,6 +3877,18 @@ export component ContentArea inherits Rectangle {
                                 clicked => { root.cycle-renderer-backend(); }
                             }
                             SettingActionRow {
+                                title: "Mode ringan";
+                                description: "Paksa mode Shared, matikan DSP, hentikan render UI saat tidak fokus, dan aktifkan EcoQoS";
+                                action-label: root.light-mode ? "Aktif" : "Nonaktif";
+                                clicked => { root.toggle-light-mode(); }
+                            }
+                            SettingActionRow {
+                                title: "GPU hemat daya (Integrated)";
+                                description: "Arahkan Windows UserGpuPreferences ke Power Saving agar tidak berebut GPU diskrit dengan game";
+                                action-label: root.prefer-integrated-gpu ? "Aktif" : "Nonaktif";
+                                clicked => { root.toggle-prefer-integrated-gpu(); }
+                            }
+                            SettingActionRow {
                                 title: "Tutup jendela utama saat Mini dibuka";
                                 description: "Bebaskan RAM jendela utama (~50-100 MB) saat berpindah ke Jendela Mini";
                                 action-label: root.close-main-on-mini ? "Aktif" : "Nonaktif";
@@ -3910,74 +3917,6 @@ export component ContentArea inherits Rectangle {
                                 description: "Ctrl+Alt+Space (Putar/Jeda), Panah Kanan/Kiri (Next/Prev), Ctrl+Alt+M (Mini)";
                                 action-label: root.hotkeys-enabled ? "Aktif" : "Nonaktif";
                                 clicked => { root.toggle-hotkeys-enabled(); }
-                            }
-                            SettingActionRow {
-                                title: "Mode Game (deteksi anti-cheat safe)";
-                                description: "Otomatis bebaskan UI saat game fullscreen/borderless aktif (debounce 5 dtk)";
-                                action-label: root.game-mode == "off" ? "Mati" : (root.game-mode == "hide_and_pause" ? "Sembunyi & Jeda" : "Sembunyikan UI");
-                                clicked => { root.cycle-game-mode(); }
-                            }
-                            SettingActionRow {
-                                title: "Buffer aman saat game";
-                                description: "Pertahankan prioritas audio MMCSS Pro Audio & buffer anti-underrun saat game berjalan";
-                                action-label: root.game-mode-safe-buffer ? "Aktif" : "Nonaktif";
-                                clicked => { root.toggle-game-mode-safe-buffer(); }
-                            }
-                            SettingActionRow {
-                                title: "Matikan Discord saat game";
-                                description: "Bersihkan Rich Presence RustCord selama Mode Game aktif";
-                                action-label: root.game-mode-pause-discord ? "Ya" : "Tidak";
-                                clicked => { root.toggle-game-mode-pause-discord(); }
-                            }
-                            Rectangle {
-                                min-height: 54px;
-                                border-radius: ThemeTokens.radius-md;
-                                background: ThemeTokens.glass-bg;
-                                border-width: 1px;
-                                border-color: ThemeTokens.glass-border;
-                                VerticalLayout {
-                                    padding: 12px;
-                                    spacing: 8px;
-                                    HorizontalLayout {
-                                        spacing: 8px;
-                                        VerticalLayout {
-                                            horizontal-stretch: 1;
-                                            spacing: 2px;
-                                            Text { text: "Daftar proses game"; font-size: 13px; font-weight: 500; color: ThemeTokens.text-primary; }
-                                            Text { text: root.game-processes-text; font-size: 11px; color: ThemeTokens.text-secondary; wrap: word-wrap; }
-                                        }
-                                        ActionButton {
-                                            label: root.game-proc-picker-open ? "Tutup" : "Tambah game dari proses yang berjalan";
-                                            btn-height: 30px;
-                                            clicked => {
-                                                root.game-proc-picker-open = !root.game-proc-picker-open;
-                                                if (root.game-proc-picker-open) {
-                                                    root.refresh-running-processes();
-                                                }
-                                            }
-                                        }
-                                    }
-                                    if root.game-proc-picker-open: VerticalLayout {
-                                        spacing: 4px;
-                                        for proc in root.running-processes-list: Rectangle {
-                                            height: 28px;
-                                            border-radius: 6px;
-                                            background: gp-ta.has-hover ? ThemeTokens.glass-bg-elevated : transparent;
-                                            gp-ta := TouchArea {
-                                                mouse-cursor: pointer;
-                                                clicked => {
-                                                    root.add-game-process(proc);
-                                                    root.game-proc-picker-open = false;
-                                                }
-                                            }
-                                            HorizontalLayout {
-                                                padding-left: 8px; padding-right: 8px;
-                                                Text { horizontal-stretch: 1; text: proc; font-size: 11px; color: ThemeTokens.text-primary; vertical-alignment: center; }
-                                                Text { text: "+ Tambah"; font-size: 11px; font-weight: 600; color: ThemeTokens.accent; vertical-alignment: center; }
-                                            }
-                                        }
-                                    }
-                                }
                             }
 
                             Text {
@@ -4339,6 +4278,19 @@ export component ContentArea inherits Rectangle {
                                 : "Akses perangkat keras langsung melewati mixer Windows (DSP, EQ, limiter, & crossfade dimatikan saat aktif).";
                             action-label: bit-perfect-exclusive ? "Bit-Perfect Aktif" : "Mode Berbagi";
                             clicked => { root.toggle-bit-perfect(); }
+                        }
+                        if bit-perfect-exclusive: Text {
+                            text: "Peringatan: Mode Exclusive dapat mengganggu audio game atau aplikasi lain.";
+                            font-size: 11px;
+                            font-weight: 500;
+                            color: #FFB340;
+                            wrap: word-wrap;
+                        }
+                        SettingActionRow {
+                            title: "Prioritas audio";
+                            description: "Normal memakai MMCSS Audio standar (disarankan saat gaming); Pro hanya untuk Bit-perfect/Exclusive";
+                            action-label: root.audio-priority == "pro" ? "Pro" : (root.audio-priority == "high" ? "Tinggi" : "Normal");
+                            clicked => { root.cycle-audio-priority(); }
                         }
                         Text {
                             text: "Catatan: Stream YouTube Music (Opus/AAC) bersifat lossy sehingga tidak dapat bit-perfect terhadap master, hanya di-decode bersih tanpa proses tambahan. Pengaturan EQ & Enhanced Audio tersedia di popover Efek Audio atau tab Efek & EQ.";

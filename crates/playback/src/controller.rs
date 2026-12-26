@@ -110,6 +110,21 @@ impl PlaybackController {
         thread::Builder::new()
             .name("bitchord-decoder".to_string())
             .spawn(move || {
+                #[cfg(windows)]
+                {
+                    unsafe extern "system" {
+                        fn GetCurrentThread() -> *mut std::ffi::c_void;
+                        fn SetThreadPriority(
+                            h_thread: *mut std::ffi::c_void,
+                            n_priority: i32,
+                        ) -> i32;
+                    }
+                    // Keep single-thread decode/DSP below normal so it never preempts foreground games.
+                    const THREAD_PRIORITY_BELOW_NORMAL: i32 = -1;
+                    unsafe {
+                        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+                    }
+                }
                 decoder_worker_loop(
                     cmd_rx,
                     snap_clone,
