@@ -390,7 +390,9 @@ pub fn export_autoeq_peq(cfg: &EqConfig) -> String {
             FilterType::HighShelf => "HSC",
             FilterType::HighPass => "HPQ",
             FilterType::LowPass => "LPQ",
+            FilterType::BandPass => "BP",
             FilterType::Notch => "NO",
+            FilterType::AllPass => "AP",
         };
         out.push_str(&format!(
             "Filter {}: {} {} Fc {:.1} Hz Gain {:.2} dB Q {:.3}\n",

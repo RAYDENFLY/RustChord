@@ -9,8 +9,10 @@ use windows::Win32::System::Registry::{
 use windows::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentThread, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
     PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
-    ProcessPowerThrottling, SetProcessInformation, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
-    THREAD_PRIORITY_NORMAL,
+    ProcessPowerThrottling, SetProcessInformation, SetThreadInformation, SetThreadPriority,
+    THREAD_POWER_THROTTLING_CURRENT_VERSION, THREAD_POWER_THROTTLING_EXECUTION_SPEED,
+    THREAD_POWER_THROTTLING_STATE, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_BELOW_NORMAL,
+    THREAD_PRIORITY_NORMAL, ThreadPowerThrottling,
 };
 use windows::core::{PCWSTR, w};
 
@@ -25,6 +27,25 @@ pub fn set_current_thread_low_priority(low: bool) {
             THREAD_PRIORITY_NORMAL
         };
         let _ = SetThreadPriority(GetCurrentThread(), prio);
+    }
+}
+
+/// Exempt the current audio/decoder thread from Windows EcoQoS throttling and elevate priority
+/// so playback remains glitch-free even when the window is minimized or power-saver mode is active.
+pub fn exempt_audio_thread_from_eco_qos() {
+    let state = THREAD_POWER_THROTTLING_STATE {
+        Version: THREAD_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: THREAD_POWER_THROTTLING_EXECUTION_SPEED,
+        StateMask: 0,
+    };
+    unsafe {
+        let _ = SetThreadInformation(
+            GetCurrentThread(),
+            ThreadPowerThrottling,
+            (&state as *const THREAD_POWER_THROTTLING_STATE).cast::<c_void>(),
+            std::mem::size_of::<THREAD_POWER_THROTTLING_STATE>() as u32,
+        );
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
     }
 }
 

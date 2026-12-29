@@ -20,6 +20,7 @@ pub enum PlaybackState {
 
 /// Thread-safe commands sent to `PlaybackController` without blocking the UI thread.
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum PlaybackEngineCommand {
     LoadTrack {
         track: Box<SourceTrack>,

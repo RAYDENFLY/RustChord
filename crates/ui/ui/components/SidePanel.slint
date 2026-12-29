@@ -68,6 +68,7 @@ export component SegmentedTabBar inherits Rectangle {
 
 export struct LyricLineUiItem {
     text: string,
+    translated-text: string,
     start-secs: float,
     has-timestamp: bool,
     is-active: bool,
@@ -112,6 +113,8 @@ export struct AudioOutputUiModel {
     bit-perfect-status: string,
     conversion-status: string,
     error-message: string,
+    quality-verdict: string,
+    device-warning: string,
 }
 
 export struct EnhancedUiModel {
@@ -865,6 +868,7 @@ export component SidePanel inherits Rectangle {
     callback toggle-bit-perfect();
     callback refresh-audio-devices();
     callback select-audio-device(string);
+    callback open-windows-sound-settings();
     callback select-queue-item(int);
     callback remove-manual-queue-item(int);
     callback move-manual-queue-item(int, int);
@@ -1283,11 +1287,12 @@ export component SidePanel inherits Rectangle {
                                     }
                                 }
                             }
-                            HorizontalLayout {
+                            VerticalLayout {
                                 padding-left: 8px;
                                 padding-right: 8px;
                                 padding-top: 5px;
                                 padding-bottom: 5px;
+                                spacing: 2px;
                                 Text {
                                     text: lyr.text;
                                     font-size: max(15px, (root.lyrics-font-size - 6.0) * 1px);
@@ -1296,6 +1301,15 @@ export component SidePanel inherits Rectangle {
                                     opacity: is-interlude
                                         ? (lyr.is-active ? 0.65 : 0.18)
                                         : ((!lyrics-synced || lyr.is-active) ? 1.0 : 0.50);
+                                    wrap: word-wrap;
+                                    animate opacity, color { duration: 300ms; easing: ThemeTokens.ease-out; }
+                                }
+                                if !is-interlude && lyr.translated-text != "": Text {
+                                    text: lyr.translated-text;
+                                    font-size: max(12px, (root.lyrics-font-size - 9.0) * 1px);
+                                    font-weight: 500;
+                                    color: (lyrics-synced && lyr.is-active) ? #FFFFFF : ThemeTokens.text-secondary;
+                                    opacity: (lyrics-synced && lyr.is-active) ? 0.78 : 0.44;
                                     wrap: word-wrap;
                                     animate opacity, color { duration: 300ms; easing: ThemeTokens.ease-out; }
                                 }
@@ -1481,7 +1495,42 @@ export component SidePanel inherits Rectangle {
             InfoRow { label: "Bit-Perfect"; value: audio-output.bit-perfect-status; }
             InfoRow { label: "DSP / Efek"; value: root.enhanced.status-summary; }
             InfoRow { label: "Konversi"; value: audio-output.conversion-status; }
+            InfoRow { label: "Status Kualitas"; value: audio-output.quality-verdict; }
             InfoRow { label: "Volume Utama"; value: Math.round(volume * 100) + "%"; }
+
+            if audio-output.device-warning != "": Rectangle {
+                border-radius: ThemeTokens.radius-sm;
+                background: rgba(255, 180, 60, 0.10);
+                border-width: 1px;
+                border-color: rgba(255, 180, 60, 0.30);
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 8px;
+                    Text {
+                        text: audio-output.device-warning;
+                        font-size: 11px;
+                        color: ThemeTokens.text-primary;
+                        wrap: word-wrap;
+                    }
+                    Rectangle {
+                        height: 28px;
+                        border-radius: ThemeTokens.radius-xs;
+                        background: snd-btn-ta.has-hover ? rgba(255, 180, 60, 0.24) : rgba(255, 180, 60, 0.16);
+                        snd-btn-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.open-windows-sound-settings(); }
+                        }
+                        Text {
+                            text: "Buka Pengaturan Suara Windows";
+                            font-size: 11px;
+                            font-weight: 600;
+                            color: #FFD080;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
 
             if audio-output.error-message != "": Text {
                 text: audio-output.error-message;

@@ -1,0 +1,73 @@
+// Shared UI data structures for RustCord UI Next.
+
+export struct NextTrackItem {
+    track-key: string,
+    title: string,
+    artist: string,
+    artist-id: string,
+    album: string,
+    duration-text: string,
+    quality-badge: string,
+    is-liked: bool,
+    is-playing: bool,
+    artwork: image,
+    has-artwork: bool,
+}
+
+export struct NextAlbumItem {
+    browse-id: string,
+    kind: string, // "album" | "playlist" | "artist"
+    title: string,
+    subtitle: string,
+    artwork: image,
+    has-artwork: bool,
+}
+
+export struct NextTabItem {
+    id: string,
+    label: string,
+}
+
+export struct NextLyricLine {
+    text: string,
+    translated-text: string,
+    start-secs: float,
+    has-timestamp: bool,
+    is-active: bool,
+}
+
+export struct NextSidebarPlaylistItem {
+    id: string,
+    browse-id: string,
+    local-id: int,
+    title: string,
+    subtitle: string,
+    is-youtube: bool,
+    is-pinned: bool,
+    artwork: image,
+    has-artwork: bool,
+}
+
+export struct NextEqFilterItem {
+    id: int,
+    enabled: bool,
+    channel: string,
+    filter-type: string,
+    freq-hz: float,
+    gain-db: float,
+    q: float,
+    x-norm: float,
+    y-norm: float,
+}
+
+export struct NextGeqBandItem {
+    freq-label: string,
+    gain-db: float,
+}
+
+export struct NextAutoEqItem {
+    name: string,
+    target: string,
+    preamp-db: float,
+    source-label: string,
+}

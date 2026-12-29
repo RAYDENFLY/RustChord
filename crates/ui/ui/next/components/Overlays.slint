@@ -1,0 +1,159 @@
+import { NextTokens } from "../tokens.slint";
+import { NextIcon, NextIconPaths } from "../icons.slint";
+import { NextButton, NextIconButton } from "Controls.slint";
+
+export component NextToast inherits Rectangle {
+    in property <string> message;
+    in property <bool> open: false;
+
+    height: 38px;
+    width: min(440px, row.preferred-width + NextTokens.s32);
+    border-radius: NextTokens.radius-pill;
+    background: NextTokens.glass-tint-elevated;
+    border-width: 1px;
+    border-color: NextTokens.glass-rim-light;
+    opacity: open ? 1.0 : 0.0;
+    visible: self.opacity > 0.01;
+    animate opacity { duration: NextTokens.dur-fast; easing: NextTokens.ease-out; }
+
+    row := HorizontalLayout {
+        padding-left: NextTokens.s16;
+        padding-right: NextTokens.s16;
+        spacing: NextTokens.s8;
+        alignment: center;
+        Text {
+            text: root.message;
+            font-size: NextTokens.font-caption;
+            font-weight: 600;
+            color: NextTokens.text-primary;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component NextBanner inherits Rectangle {
+    in property <string> message;
+    in property <string> action-label: "";
+    in property <bool> is-error: false;
+    callback action-clicked();
+    callback dismiss-clicked();
+
+    min-height: 44px;
+    border-radius: NextTokens.radius-control;
+    background: is-error ? rgba(255, 69, 58, 0.14) : rgba(255, 255, 255, 0.06);
+    border-width: 1px;
+    border-color: is-error ? rgba(255, 69, 58, 0.36) : NextTokens.border-subtle;
+
+    HorizontalLayout {
+        padding-left: NextTokens.s16;
+        padding-right: NextTokens.s8;
+        padding-top: NextTokens.s8;
+        padding-bottom: NextTokens.s8;
+        spacing: NextTokens.s12;
+
+        VerticalLayout {
+            alignment: center;
+            NextIcon {
+                icon-size: 18px;
+                path-data: NextIconPaths.warning;
+                icon-color: root.is-error ? NextTokens.semantic-danger : NextTokens.semantic-warn;
+            }
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.message;
+            font-size: NextTokens.font-caption;
+            color: NextTokens.text-primary;
+            wrap: word-wrap;
+            vertical-alignment: center;
+        }
+
+        if root.action-label != "": VerticalLayout {
+            alignment: center;
+            NextButton {
+                label: root.action-label;
+                primary: true;
+                btn-height: 30px;
+                clicked => { root.action-clicked(); }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            NextIconButton {
+                icon-path: NextIconPaths.close;
+                icon-sz: 16px;
+                clicked => { root.dismiss-clicked(); }
+            }
+        }
+    }
+}
+
+export component NextDialog inherits Rectangle {
+    in property <string> title;
+    in property <string> message;
+    in property <string> confirm-label: "Ya";
+    in property <string> cancel-label: "Batal";
+    in property <bool> open: false;
+    callback confirmed();
+    callback cancelled();
+
+    visible: open;
+    background: rgba(0, 0, 0, 0.56);
+
+    // Block clicks behind dialog
+    TouchArea {
+        clicked => { root.cancelled(); }
+    }
+
+    Rectangle {
+        width: min(420px, parent.width - NextTokens.s32);
+        height: col.preferred-height;
+        border-radius: NextTokens.radius-panel;
+        background: NextTokens.glass-solid;
+        border-width: 1px;
+        border-color: NextTokens.glass-rim-light;
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 10px;
+        drop-shadow-color: rgba(0, 0, 0, 0.55);
+
+        // Swallow clicks inside dialog card
+        TouchArea {}
+
+        col := VerticalLayout {
+            padding: NextTokens.s24;
+            spacing: NextTokens.s16;
+
+            Text {
+                text: root.title;
+                font-size: NextTokens.font-section;
+                font-weight: 700;
+                color: NextTokens.text-primary;
+                wrap: word-wrap;
+            }
+
+            Text {
+                text: root.message;
+                font-size: 13px;
+                color: NextTokens.text-secondary;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: NextTokens.s8;
+                NextButton {
+                    label: root.cancel-label;
+                    clicked => { root.cancelled(); }
+                }
+                NextButton {
+                    label: root.confirm-label;
+                    primary: true;
+                    clicked => { root.confirmed(); }
+                }
+            }
+        }
+    }
+}

@@ -4,6 +4,7 @@ pub mod normalize;
 pub mod provider;
 pub mod rate_limit;
 pub mod service;
+pub mod translate;
 
 pub use cache::{CachedOutcome, LyricsDiskCache};
 pub use lrc::{ParsedLyricLine, ParsedLyrics, parse_lrc, parse_plain_lyrics};
@@ -14,3 +15,7 @@ pub use provider::{
 };
 pub use rate_limit::HostRateLimiter;
 pub use service::{LyricsLookupOutcome, LyricsService};
+pub use translate::{
+    LyricsTranslator, SUPPORTED_TRANSLATION_LANGUAGES, TranslationLanguage, TranslationResult,
+    language_label_for_code, next_language_code, normalize_language_code,
+};

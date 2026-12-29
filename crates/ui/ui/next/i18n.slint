@@ -1,0 +1,95 @@
+// Multi-language UI localization global for RustCord ("id" | "en" | "ja").
+export global NextI18n {
+    in-out property <string> lang: "id";
+
+    out property <string> lang-display:
+        lang == "en" ? "English" : (lang == "ja" ? "日本語" : "Indonesia");
+
+    // Navigation & Sidebar
+    out property <string> nav-home:
+        lang == "en" ? "Home" : (lang == "ja" ? "ホーム" : "Beranda");
+    out property <string> nav-explore:
+        lang == "en" ? "Explore" : (lang == "ja" ? "探索" : "Jelajah");
+    out property <string> nav-new:
+        lang == "en" ? "New" : (lang == "ja" ? "新着" : "Baru");
+    out property <string> nav-search:
+        lang == "en" ? "Search" : (lang == "ja" ? "検索" : "Cari");
+    out property <string> nav-library:
+        lang == "en" ? "Library" : (lang == "ja" ? "ライブラリ" : "Perpustakaan");
+    out property <string> nav-liked:
+        lang == "en" ? "Liked Songs" : (lang == "ja" ? "お気に入り" : "Lagu Disukai");
+    out property <string> nav-history:
+        lang == "en" ? "History" : (lang == "ja" ? "再生履歴" : "Riwayat");
+    out property <string> nav-downloads:
+        lang == "en" ? "Downloads" : (lang == "ja" ? "ダウンロード" : "Unduhan");
+    out property <string> nav-local:
+        lang == "en" ? "Local Music" : (lang == "ja" ? "ローカル音楽" : "Musik Lokal");
+    out property <string> nav-playlists:
+        lang == "en" ? "Playlists" : (lang == "ja" ? "プレイリスト" : "Playlist");
+    out property <string> nav-settings:
+        lang == "en" ? "Settings" : (lang == "ja" ? "設定" : "Pengaturan");
+
+    // Player & Side Panel
+    out property <string> not-playing:
+        lang == "en" ? "Not Playing" : (lang == "ja" ? "停止中" : "Tidak Memutar");
+    out property <string> choose-song:
+        lang == "en" ? "Choose a song to play" : (lang == "ja" ? "再生する曲を選択" : "Pilih lagu untuk diputar");
+    out property <string> tab-queue:
+        lang == "en" ? "Queue" : (lang == "ja" ? "キュー" : "Antrean");
+    out property <string> tab-lyrics:
+        lang == "en" ? "Lyrics" : (lang == "ja" ? "歌詞" : "Lirik");
+    out property <string> tab-info:
+        lang == "en" ? "Info" : (lang == "ja" ? "情報" : "Info");
+    out property <string> tab-audio:
+        lang == "en" ? "Audio" : (lang == "ja" ? "オーディオ" : "Audio");
+    out property <string> translate-label:
+        lang == "en" ? "Translate" : (lang == "ja" ? "翻訳" : "Terjemahkan");
+    out property <string> translated-prefix:
+        lang == "en" ? "Tr: " : (lang == "ja" ? "訳: " : "Terj: ");
+    out property <string> back-to-home:
+        lang == "en" ? "Back to Home" : (lang == "ja" ? "ホームへ戻る" : "Kembali ke Beranda");
+    out property <string> search-placeholder:
+        lang == "en" ? "Search songs, artists, albums..." : (lang == "ja" ? "曲・アーティスト・アルバムを検索..." : "Cari lagu, artis, album...");
+
+    // Settings Groups & Categories
+    out property <string> settings-title:
+        lang == "en" ? "Settings" : (lang == "ja" ? "設定" : "Pengaturan");
+    out property <string> settings-search-placeholder:
+        lang == "en" ? "Search settings" : (lang == "ja" ? "設定を検索" : "Cari pengaturan");
+    out property <string> group-account:
+        lang == "en" ? "ACCOUNT" : (lang == "ja" ? "アカウント" : "AKUN");
+    out property <string> group-app:
+        lang == "en" ? "APPLICATION" : (lang == "ja" ? "アプリ" : "APLIKASI");
+    out property <string> group-system:
+        lang == "en" ? "APPEARANCE & SYSTEM" : (lang == "ja" ? "外観とシステム" : "TAMPILAN & SISTEM");
+
+    out property <string> cat-account:
+        lang == "en" ? "Account & Integrations" : (lang == "ja" ? "アカウントと連携" : "Akun & Integrasi");
+    out property <string> cat-playback:
+        lang == "en" ? "Playback" : (lang == "ja" ? "再生" : "Pemutaran");
+    out property <string> cat-audio:
+        lang == "en" ? "Audio" : (lang == "ja" ? "オーディオ" : "Audio");
+    out property <string> cat-effects:
+        lang == "en" ? "Effects & EQ" : (lang == "ja" ? "エフェクトとEQ" : "Efek & EQ");
+    out property <string> cat-lyrics:
+        lang == "en" ? "Lyrics" : (lang == "ja" ? "歌詞" : "Lirik");
+    out property <string> cat-downloads:
+        lang == "en" ? "Downloads" : (lang == "ja" ? "ダウンロード" : "Unduhan");
+    out property <string> cat-addons:
+        lang == "en" ? "Addons & Proxy" : (lang == "ja" ? "アドオンとプロキシ" : "Addon & Proxy");
+    out property <string> cat-appearance:
+        lang == "en" ? "Appearance" : (lang == "ja" ? "外観" : "Tampilan");
+    out property <string> cat-desktop:
+        lang == "en" ? "Desktop & Tray" : (lang == "ja" ? "デスクトップとトレイ" : "Desktop & Tray");
+    out property <string> cat-performance:
+        lang == "en" ? "Performance" : (lang == "ja" ? "パフォーマンス" : "Kinerja");
+    out property <string> cat-updates:
+        lang == "en" ? "Updates" : (lang == "ja" ? "アップデート" : "Pembaruan");
+    out property <string> cat-about:
+        lang == "en" ? "About & Advanced" : (lang == "ja" ? "アプリ情報と詳細" : "Tentang & Lanjutan");
+
+    out property <string> app-language-label:
+        lang == "en" ? "App language" : (lang == "ja" ? "アプリの言語" : "Bahasa aplikasi");
+    out property <string> check-updates-label:
+        lang == "en" ? "Check for updates" : (lang == "ja" ? "アップデートを確認" : "Periksa pembaruan");
+}

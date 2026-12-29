@@ -1,0 +1,443 @@
+import { NextTokens } from "../tokens.slint";
+import { NextIconPaths } from "../icons.slint";
+import { NextTrackItem, NextAlbumItem } from "../models.slint";
+import { ArtistPageUiModel, SearchResultItem } from "../../components/ContentViews.slint";
+import { NextPageContainer } from "../components/PageContainer.slint";
+import { NextGlassPanel } from "../components/GlassPanel.slint";
+import { NextButton, NextIconButton, NextSegmentedTabBar } from "../components/Controls.slint";
+import { NextCover, NextSongRow, NextAlbumCard } from "../components/Media.slint";
+import { NextEmptyState, NextSkeleton } from "../components/Feedback.slint";
+
+component NextArtistShelf inherits VerticalLayout {
+    in property <string> title;
+    in property <string> browse-id: "";
+    in property <string> params: "";
+    in property <[SearchResultItem]> items;
+    in property <length> card-width: 172px;
+    callback item-clicked(NextAlbumItem);
+    callback see-all-clicked(string, string, string);
+
+    property <length> gap: NextTokens.s12;
+    property <length> stride: card-width + gap;
+    property <bool> dragging: false;
+    property <bool> drag-moved: false;
+    property <length> press-x: 0px;
+    property <length> start-x: 0px;
+
+    spacing: NextTokens.s12;
+
+    HorizontalLayout {
+        alignment: space-between;
+        Text {
+            text: root.title;
+            font-size: NextTokens.font-section;
+            font-weight: 700;
+            color: NextTokens.text-primary;
+            vertical-alignment: center;
+        }
+
+        HorizontalLayout {
+            spacing: NextTokens.s8;
+            if root.browse-id != "": NextButton {
+                label: "Lihat semua";
+                clicked => { root.see-all-clicked(root.browse-id, root.params, root.title); }
+            }
+            if flick.content-width > flick.width: HorizontalLayout {
+                spacing: NextTokens.s4;
+                NextIconButton {
+                    icon-path: NextIconPaths.chevron-left;
+                    enabled: flick.content-x < -2px;
+                    clicked => { flick.content-x = min(0px, flick.content-x + root.stride * 2); }
+                }
+                NextIconButton {
+                    icon-path: NextIconPaths.chevron-right;
+                    enabled: flick.content-x > -(flick.content-width - flick.width - 2px);
+                    clicked => { flick.content-x = max(-(flick.content-width - flick.width), flick.content-x - root.stride * 2); }
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        height: root.card-width + 52px;
+        clip: true;
+
+        TouchArea {
+            width: 100%;
+            height: 100%;
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                    root.press-x = self.mouse-x;
+                    root.start-x = flick.content-x;
+                    root.drag-moved = false;
+                } else if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                    root.dragging = false;
+                }
+            }
+            moved => {
+                if (self.pressed && abs(self.mouse-x - root.press-x) > 6px && flick.content-width > flick.width) {
+                    root.dragging = true;
+                    root.drag-moved = true;
+                    let max_s = max(0px, flick.content-width - flick.width);
+                    flick.content-x = clamp(root.start-x + (self.mouse-x - root.press-x), -max_s, 0px);
+                }
+            }
+            scroll-event(ev) => {
+                if (ev.modifiers.shift || abs(ev.delta-x) > abs(ev.delta-y)) {
+                    let delta = abs(ev.delta-x) > abs(ev.delta-y) ? ev.delta-x : ev.delta-y;
+                    let max_s = max(0px, flick.content-width - flick.width);
+                    flick.content-x = clamp(flick.content-x + delta, -max_s, 0px);
+                    return accept;
+                }
+                reject
+            }
+
+            flick := Flickable {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                interactive: false;
+                content-width: row.preferred-width;
+                content-height: parent.height;
+                animate content-x { duration: root.dragging ? 0ms : NextTokens.dur-slow; easing: NextTokens.ease-out; }
+
+                row := HorizontalLayout {
+                    spacing: root.gap;
+                    for it in root.items: NextAlbumCard {
+                        property <NextAlbumItem> card-data: {
+                            browse-id: it.browse-id,
+                            kind: it.item-kind != "" ? it.item-kind : "album",
+                            title: it.title,
+                            subtitle: it.artist,
+                            artwork: it.artwork,
+                            has-artwork: it.has-artwork,
+                        };
+                        item: card-data;
+                        card-width: root.card-width;
+                        clicked => {
+                            if (!root.drag-moved) {
+                                root.item-clicked(card-data);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component NextArtistPage inherits Rectangle {
+    in property <ArtistPageUiModel> model;
+    in property <string> current-track-key: "";
+    in property <image> backdrop;
+    in property <length> win-w: 1280px;
+    in property <length> win-h: 720px;
+
+    callback play-top(bool);
+    callback toggle-follow();
+    callback play-track(string);
+    callback toggle-like(string);
+    callback open-song-menu(NextTrackItem);
+    callback open-collection(NextAlbumItem);
+    callback open-artist-shelf(string, string, string);
+    callback artist-clicked(string, string);
+
+    property <string> song-view: "all";
+    property <[SearchResultItem]> displayed-songs: (root.song-view == "all" && root.model.all-songs.length > 0)
+        ? root.model.all-songs
+        : root.model.top-songs;
+
+    background: transparent;
+
+    NextPageContainer {
+        width: 100%;
+        height: 100%;
+
+        // Empty route when no artist is selected yet
+        if !root.model.loading && root.model.name == "" && root.model.error == "": NextGlassPanel {
+            height: 240px;
+            corner-radius: NextTokens.radius-card;
+            backdrop: root.backdrop;
+            win-w: root.win-w;
+            win-h: root.win-h;
+
+            NextEmptyState {
+                icon-path: NextIconPaths.artists;
+                title: "Belum ada artis yang dipilih";
+                subtitle: "Klik nama artis pada lagu, antrean, atau kartu di Beranda untuk membuka halaman artis.";
+            }
+        }
+
+        // Loading Skeleton (open editorial hero)
+        if root.model.loading: VerticalLayout {
+            spacing: NextTokens.s24;
+            HorizontalLayout {
+                spacing: NextTokens.s24;
+                NextSkeleton { width: 192px; height: 192px; corner-radius: 96px; }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: end;
+                    spacing: NextTokens.s12;
+                    NextSkeleton { width: 14%; height: 12px; }
+                    NextSkeleton { width: 42%; height: 34px; }
+                    NextSkeleton { width: 24%; height: 14px; }
+                    HorizontalLayout {
+                        spacing: NextTokens.s8;
+                        NextSkeleton { width: 96px; height: 36px; }
+                        NextSkeleton { width: 96px; height: 36px; }
+                        NextSkeleton { width: 96px; height: 36px; }
+                    }
+                }
+            }
+            for i in [0, 1, 2, 3, 4]: HorizontalLayout {
+                spacing: NextTokens.s12;
+                NextSkeleton { width: 40px; height: 40px; corner-radius: 8px; }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 6px;
+                    NextSkeleton { width: 48%; height: 12px; }
+                    NextSkeleton { width: 28%; height: 10px; }
+                }
+            }
+        }
+
+        // Error state
+        if !root.model.loading && root.model.error != "": NextGlassPanel {
+            height: 220px;
+            corner-radius: NextTokens.radius-card;
+            backdrop: root.backdrop;
+            win-w: root.win-w;
+            win-h: root.win-h;
+
+            NextEmptyState {
+                icon-path: NextIconPaths.artists;
+                title: root.model.name != "" ? root.model.name : "Artis tidak tersedia";
+                subtitle: root.model.error;
+            }
+        }
+
+        // Loaded Open Hero + Songs + Shelves + About
+        if !root.model.loading && root.model.error == "" && root.model.name != "": VerticalLayout {
+            spacing: NextTokens.s32;
+
+            // Open Editorial Hero Header (directly over mesh backdrop)
+            HorizontalLayout {
+                spacing: NextTokens.s24;
+
+                Rectangle {
+                    width: 192px;
+                    height: 192px;
+                    border-radius: 96px;
+                    drop-shadow-blur: 24px;
+                    drop-shadow-offset-y: 10px;
+                    drop-shadow-color: rgba(0, 0, 0, 0.48);
+
+                    NextCover {
+                        width: 100%;
+                        height: 100%;
+                        corner-radius: 96px;
+                        fallback-icon: NextIconPaths.artists;
+                        source: root.model.hero-artwork;
+                        has-artwork: root.model.has-hero-artwork;
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: space-between;
+                    padding-top: NextTokens.s4;
+                    padding-bottom: NextTokens.s4;
+
+                    VerticalLayout {
+                        spacing: NextTokens.s8;
+                        Text {
+                            text: root.model.is-local ? "ARTIS LOKAL" : "ARTIS";
+                            font-size: 11px;
+                            font-weight: 700;
+                            letter-spacing: 0.8px;
+                            color: NextTokens.accent;
+                        }
+                        Text {
+                            text: root.model.name;
+                            font-size: 36px;
+                            font-weight: 700;
+                            color: NextTokens.text-primary;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: root.model.is-local
+                                ? ("Artis di Musik Lokal · " + root.displayed-songs.length + " lagu")
+                                : (root.model.subscribers != "" ? root.model.subscribers : "Artis YouTube Music");
+                            font-size: 14px;
+                            color: NextTokens.text-secondary;
+                            overflow: elide;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: NextTokens.s8;
+                        alignment: start;
+
+                        NextButton {
+                            label: "Putar";
+                            primary: true;
+                            enabled: root.displayed-songs.length > 0;
+                            clicked => { root.play-top(false); }
+                        }
+                        NextButton {
+                            label: "Acak";
+                            enabled: root.displayed-songs.length > 0;
+                            clicked => { root.play-top(true); }
+                        }
+                        NextButton {
+                            label: root.model.is-followed ? "Mengikuti" : "Ikuti";
+                            clicked => { root.toggle-follow(); }
+                        }
+                    }
+                }
+            }
+
+            // Songs Section (Top Songs / All Songs toggle)
+            if root.displayed-songs.length > 0: VerticalLayout {
+                spacing: NextTokens.s12;
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    spacing: NextTokens.s12;
+
+                    HorizontalLayout {
+                        spacing: NextTokens.s12;
+                        Text {
+                            text: (root.song-view == "all" && root.model.all-songs.length > 0)
+                                ? ("Semua Lagu (" + root.model.all-songs.length + ")")
+                                : "Lagu Teratas";
+                            font-size: NextTokens.font-section;
+                            font-weight: 700;
+                            color: NextTokens.text-primary;
+                            vertical-alignment: center;
+                        }
+                        if root.model.loading-all-songs: Text {
+                            text: "Memuat semua lagu...";
+                            font-size: NextTokens.font-caption;
+                            color: NextTokens.text-muted;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    if root.model.all-songs.length > 0 && root.model.top-songs.length > 0: NextSegmentedTabBar {
+                        width: 240px;
+                        tabs: [
+                            { id: "top", label: "Lagu Teratas" },
+                            { id: "all", label: "Semua Lagu" },
+                        ];
+                        active-index: root.song-view == "all" ? 1 : 0;
+                        tab-selected(idx, id) => { root.song-view = id; }
+                    }
+                }
+
+                // Column header + hairline
+                VerticalLayout {
+                    spacing: NextTokens.s8;
+                    HorizontalLayout {
+                        padding-left: NextTokens.s12;
+                        padding-right: NextTokens.s12;
+                        spacing: NextTokens.s12;
+                        Text {
+                            width: 28px;
+                            text: "#";
+                            font-size: 11px;
+                            font-weight: 600;
+                            color: NextTokens.text-muted;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: "Lagu";
+                            font-size: 11px;
+                            font-weight: 600;
+                            color: NextTokens.text-muted;
+                        }
+                        Text {
+                            width: 48px;
+                            text: "Durasi";
+                            font-size: 11px;
+                            font-weight: 600;
+                            color: NextTokens.text-muted;
+                            horizontal-alignment: right;
+                        }
+                    }
+                    Rectangle {
+                        height: 1px;
+                        background: rgba(255, 255, 255, 0.08);
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 2px;
+                    for tr[idx] in root.displayed-songs: NextSongRow {
+                        property <NextTrackItem> row-item: {
+                            track-key: tr.track-key,
+                            title: tr.title,
+                            artist: tr.artist,
+                            artist-id: tr.artist-id,
+                            album: tr.album,
+                            duration-text: tr.duration-text,
+                            quality-badge: tr.advertised-quality,
+                            is-liked: false,
+                            is-playing: tr.track-key != "" && tr.track-key == root.current-track-key,
+                            artwork: tr.artwork,
+                            has-artwork: tr.has-artwork,
+                        };
+                        item: row-item;
+                        row-index: idx;
+                        play-clicked => { root.play-track(tr.track-key); }
+                        like-clicked => { root.toggle-like(tr.track-key); }
+                        more-clicked => { root.open-song-menu(row-item); }
+                        artist-clicked(n, id) => { root.artist-clicked(n, id); }
+                    }
+                }
+            }
+
+            // Albums / Singles / Curated Shelves
+            for sh in root.model.shelves: VerticalLayout {
+                if sh.items.length > 0: NextArtistShelf {
+                    title: sh.title;
+                    browse-id: sh.browse-id;
+                    params: sh.params;
+                    items: sh.items;
+                    card-width: 172px;
+                    item-clicked(it) => { root.open-collection(it); }
+                    see-all-clicked(bid, p, ttl) => { root.open-artist-shelf(bid, p, ttl); }
+                }
+            }
+
+            // About Section
+            if root.model.about != "": NextGlassPanel {
+                height: about-col.preferred-height;
+                corner-radius: NextTokens.radius-card;
+                elevation: "low";
+                backdrop: root.backdrop;
+                win-w: root.win-w;
+                win-h: root.win-h;
+                about-col := VerticalLayout {
+                    padding: NextTokens.s24;
+                    spacing: NextTokens.s8;
+                    Text {
+                        text: "Tentang " + root.model.name;
+                        font-size: NextTokens.font-section;
+                        font-weight: 700;
+                        color: NextTokens.text-primary;
+                    }
+                    Text {
+                        text: root.model.about;
+                        font-size: NextTokens.font-item;
+                        color: NextTokens.text-secondary;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,17 +1,30 @@
+pub mod apo;
 pub mod biquad;
+pub mod convolver;
 pub mod crossfade;
 pub mod enhanced;
 pub mod eq;
+pub mod graphic_eq;
 pub mod limiter;
 pub mod loudness;
 
-pub use biquad::{BiquadCoeffs, BiquadState, FilterType};
+pub use apo::{
+    ApoConfig, ApoCopyNode, ApoDelayNode, ApoFilterEngine, ApoFilterKind, ApoFilterNode,
+    ApoGraphicEqNode, ApoPreampNode, ChannelTarget, ParseWarning, compute_apo_auto_headroom_db,
+    eval_apo_response_db, export_apo_config, export_autoeq_peq as export_apo_autoeq_peq,
+    export_rew_filters, parse_apo_config,
+};
+pub use biquad::{BiquadCoeffs, BiquadState, CascadeTopology, FilterType};
+pub use convolver::{ImpulseResponseData, IrChannelMode, StereoConvolver, load_impulse_response};
 pub use crossfade::{CrossfadeConfig, equal_power_gains, mix_crossfade_f32};
 pub use enhanced::{CrossfeedLevel, EnhancedConfig, EnhancedProcessor, EnhancedStyle};
 pub use eq::{
     BiquadEqBank, EqBandConfig, EqConfig, EqMode, EqPreset, GRAPHIC_EQ_CENTERS_HZ,
     GRAPHIC_EQ_DEFAULT_Q, NUM_EQ_BANDS, compute_auto_preamp_db, export_autoeq_peq,
     parse_autoeq_peq, sample_frequency_response_curve,
+};
+pub use graphic_eq::{
+    GEQ_15_BANDS_HZ, GEQ_31_BANDS_HZ, GraphicEqConfig, GraphicEqLayout, GraphicEqProcessor,
 };
 pub use limiter::{LimiterConfig, PeakLimiter};
 pub use loudness::{LoudnessConfig, LoudnessProcessor};
@@ -20,11 +33,21 @@ use crate::pcm::{PcmBuffer, PcmSamples, PcmSpec, SampleFormat};
 
 const MAX_DSP_CHANNELS: usize = 8;
 
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ConvolutionConfig {
+    pub enabled: bool,
+    pub ir: Option<ImpulseResponseData>,
+    pub channel_mode: IrChannelMode,
+}
+
 /// Top-level DSP configuration. When `bit_perfect_bypass == true`, all DSP stages are bypassed.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct DspConfig {
     pub bit_perfect_bypass: bool,
     pub eq: EqConfig,
+    pub apo: Option<ApoConfig>,
+    pub graphic_eq: Option<GraphicEqConfig>,
+    pub convolution: ConvolutionConfig,
     pub enhanced: EnhancedConfig,
     pub loudness: LoudnessConfig,
     pub limiter: LimiterConfig,
@@ -52,6 +75,9 @@ pub struct DspProcessor {
     preamp_lin: f64,
     active_preamp_db: f32,
     eq_bank: BiquadEqBank,
+    apo_engine: ApoFilterEngine,
+    graphic_eq: GraphicEqProcessor,
+    convolver: StereoConvolver,
     enhanced: EnhancedProcessor,
     loudness: LoudnessProcessor,
     limiter: PeakLimiter,
@@ -74,6 +100,9 @@ impl DspProcessor {
             preamp_lin: 1.0,
             active_preamp_db: 0.0,
             eq_bank: BiquadEqBank::new(sr),
+            apo_engine: ApoFilterEngine::new(sr),
+            graphic_eq: GraphicEqProcessor::new(sr),
+            convolver: StereoConvolver::new(sr),
             enhanced: EnhancedProcessor::new(sr),
             loudness: LoudnessProcessor::default(),
             limiter: PeakLimiter::default(),
@@ -93,6 +122,10 @@ impl DspProcessor {
             let mut off_eq = self.config.eq.clone();
             off_eq.enabled = false;
             self.eq_bank.update_config(&off_eq, sr);
+            self.apo_engine.update_config(&ApoConfig::default(), sr);
+            self.graphic_eq
+                .update_config(&GraphicEqConfig::default(), sr);
+            self.convolver.clear();
             self.enhanced.update_config(
                 &EnhancedConfig {
                     enabled: false,
@@ -126,6 +159,27 @@ impl DspProcessor {
         self.active_preamp_db = preamp_db;
         self.preamp_lin = 10.0_f64.powf(f64::from(preamp_db) / 20.0);
         self.eq_bank.update_config(&self.config.eq, sr);
+        if let Some(ref apo_cfg) = self.config.apo {
+            self.apo_engine.update_config(apo_cfg, sr);
+        } else {
+            self.apo_engine.update_config(&ApoConfig::default(), sr);
+        }
+        if let Some(ref geq_cfg) = self.config.graphic_eq {
+            self.graphic_eq.update_config(geq_cfg, sr);
+        } else {
+            self.graphic_eq
+                .update_config(&GraphicEqConfig::default(), sr);
+        }
+        if self.config.convolution.enabled {
+            self.convolver.set_ir(
+                self.config.convolution.ir.as_ref(),
+                self.config.convolution.channel_mode,
+                sr,
+                true,
+            );
+        } else {
+            self.convolver.clear();
+        }
         self.enhanced.update_config(&self.config.enhanced, sr);
         self.loudness.update_config(&self.config.loudness, sr);
         self.limiter.update_config(&self.config.limiter, sr);
@@ -135,6 +189,9 @@ impl DspProcessor {
 
     pub fn reset(&mut self) {
         self.eq_bank.reset();
+        self.apo_engine.reset();
+        self.graphic_eq.reset();
+        self.convolver.reset();
         self.enhanced.reset();
         self.loudness.reset();
         self.limiter.reset();
@@ -149,6 +206,9 @@ impl DspProcessor {
     pub fn is_any_dsp_active(&self) -> bool {
         !self.config.bit_perfect_bypass
             && (self.config.eq.enabled
+                || self.apo_engine.is_active()
+                || self.graphic_eq.is_active()
+                || self.convolver.is_active()
                 || self.config.enhanced.enabled
                 || self.config.loudness.enabled
                 || self.config.limiter.enabled)
@@ -253,6 +313,21 @@ impl DspProcessor {
                     samples[base + c] = x as f32;
                 }
             }
+        }
+
+        // Stage 1b: Equalizer APO parametric/channel/delay/copy engine (in f64)
+        if self.apo_engine.is_active() {
+            self.apo_engine.process_interleaved_f32(samples, ch);
+        }
+
+        // Stage 1c: 31/15-Band Graphic EQ (in f64)
+        if self.graphic_eq.is_active() {
+            self.graphic_eq.process_interleaved_f32(samples, ch);
+        }
+
+        // Stage 1d: Zero-latency Partitioned FFT Convolution (in f64)
+        if self.convolver.is_active() {
+            self.convolver.process_interleaved_f32(samples, ch);
         }
 
         // Stage 2: Enhanced Audio (Bass Enhancer -> Clarity Exciter -> Stereo Widener -> Crossfeed -> Dynamic Loudness -> Level-Matched A/B)

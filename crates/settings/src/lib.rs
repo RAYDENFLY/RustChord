@@ -166,6 +166,26 @@ pub struct PersistedEqProfile {
     pub iem_model: Option<String>,
     pub target_curve: Option<String>,
     pub bands: Vec<PersistedEqBand>,
+    #[serde(default)]
+    pub raw_apo_text: String,
+    #[serde(default)]
+    pub geq_enabled: bool,
+    #[serde(default = "default_true_bool")]
+    pub geq_31_mode: bool,
+    #[serde(default)]
+    pub geq_gains_db: Vec<f32>,
+    #[serde(default)]
+    pub conv_enabled: bool,
+    #[serde(default)]
+    pub conv_ir_path: String,
+    #[serde(default)]
+    pub conv_channel_mode: String,
+    #[serde(default = "default_true_bool")]
+    pub conv_normalize: bool,
+}
+
+fn default_true_bool() -> bool {
+    true
 }
 
 /// Named user custom EQ preset.
@@ -259,6 +279,8 @@ pub struct AudioPreferences {
     pub auto_eq_by_genre: bool,
     pub enhanced: PersistedEnhancedProfile,
     pub custom_eq_presets: Vec<CustomEqPreset>,
+    #[serde(default)]
+    pub eq_profile: PersistedEqProfile,
     pub device_profiles: BTreeMap<String, DeviceAudioProfile>,
 }
 
@@ -273,6 +295,7 @@ impl Default for AudioPreferences {
             auto_eq_by_genre: false,
             enhanced: PersistedEnhancedProfile::default(),
             custom_eq_presets: Vec::new(),
+            eq_profile: PersistedEqProfile::default(),
             device_profiles: BTreeMap::new(),
         }
     }
@@ -308,6 +331,24 @@ pub struct UiPreferences {
     pub clean_density: String,
     /// `"small"`, `"normal"`, or `"large"`.
     pub clean_font_scale: String,
+    /// UI language (`"id"`, `"en"`, `"ja"`).
+    #[serde(default = "default_ui_lang")]
+    pub language: String,
+    /// Hidden flag enabling the next-gen Liquid Glass UI shell (`--ui-next`).
+    pub ui_next: bool,
+    /// Windows backdrop effect for Liquid Glass: `"off"`, `"mica"`, or `"acrylic"`.
+    pub glass_vibrancy_mode: String,
+    /// Accessibility: make all glass panels opaque solid surfaces.
+    pub reduce_transparency: bool,
+    /// Pinned sidebar playlist IDs (`local:<id>` or `yt:<browse_id>`).
+    #[serde(default)]
+    pub pinned_playlists: Vec<String>,
+    /// Hidden sidebar playlist IDs.
+    #[serde(default)]
+    pub hidden_playlists: Vec<String>,
+    /// Most recently opened/played sidebar playlist IDs (front = most recent).
+    #[serde(default)]
+    pub recent_playlists: Vec<String>,
 }
 
 impl Default for UiPreferences {
@@ -321,6 +362,13 @@ impl Default for UiPreferences {
             clean_accent: "burgundy".to_string(),
             clean_density: "comfortable".to_string(),
             clean_font_scale: "normal".to_string(),
+            language: default_ui_lang(),
+            ui_next: true,
+            glass_vibrancy_mode: "off".to_string(),
+            reduce_transparency: false,
+            pinned_playlists: Vec::new(),
+            hidden_playlists: Vec::new(),
+            recent_playlists: Vec::new(),
         }
     }
 }
@@ -467,6 +515,9 @@ pub struct LyricsSettings {
     pub prefer_synced: bool,
     pub local_lyrics_dir: Option<String>,
     pub lyrics_font_size: f32,
+    pub translate_enabled: bool,
+    pub translate_target_lang: String,
+    pub translate_bilingual: bool,
 }
 
 impl Default for LyricsSettings {
@@ -485,6 +536,9 @@ impl Default for LyricsSettings {
             prefer_synced: true,
             local_lyrics_dir: None,
             lyrics_font_size: 22.0,
+            translate_enabled: false,
+            translate_target_lang: "id".to_string(),
+            translate_bilingual: true,
         }
     }
 }
@@ -509,12 +563,16 @@ impl Default for UpdateSettings {
             skipped_version: String::new(),
             last_checked_unix: 0,
             etag: String::new(),
-            repo_slug: "RayExtended/RustCord".to_string(),
+            repo_slug: "RAYDENFLY/RustChord".to_string(),
         }
     }
 }
 
-pub const CURRENT_DATA_VERSION: u32 = 1;
+fn default_ui_lang() -> String {
+    "id".to_string()
+}
+
+pub const CURRENT_DATA_VERSION: u32 = 2;
 
 /// Offline download preferences.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -650,6 +708,17 @@ impl AppSettings {
         }
         if !self.window.height.is_finite() || self.window.height < 560.0 {
             self.window.height = WindowSettings::default().height;
+        }
+        let slug = self.updates.repo_slug.trim();
+        if slug.is_empty() || slug.eq_ignore_ascii_case("RayExtended/RustCord") {
+            self.updates.repo_slug = "RAYDENFLY/RustChord".to_string();
+        }
+        if self.ui.language.trim().is_empty() {
+            self.ui.language = default_ui_lang();
+        }
+        if self.data_version < 2 {
+            self.ui.ui_next = true;
+            self.data_version = CURRENT_DATA_VERSION;
         }
     }
 }

@@ -282,12 +282,63 @@ impl InnertubeClient {
         browse_id: &str,
         cancel: CancellationToken,
     ) -> Result<InnertubePlaylistPage, InnertubeError> {
+        self.browse_with_params(browse_id, None, cancel).await
+    }
+
+    pub async fn browse_with_params(
+        &self,
+        browse_id: &str,
+        params: Option<&str>,
+        cancel: CancellationToken,
+    ) -> Result<InnertubePlaylistPage, InnertubeError> {
         let mut extras = Map::new();
         extras.insert("browseId".to_string(), json!(browse_id));
+        if let Some(p) = params.filter(|s| !s.trim().is_empty()) {
+            extras.insert("params".to_string(), json!(p));
+        }
         let val = self
             .post_music("browse", &[], extras, true, true, cancel)
             .await?;
         Ok(parse_playlist_or_album(&val))
+    }
+
+    /// Fetches a playlist/album/artist-songs browse endpoint and follows all `continuation` pages up to `max_pages`.
+    pub async fn browse_playlist_all(
+        &self,
+        browse_id: &str,
+        params: Option<&str>,
+        max_pages: usize,
+        cancel: CancellationToken,
+    ) -> Result<InnertubePlaylistPage, InnertubeError> {
+        let mut page = self
+            .browse_with_params(browse_id, params, cancel.clone())
+            .await?;
+        let mut seen_tokens = std::collections::HashSet::new();
+        let mut pages_fetched = 1usize;
+        while pages_fetched < max_pages {
+            let Some(tok) = page.continuation.take() else {
+                break;
+            };
+            if tok.trim().is_empty() || !seen_tokens.insert(tok.clone()) {
+                break;
+            }
+            match self
+                .browse_playlist_continuation(&tok, cancel.clone())
+                .await
+            {
+                Ok(next) => {
+                    if next.tracks.is_empty() && next.continuation.is_none() {
+                        break;
+                    }
+                    page.tracks.extend(next.tracks);
+                    page.continuation = next.continuation;
+                    pages_fetched += 1;
+                }
+                Err(_) => break,
+            }
+        }
+        page.continuation = None;
+        Ok(page)
     }
 
     pub async fn browse_playlist_continuation(

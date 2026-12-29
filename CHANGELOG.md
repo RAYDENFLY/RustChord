@@ -2,6 +2,99 @@
 
 All notable changes to **RustCord** will be documented in this file.
 
+## [1.0.1] - 2026-12-30
+
+### Added & Improved (`v1.0.1`)
+- **Halaman Perpustakaan & Koleksi UI Next Lengkap:**
+  - Mengimplementasikan halaman **Artis**, **Album**, **Playlist**, **Koleksi**, **Riwayat**, **Unduhan**, **Musik Lokal**, **Lagu Disukai**, dan **Baru** dengan header editorial terbuka menyatu di atas backdrop mesh, kartu grid bersih, serta menu konteks klik-kanan bergaya macOS/iOS (`NextSongRow`, `NextAlbumCard`, `ContextMenuActionRow`).
+  - Memuat seluruh lagu Artis (lewat `songs_browse_id` / "Semua Lagu"), seluruh item Album/Single, dan lanjutan (`continuation`) Album & Playlist agar tidak terpotong di daftar lagu teratas saja.
+- **Lirik, Terjemahan & Fullscreen Player:**
+  - Menambahkan tombol ikon terjemahan melayang di pojok kanan bawah area lirik (SidePanel & Fullscreen Player), pemilihan bahasa terjemahan terpusat di `Pengaturan > Lirik`, jarak atas & soft-fade di tab Lirik SidePanel, serta posisi awal lirik Fullscreen dari atas di awal lagu.
+  - Memperbaiki kegagalan terjemahan `HTTP 429` dengan batching delimiter-preserving, fallback `clients5.google.com` + Google `gtx`, cooldown, dan debounce pergantian lagu/bahasa.
+  - Menambahkan ikon **Repeat One** (`repeat-one` dengan angka `1`) di PlayerBar dan Fullscreen Player.
+- **SidePanel Info/Audio, EQ, & Kontrol Window:**
+  - Melengkapi tab **Info** (`TrackDetailsModel`) dan **Audio** (`audio-output`, `WASAPI Eksklusif`, daftar perangkat output, shortcut EQ) dengan scroll yang rapi.
+  - Menyempurnakan hitbox & drag node grafik EQ (`EqEditorPanel`), menghapus scroll drag vertikal yang mengganggu (`interactive: false`), memperbaiki overlay panel kanan sempit agar tidak menutupi PlayerBar, membatasi lebar PlayerBar maksimal `1040px` di layar lebar, serta menyinkronkan binding dua arah `fullscreen-open` (`<=>`) agar Fullscreen Player tidak macet.
+  - Menghapus duplikasi render `NextAlbumsPage` pada rute `"albums"` di `AppShell.slint`.
+
+## [1.0.0] - 2026-12-29
+
+### Ringkasan Rilis `0.1.8` – `v1.0.0`
+Menandai rilis stabil **RustCord v1.0.0** (versi workspace dinaikkan dari `0.2.0` ke `1.0.0`), menyatukan seluruh pembaruan sejak seri `0.1.8` / `0.2.x` hingga `1.0.0`:
+
+### Added (`v1.0.0`)
+- **Integrasi Penuh Editor EQ APO + Graphic EQ + Konvolusi (`EqEditorPanel` -> `DspConfig`):**
+  - Menghubungkan seluruh kontrol dan callback `EqEditorPanel` di `Pengaturan > Efek & EQ` (`SettingsPage.slint` -> `AppShell.slint` -> `MainWindow.slint` -> `crates/app/src/main.rs`) langsung ke `DspConfig.apo`, `DspConfig.graphic_eq`, dan `DspConfig.convolution` di `bitchord-audio-engine`.
+  - Mendukung drag titik filter pada grafik respons frekuensi (`20 Hz – 20 kHz`, `±24 dB`), scroll Q, tambah/duplikat/hapus/urutkan filter, toggle aktif per filter, A/B bypass instan, Auto-headroom & Auto-preset per perangkat, Graphic EQ 31/15-band interaktif, pemuatan Impulse Response WAV/FLAC dengan normalisasi & mode kanal (`Stereo -> Stereo`, `Mono -> Stereo`, `Per Kanal`), editor teks mentah Equalizer APO dengan validasi baris & ekspor REW ke clipboard, serta katalog AutoEQ lokal.
+  - Menyimpan konfigurasi APO, Graphic EQ, dan Konvolusi ke `PersistedEqProfile` (`settings.toml`) serta profil per perangkat.
+- **Dukungan Multi-Bahasa Aplikasi (`NextI18n` — `Indonesia`, `English`, `日本語`):**
+  - Menambahkan global Slint `NextI18n` (`crates/ui/ui/next/i18n.slint`) dan preferensi `ui.language` (`crates/settings/src/lib.rs`) dengan pemilih **`Bahasa aplikasi`** di `Pengaturan > Tampilan` yang mengganti bahasa antarmuka secara langsung tanpa restart.
+- **Terjemahan Lirik Multi-Bahasa (`crates/lyrics/src/translate.rs`):**
+  - Terjemahan lirik otomatis untuk 13 bahasa tanpa API key dengan cache disk, mode dwibahasa / terjemahan saja, serta pemilih bahasa langsung di Fullscreen Player UI Next dan `Pengaturan > Lirik`.
+- **UI Next "Liquid Glass" & Fullscreen Player (`0.1.8` – `1.0.0`):**
+  - Arsitektur shell Liquid Glass (`NextAppShell`) dengan mesh backdrop adaptif dari palet sampul, sidebar menyatu bergaya macOS + daftar playlist akun YouTube Music, navigasi `Pengaturan` per kategori bergaya iOS Settings, serta **Fullscreen Player** baru dengan layout 2 kolom, pill `Lirik | Antrean`, tombol `Terjemahkan` & `Aa`, dan handle tarik atas.
+- **Pipeline Audio Audiophile & Mesin Equalizer APO (`0.2.1` – `0.2.2`):**
+  - True-peak limiter 4x oversampling, TPDF dither + noise shaping ringan, volume ramp 30 ms, resampler default `High`, kebal EcoQoS untuk thread audio, mesin filter `f64` TDF-II (12 tipe filter + cascade Butterworth/Linkwitz-Riley/Bessel orde 1–8), konvolusi FFT terpartisi zero-latency, serta Graphic EQ 31/15-band.
+
+### Fixed (`v1.0.0`)
+- **Perbaikan OTA Update 404 (`RAYDENFLY/RustChord`):**
+  - Mengubah default `UpdateSettings.repo_slug` dari `"RayExtended/RustCord"` ke `"RAYDENFLY/RustChord"` dan memigrasikan `settings.toml` lama secara otomatis di `AppSettings::sanitize()`.
+  - Menambahkan fallback di `crates/app/src/updater.rs` dari `/releases/latest` (saat GitHub mengembalikan `404` karena belum ada rilis stabil) ke `/releases?per_page=10`, serta memperbarui `User-Agent` menjadi `RustCord-Updater/<versi>`.
+
+## [0.2.3-lyrics-translate] - 2026-12-29
+
+### Added (Terjemahan Lirik Multi-Bahasa)
+- **Modul Penerjemah Lirik (`crates/lyrics/src/translate.rs`, `tests/translate_tests.rs`):**
+  - Menambahkan `LyricsTranslator` berbasis Google Translate publik (`translate_a/single?client=gtx&dt=t`, tanpa API key, timeout 7 detik, header `User-Agent: RustCord/<versi>`), dengan *batch chunking* (~1200 karakter/permintaan), cadangan baris-per-baris agar penyelarasan 1:1 tetap terjaga, melewati baris instrumental (`""`, `"..."`, `"• • •"`, `"♪"`), serta cache disk (`tr_<lang>_<hash>.json`).
+  - Mendukung 13 bahasa (`id`, `en`, `ja`, `ko`, `zh-CN`, `es`, `fr`, `de`, `ar`, `pt`, `ru`, `th`, `vi`) beserta helper `language_label_for_code`, `normalize_language_code`, dan `next_language_code`.
+- **Integrasi UI & Pengaturan (`crates/settings/src/lib.rs`, `crates/app/src/main.rs`, `NextLyricsViewport`, `FullscreenPlayer`, `SettingsPage`, `SidePanel`, `FullscreenPlayerView`):**
+  - Menambahkan pengaturan `translate_enabled`, `translate_target_lang`, dan `translate_bilingual` di `LyricsSettings` serta bagian `Pengaturan > Lirik > Tampilan & Cache` (`Terjemahkan lirik`, `Bahasa terjemahan`, `Mode dwibahasa`).
+  - Menambahkan tombol **`Terjemahkan`** + *popover* pemilih bahasa dan sakelar mode dwibahasa di **Fullscreen Player UI Next** serta tampilan dwibahasa/terjemahan di viewport lirik (UI Next, SidePanel, Fullscreen Player, dan Mini Player) secara asinkron dengan pembatalan aman saat berganti lagu.
+
+## [0.2.2-stage-c] - 2026-12-29
+
+### Added (Editor EQ UI Next — Tahap C)
+- **Komponen Editor EQ Lengkap (`crates/ui/ui/next/components/EqEditorPanel.slint`):**
+  - Ditempatkan di `Pengaturan > Efek & EQ` (`SettingsPage.slint`) tanpa membongkar UI lama.
+  - **Grafik Respons Frekuensi Interaktif**: skala log `20 Hz – 20 kHz`, `±24 dB`, kurva gabungan, dan titik filter yang dapat diseret (frekuensi/gain) serta diubah `Q`-nya dengan gulir mouse.
+  - **Bar Preset, A/B Level-Matched & Headroom**: tombol `Simpan`, `Duplikat`, `Ganti Nama`, `Hapus`, `Impor`, `Ekspor`, sakelar `Auto-preset per perangkat`, `Headroom otomatis`, tombol `A/B: EQ / Asli`, dan indikator `Level vs asli: ±x LU`.
+  - **Tab Kanal & Mode Editor**: tab kanal (`Semua`, `Kiri`, `Kanan`, `Mid`, `Side`) dan tab mode (`Filter` parametrik dengan urut/tambah/duplikat/hapus, `Graphic EQ` 31/15-band + impor AutoEQ, `Konvolusi` pemilih IR WAV/FLAC + mode kanal + normalisasi + pratinjau gelombang, `Teks APO` dengan nomor baris & validasi + ekspor REW, dan `AutoEQ` pencarian headphone/IEM + saran preamp).
+  - Diverifikasi melalui `slint-viewer` + `MockData` di lebar `1000`, `1280`, dan `1920`.
+
+## [0.2.2-stage-b] - 2026-12-29
+
+### Added (Equalizer APO + Peace Engine — Tahap B)
+- **Konvolusi FFT Terpartisi Zero-Latency (`crates/audio-engine/src/dsp/convolver.rs`):**
+  - Implementasi `StereoConvolver` dalam `f64` menggunakan *head* time-domain (`0..128` sampel, latensi algoritmik `0` sampel) + *tail* konvolusi FFT *overlap-save* terpartisi (`128`-sampel per partisi, `256`-point FFT lewat `rustfft`).
+  - Pemuat IR WAV/FLAC (`load_impulse_response`) dengan resampling kualitas tinggi `rubato::Fft<f64>` (`chunk 2048`), normalisasi energi opsional, mode kanal `StereoToStereo` / `MonoToBoth` / `PerChannel`, dan *crossfade* `25 ms` bebas klik saat mengganti IR.
+- **Graphic EQ 31-Band & 15-Band (`crates/audio-engine/src/dsp/graphic_eq.rs`):**
+  - `GraphicEqProcessor` dengan pusat frekuensi ISO `1/3` oktaf (31-band) & `2/3` oktaf (15-band), struktur `f64` TDF-II dengan smoothing koefisien `30 ms`, auto-headroom gabungan, dan impor kurva `GraphicEQ:` AutoEQ lewat interpolasi log-frekuensi.
+- **Urutan Rantai `DspProcessor` (`crates/audio-engine/src/dsp/mod.rs`):**
+  - `preamp -> EQ (10-band + APO + Graphic EQ 31/15-band) -> konvolusi -> Enhanced -> limiter true-peak 4x -> output`, seluruhnya otomatis nonaktif saat `Bit-perfect` aktif.
+- **Uji Verifikasi Tahap B (`crates/audio-engine/tests/apo_stage_b.rs`):** IR Dirac bit-identik (`f64`), IR delay 300 sampel tepat, IR 2 detik (`96.000` sampel) cocok dengan konvolusi offline (`max_abs_err = 2.588e-15`), crossfade tanpa klik (`max_sample_step = 0.02344`), dan uji drift 30 menit (`86.400.000` frame @ 48 kHz) menghasilkan **`0` sampel drift**.
+
+## [0.2.2-stage-a] - 2026-12-29
+
+### Added (Equalizer APO + Peace Engine — Tahap A)
+- **Mesin Filter `f64` TDF-II & Smoothing (`crates/audio-engine/src/dsp/biquad.rs`, `apo.rs`):**
+  - Menambahkan tipe filter `BandPass` (`BP`), `AllPass` (`AP`), varian shelf berbasis slope `dB` (`LS`/`HS`/`LSC dB`/`HSC dB`), *bandwidth* oktaf (`BW Oct`), serta filter orde 1–8 sebagai cascade **Butterworth**, **Linkwitz-Riley**, dan **Bessel** (`BW*LP/HP`, `LR*LP/HP`, `BESSEL*LP/HP`), diproses dalam presisi `f64` struktur *Transposed Direct Form II* dengan smoothing koefisien 30 ms (`set_target_with_samples`).
+  - Menambahkan `ApoFilterEngine` dengan dukungan penargetan per kanal (`All`, `L`, `R`, `Mid`, `Side`, `Mono`, mask kanal), `Preamp` per kanal, `Delay` (`ms` atau `samples`), dan matriks `Copy` sederhana, terhubung ke `DspProcessor` (bypass penuh saat `Bit-perfect` aktif).
+- **Parser & Exporter Equalizer APO / AutoEQ / REW (`crates/audio-engine/src/dsp/apo.rs`):**
+  - Mendukung `Preamp:`, `Filter:`, `Channel:`, `Delay:`, `Copy:`, `Include:` (lewat resolver aman dengan batas kedalaman & deteksi siklus), dan `GraphicEQ:`, mengabaikan baris tak dikenal dengan `ParseWarning` bernomor baris, serta ekspor balik Equalizer APO, AutoEQ `ParametricEQ.txt`, dan REW.
+  - Menambahkan `compute_apo_auto_headroom_db` berbasis puncak respons frekuensi gabungan 20 Hz–20 kHz (dengan opsi preamp manual).
+- **Uji Verifikasi Tahap A (`crates/audio-engine/tests/apo_stage_a.rs`):** Memverifikasi 12 tipe filter (`err = 0.00000 dB` vs rumus analitis), 10 contoh konfigurasi nyata + baris rusak, bit-identik saat nonaktif, nol clipping pada sinyal `0 dBFS`, dan `THD+N = -248.94 dB` pada jalur `f64`.
+
+## [0.2.1] - 2026-12-29
+
+### Improved (Audio Quality & Audiophile Pipeline)
+- **4x True-Peak Lookahead Limiter (`crates/audio-engine/src/dsp/limiter.rs`):** Menambahkan detektor true-peak 4x oversampling (filter polifase windowed-sinc 8-tap) pada lookahead 5 ms sehingga puncak antar-sampel (*inter-sample peaks*, mis. `fs/4`) ikut tertahan mendekati ceiling `-1.0 dBTP` (terukur turun dari `+2.05 dBTP` menjadi `-0.65 dBTP` pada sinyal uji `fs/4`).
+- **TPDF Dither + Noise Shaping Ringan & Volume Ramp (`crates/audio-output/src/ring.rs`):**
+  - Menambahkan TPDF dither (PRNG bebas-alokasi) + *noise shaping* orde-1 ringan (`0.5 * err_prev`) khusus saat konversi turun bit depth (`F32`/`S24`/`S32` ke `16-bit`, atau `F32` ke `24-bit`), sambil menjaga jalur integer `S16->I16` dan `S24->I24In32` tetap bit-identik. Pada uji `24-bit -> 16-bit` (`-90 dBFS` `997 Hz`), galat linearitas turun dari `0.64 dB` menjadi `0.00 dB` dan spur harmonik `H3` turun dari `-122.16 dBFS` menjadi `-137.74 dBFS`.
+  - Menambahkan *linear volume ramp* (~30 ms) di callback output (`fill_f32_output`, `fill_i16_output`, `fill_i32_output`) untuk menghilangkan *zipper noise* saat perubahan volume (mute tetap instan).
+- **Resampler Default `High` (`crates/audio-output/src/resampler.rs`, `types.rs`):** Mengubah preset default resampler `rubato::Fft<f64>` menjadi `High` (chunk `2048` frame).
+- **Kebal EcoQoS untuk Thread Audio (`crates/playback/src/controller.rs`, `crates/audio-output/src/cpal_backend.rs`, `crates/app/src/perf_win.rs`):** Membebaskan thread `bitchord-decoder` (`THREAD_PRIORITY_ABOVE_NORMAL`) dan callback audio real-time CPAL (`THREAD_PRIORITY_HIGHEST`) dari `ThreadPowerThrottling` (Windows EcoQoS), sehingga *mode ringan* hanya menonaktifkan DSP/efek tanpa mencekik thread audio.
+- **Status Kualitas Jujur & Peringatan Perangkat (`crates/app/src/main.rs`, `SidePanel.slint`, `AppShell.slint`, `SettingsPage.slint`):** Menambahkan status kualitas jalur sinyal yang jujur (mis. `"Asli (tanpa pemrosesan)"`, `"Diproses: resample ..."`, `"Sumber lossy (...): batas kualitas ada di sumber"`, `"Mode ringan: efek dimatikan"`) serta peringatan halus untuk output HDMI/DisplayPort atau batas 16-bit dengan tombol **`Buka Pengaturan Suara Windows`** (`ms-settings:sound`).
+
 ## [0.2.0] - 2026-12-26
 
 ### Added

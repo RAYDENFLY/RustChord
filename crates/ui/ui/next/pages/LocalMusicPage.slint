@@ -1,0 +1,229 @@
+import { NextTokens } from "../tokens.slint";
+import { NextI18n } from "../i18n.slint";
+import { NextIcon, NextIconPaths } from "../icons.slint";
+import { NextTrackItem } from "../models.slint";
+import { NextPageContainer } from "../components/PageContainer.slint";
+import { NextGlassPanel } from "../components/GlassPanel.slint";
+import { NextButton, NextIconButton } from "../components/Controls.slint";
+import { NextSongRow } from "../components/Media.slint";
+import { NextListHeader, NextEmptyState } from "../components/Feedback.slint";
+
+export component NextLocalMusicPage inherits Rectangle {
+    in property <[string]> folders;
+    in property <[NextTrackItem]> tracks;
+    in property <bool> scanning: false;
+    in property <string> scan-status: "";
+    in-out property <string> filter-query: "";
+    in property <image> backdrop;
+    in property <length> win-w: 1280px;
+    in property <length> win-h: 720px;
+
+    callback add-folder();
+    callback remove-folder(string);
+    callback scan-now();
+    callback filter-changed(string);
+    callback play-track(int);
+    callback toggle-like(string);
+    callback open-song-menu(NextTrackItem);
+    callback artist-clicked(string, string);
+
+    background: transparent;
+
+    NextPageContainer {
+        width: 100%;
+        height: 100%;
+
+        HorizontalLayout {
+            alignment: space-between;
+            spacing: NextTokens.s16;
+
+            NextListHeader {
+                horizontal-stretch: 1;
+                title: NextI18n.nav-local;
+                subtitle: root.scanning
+                    ? (root.scan-status != "" ? root.scan-status : "Memindai folder...")
+                    : (root.tracks.length > 0 ? root.tracks.length + " lagu terindeks" : (root.scan-status != "" ? root.scan-status : "FLAC, WAV, MP3, M4A, AAC, OGG"));
+            }
+
+            VerticalLayout {
+                alignment: center;
+                HorizontalLayout {
+                    spacing: NextTokens.s8;
+                    NextButton {
+                        label: root.scanning ? "Memindai..." : "Pindai Ulang";
+                        enabled: !root.scanning && root.folders.length > 0;
+                        clicked => { root.scan-now(); }
+                    }
+                    NextButton {
+                        label: "Tambah Folder";
+                        primary: true;
+                        enabled: !root.scanning;
+                        clicked => { root.add-folder(); }
+                    }
+                }
+            }
+        }
+
+        // Configured folders card
+        if root.folders.length > 0: NextGlassPanel {
+            height: folders-col.preferred-height;
+            corner-radius: NextTokens.radius-card;
+            elevation: "low";
+            backdrop: root.backdrop;
+            win-w: root.win-w;
+            win-h: root.win-h;
+
+            folders-col := VerticalLayout {
+                padding: NextTokens.s12;
+                spacing: 4px;
+
+                Text {
+                    text: "Folder Terpantau (" + root.folders.length + ")";
+                    font-size: NextTokens.font-caption;
+                    font-weight: 700;
+                    color: NextTokens.text-secondary;
+                }
+
+                for dir in root.folders: HorizontalLayout {
+                    height: 36px;
+                    spacing: NextTokens.s8;
+
+                    VerticalLayout {
+                        alignment: center;
+                        NextIcon {
+                            icon-size: 16px;
+                            path-data: NextIconPaths.folder;
+                            icon-color: NextTokens.text-secondary;
+                        }
+                    }
+
+                    Text {
+                        horizontal-stretch: 1;
+                        text: dir;
+                        font-size: NextTokens.font-item;
+                        color: NextTokens.text-primary;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+
+                    NextIconButton {
+                        icon-path: NextIconPaths.close;
+                        icon-sz: 14px;
+                        enabled: !root.scanning;
+                        clicked => { root.remove-folder(dir); }
+                    }
+                }
+            }
+        }
+
+        // Filter bar
+        if root.tracks.length > 0 || root.filter-query != "": Rectangle {
+            height: 40px;
+            border-radius: 12px;
+            background: filter-inp.has-focus ? rgba(255, 255, 255, 0.12) : rgba(255, 255, 255, 0.08);
+            border-width: 1px;
+            border-color: filter-inp.has-focus ? NextTokens.border-focus : NextTokens.border-subtle;
+            animate background { duration: NextTokens.dur-fast; easing: NextTokens.ease-out; }
+            animate border-color { duration: NextTokens.dur-fast; easing: NextTokens.ease-out; }
+
+            HorizontalLayout {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
+                padding-left: 14px;
+                padding-right: NextTokens.s8;
+                spacing: 10px;
+
+                VerticalLayout {
+                    alignment: center;
+                    NextIcon {
+                        icon-size: 16px;
+                        path-data: NextIconPaths.search;
+                        icon-color: filter-inp.has-focus ? NextTokens.text-primary : NextTokens.text-muted;
+                    }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    filter-inp := TextInput {
+                        width: 100%;
+                        height: 100%;
+                        text <=> root.filter-query;
+                        font-size: NextTokens.font-item;
+                        color: NextTokens.text-primary;
+                        vertical-alignment: center;
+                        edited => { root.filter-changed(self.text); }
+                    }
+                    if root.filter-query == "" && !filter-inp.has-focus: Text {
+                        width: 100%;
+                        height: 100%;
+                        text: "Saring judul, artis, atau album lokal...";
+                        font-size: NextTokens.font-item;
+                        color: NextTokens.text-muted;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+
+                if root.filter-query != "": VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 26px;
+                        height: 26px;
+                        border-radius: 13px;
+                        background: lclr-ta.has-hover ? rgba(255, 255, 255, 0.14) : rgba(255, 255, 255, 0.08);
+                        lclr-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.filter-query = "";
+                                root.filter-changed("");
+                            }
+                        }
+                        NextIcon {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            icon-size: 13px;
+                            path-data: NextIconPaths.close;
+                            icon-color: NextTokens.text-secondary;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Empty State
+        if root.tracks.length == 0: NextGlassPanel {
+            height: 220px;
+            corner-radius: NextTokens.radius-card;
+            backdrop: root.backdrop;
+            win-w: root.win-w;
+            win-h: root.win-h;
+
+            NextEmptyState {
+                icon-path: NextIconPaths.songs;
+                title: root.folders.length == 0
+                    ? "Belum ada folder musik lokal"
+                    : (root.filter-query != "" ? "Tidak ada lagu yang cocok" : "Belum ada berkas audio ditemukan");
+                subtitle: root.folders.length == 0
+                    ? "Tambahkan folder berisi FLAC, WAV, MP3, atau M4A untuk diputar langsung."
+                    : (root.filter-query != "" ? "Coba kata kunci filter yang lain." : "Tekan Pindai Ulang atau tambahkan folder lain.");
+                action-label: root.folders.length == 0 ? "Pilih Folder Musik" : "";
+                action-clicked => { root.add-folder(); }
+            }
+        }
+
+        // Local Track List
+        if root.tracks.length > 0: VerticalLayout {
+            spacing: 2px;
+            for tr[idx] in root.tracks: NextSongRow {
+                item: tr;
+                row-index: idx;
+                play-clicked => { root.play-track(idx); }
+                like-clicked => { root.toggle-like(tr.track-key); }
+                more-clicked => { root.open-song-menu(tr); }
+                artist-clicked(n, id) => { root.artist-clicked(n, id); }
+            }
+        }
+    }
+}

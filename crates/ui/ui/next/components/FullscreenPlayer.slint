@@ -1,0 +1,702 @@
+import { NextTokens } from "../tokens.slint";
+import { NextI18n } from "../i18n.slint";
+import { NextIcon, NextIconPaths } from "../icons.slint";
+import { NextTrackItem, NextLyricLine } from "../models.slint";
+import { NextCover } from "Media.slint";
+import { NextIconButton, NextHeartButton, NextSeekBar, NextVolumeSlider } from "Controls.slint";
+import { NextGlassPanel } from "GlassPanel.slint";
+import { NextLyricsViewport } from "LyricsViewport.slint";
+
+component FullscreenTransportBtn inherits Rectangle {
+    in property <string> icon-path;
+    in property <length> icon-size: 22px;
+    in property <bool> primary: false;
+    in property <bool> active: false;
+    in property <string> tooltip-text: "";
+    callback clicked();
+
+    width: primary ? 64px : 44px;
+    height: primary ? 64px : 44px;
+    border-radius: self.width / 2;
+    background: primary
+        ? (ta.pressed ? rgba(255, 255, 255, 0.85) : (ta.has-hover ? #FFFFFF : rgba(255, 255, 255, 0.94)))
+        : (ta.pressed ? NextTokens.bg-pressed : (ta.has-hover ? NextTokens.bg-hover : transparent));
+    animate background { duration: NextTokens.dur-fast; }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    NextIcon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        icon-size: root.icon-size;
+        path-data: root.icon-path;
+        icon-color: root.primary ? #120E16 : (root.active ? NextTokens.accent : NextTokens.text-primary);
+    }
+}
+
+// Apple Music-inspired Fullscreen Player for RustCord UI Next.
+// Flush to window (below macOS window controls at top-left), 44/56 two-column layout >= 1020px,
+// single-column below 1020px with full-page Lyrics/Queue toggle.
+export component NextFullscreenPlayer inherits Rectangle {
+    in property <image> mesh-backdrop;
+    in property <image> prev-mesh-backdrop;
+    in property <float> mesh-fade: 1.0;
+
+    in property <string> track-title: "Tidak Memutar";
+    in property <string> track-artist: "";
+    in property <image> track-artwork;
+    in property <bool> has-artwork: false;
+    in property <bool> is-playing: false;
+    in property <bool> is-favorite: false;
+    in property <bool> shuffle-enabled: false;
+    in property <int> repeat-mode: 0;
+    in property <float> progress: 0.0;
+    in property <string> elapsed-text: "0:00";
+    in property <string> duration-text: "0:00";
+    in-out property <float> volume: 0.75;
+    in-out property <bool> muted: false;
+    in property <bool> bit-perfect-exclusive: false;
+    in property <string> quality-badge-text: "FLAC 44.1 kHz · 16-bit";
+
+    // Lyrics & Queue
+    in-out property <string> right-tab: "lyrics";
+    in property <[NextLyricLine]> lyrics-lines;
+    in property <int> active-lyric-index: -1;
+    in property <bool> lyrics-synced: true;
+    in property <bool> lyrics-instrumental: false;
+    in property <bool> lyrics-loading: false;
+    in property <string> lyrics-status: "Lirik tidak tersedia.";
+    in property <[NextTrackItem]> queue-items;
+    in property <[NextTrackItem]> autoplay-items;
+    in-out property <bool> autoplay-enabled: true;
+
+    in-out property <float> lyrics-font-scale: 1.0;
+    in-out property <bool> translate-enabled: false;
+    in property <string> translate-lang-code: "id";
+    in property <string> translate-lang-label: "Indonesia";
+    in-out property <bool> translate-bilingual: true;
+    property <bool> narrow-mode: root.width < 1020px;
+    property <bool> narrow-right-open: false;
+    property <bool> aa-popover-open: false;
+    property <bool> menu-popover-open: false;
+    property <length> drag-offset-y: 0px;
+    property <bool> has-lyrics: root.lyrics-lines.length > 0 || root.lyrics-loading || root.lyrics-instrumental;
+    property <bool> show-right-col: !root.narrow-mode && (root.right-tab == "queue" || root.has-lyrics);
+
+    y: root.drag-offset-y;
+    animate y { duration: NextTokens.dur-base; easing: NextTokens.ease-out; }
+
+    callback close-fullscreen();
+    callback toggle-play();
+    callback previous-track();
+    callback next-track();
+    callback toggle-shuffle();
+    callback cycle-repeat();
+    callback toggle-favorite();
+    callback seek-requested(float);
+    callback volume-changed(float);
+    callback toggle-mute();
+    callback seek-lyric(float);
+    callback select-queue-item(int);
+    callback open-audio-pipeline();
+    callback open-output-popover();
+    callback open-eq-page();
+    callback open-menu-action(string);
+    callback artist-clicked(string);
+    callback window-start-drag();
+    callback window-toggle-maximize();
+    callback toggle-translate();
+    callback select-translate-lang(string);
+    callback toggle-translate-bilingual();
+
+    background: NextTokens.bg-base;
+    clip: true;
+
+    // Keyboard shortcuts: Esc, Space, Left/Right 5s, Up/Down 2%, L, M
+    key-scope := FocusScope {
+        width: 100%;
+        height: 100%;
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.close-fullscreen();
+                return accept;
+            }
+            if (event.text == " ") {
+                root.toggle-play();
+                return accept;
+            }
+            if (event.text == Key.LeftArrow) {
+                root.seek-requested(clamp(root.progress - 0.03, 0.0, 1.0));
+                return accept;
+            }
+            if (event.text == Key.RightArrow) {
+                root.seek-requested(clamp(root.progress + 0.03, 0.0, 1.0));
+                return accept;
+            }
+            if (event.text == Key.UpArrow) {
+                root.volume = clamp(root.volume + 0.02, 0.0, 1.0);
+                root.volume-changed(root.volume);
+                return accept;
+            }
+            if (event.text == Key.DownArrow) {
+                root.volume = clamp(root.volume - 0.02, 0.0, 1.0);
+                root.volume-changed(root.volume);
+                return accept;
+            }
+            if (event.text == "l" || event.text == "L") {
+                if (root.narrow-mode) {
+                    root.narrow-right-open = !root.narrow-right-open;
+                } else {
+                    root.right-tab = root.right-tab == "lyrics" ? "queue" : "lyrics";
+                }
+                return accept;
+            }
+            if (event.text == "m" || event.text == "M") {
+                root.toggle-mute();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    // 1. Live cover-derived mesh background (600ms crossfade) + contrast scrim
+    Image {
+        width: 100%;
+        height: 100%;
+        source: root.prev-mesh-backdrop;
+        image-fit: cover;
+    }
+    Image {
+        width: 100%;
+        height: 100%;
+        source: root.mesh-backdrop;
+        image-fit: cover;
+        opacity: root.mesh-fade;
+        animate opacity { duration: 600ms; easing: NextTokens.ease-out; }
+    }
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: @linear-gradient(180deg, rgba(0, 0, 0, 0.12) 0%, transparent 6%, rgba(8, 6, 10, 0.28) 100%);
+    }
+
+    // Empty top drag strip (40px, outside handle and corner controls)
+    TouchArea {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 40px;
+        double-clicked => { root.window-toggle-maximize(); }
+        moved => {
+            if (self.pressed && (abs(self.mouse-x - self.pressed-x) > 4px || abs(self.mouse-y - self.pressed-y) > 4px)) {
+                root.window-start-drag();
+            }
+        }
+    }
+
+    // Top-center Apple Music-style pill handle (44x5 px -> 56x5 px on hover, 140x32 hit area)
+    // Click closes; drag down > 40 px closes; release <= 40 px springs back.
+    handle-area := TouchArea {
+        x: (parent.width - 140px) / 2;
+        y: 0px;
+        width: 140px;
+        height: 32px;
+        mouse-cursor: pointer;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.left) {
+                if (root.drag-offset-y > 40px || (abs(self.mouse-x - self.pressed-x) < 4px && abs(self.mouse-y - self.pressed-y) < 4px)) {
+                    root.drag-offset-y = 0px;
+                    root.close-fullscreen();
+                } else {
+                    root.drag-offset-y = 0px;
+                }
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                let dy = self.mouse-y - self.pressed-y;
+                if (dy > 0px) {
+                    root.drag-offset-y = dy;
+                }
+            }
+        }
+
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: 10px;
+            width: handle-area.has-hover ? 56px : 44px;
+            height: 5px;
+            border-radius: 2.5px;
+            background: #FFFFFF;
+            opacity: handle-area.has-hover ? 0.70 : 0.35;
+            animate width, opacity { duration: 150ms; easing: NextTokens.ease-out; }
+        }
+    }
+
+    // Main content area (48px outer padding, starts 33px below handle at y=48px)
+    HorizontalLayout {
+        x: 48px;
+        y: 48px;
+        width: max(0px, parent.width - 96px);
+        height: max(0px, parent.height - 80px);
+        spacing: root.show-right-col ? 56px : 0px;
+        alignment: (!root.show-right-col || root.narrow-mode) ? center : start;
+
+        // LEFT COLUMN (Player) — visible unless narrow-mode has right page open
+        if !(root.narrow-mode && root.narrow-right-open): VerticalLayout {
+            width: root.narrow-mode ? min(540px, parent.width) : (root.show-right-col ? (parent.width - 56px) * 0.44 : min(440px, parent.width));
+            height: 100%;
+            alignment: center;
+            spacing: 16px;
+
+            property <length> cover-side: min(self.width, root.height * 0.50);
+
+            // Large square cover with soft bottom shadow
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: cover-side;
+                    height: cover-side;
+                    border-radius: NextTokens.radius-control;
+                    background: rgba(255, 255, 255, 0.06);
+                    border-width: 1px;
+                    border-color: rgba(255, 255, 255, 0.10);
+                    drop-shadow-offset-y: 16px;
+                    drop-shadow-blur: 32px;
+                    drop-shadow-color: rgba(0, 0, 0, 0.55);
+
+                    NextCover {
+                        width: 100%;
+                        height: 100%;
+                        source: root.track-artwork;
+                        has-artwork: root.has-artwork;
+                        corner-radius: NextTokens.radius-control;
+                    }
+                }
+            }
+
+            // Title + Artist (left) + Heart + "..." (right)
+            HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+                    Text {
+                        text: root.track-title;
+                        font-size: 22px;
+                        font-weight: 700;
+                        color: NextTokens.text-primary;
+                        overflow: elide;
+                    }
+                    TouchArea {
+                        height: art-txt.preferred-height;
+                        mouse-cursor: pointer;
+                        clicked => { root.artist-clicked(root.track-artist); }
+                        art-txt := Text {
+                            width: 100%;
+                            text: root.track-artist;
+                            font-size: 16px;
+                            font-weight: 500;
+                            color: rgba(255, 255, 255, 0.70);
+                            overflow: elide;
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: center;
+                    NextHeartButton {
+                        liked: root.is-favorite;
+                        btn-size: 36px;
+                        clicked => { root.toggle-favorite(); }
+                    }
+                    NextIconButton {
+                        icon-path: NextIconPaths.more;
+                        btn-size: 36px;
+                        icon-sz: 20px;
+                        active: root.menu-popover-open;
+                        clicked => { root.menu-popover-open = !root.menu-popover-open; }
+                    }
+                }
+            }
+
+            // Seekbar + 12px tabular timestamps
+            VerticalLayout {
+                spacing: 4px;
+                NextSeekBar {
+                    width: 100%;
+                    value: root.progress;
+                    seeked(r) => { root.seek-requested(r); }
+                }
+                HorizontalLayout {
+                    Text {
+                        text: root.elapsed-text;
+                        font-size: 12px;
+                        color: NextTokens.text-secondary;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: root.duration-text;
+                        font-size: 12px;
+                        color: NextTokens.text-secondary;
+                    }
+                }
+            }
+
+            // Honest centered quality badge (clickable)
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 22px;
+                    width: q-txt.preferred-width + 16px;
+                    border-radius: 11px;
+                    background: q-ta.has-hover ? rgba(255, 255, 255, 0.10) : transparent;
+                    q-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open-audio-pipeline(); }
+                    }
+                    q-txt := Text {
+                        x: 8px;
+                        y: (parent.height - self.preferred-height) / 2;
+                        text: root.quality-badge-text;
+                        font-size: 11px;
+                        font-weight: 500;
+                        color: NextTokens.text-secondary;
+                    }
+                }
+            }
+
+            // Transport controls: Shuffle, Prev, Play/Pause (64px), Next, Repeat
+            HorizontalLayout {
+                alignment: center;
+                spacing: 20px;
+                VerticalLayout { alignment: center; FullscreenTransportBtn { icon-path: NextIconPaths.shuffle; icon-size: 20px; active: root.shuffle-enabled; clicked => { root.toggle-shuffle(); } } }
+                VerticalLayout { alignment: center; FullscreenTransportBtn { icon-path: NextIconPaths.prev; icon-size: 24px; clicked => { root.previous-track(); } } }
+                VerticalLayout { alignment: center; FullscreenTransportBtn { primary: true; icon-path: root.is-playing ? NextIconPaths.pause : NextIconPaths.play; icon-size: 26px; clicked => { root.toggle-play(); } } }
+                VerticalLayout { alignment: center; FullscreenTransportBtn { icon-path: NextIconPaths.next; icon-size: 24px; clicked => { root.next-track(); } } }
+                VerticalLayout { alignment: center; FullscreenTransportBtn { icon-path: root.repeat-mode == 2 ? NextIconPaths.repeat-one : NextIconPaths.repeat; icon-size: 20px; active: root.repeat-mode > 0; clicked => { root.cycle-repeat(); } } }
+            }
+
+            // Bottom secondary row: Volume (140px slider), Output Device, Efek & EQ, Lyrics/Queue
+            HorizontalLayout {
+                alignment: space-between;
+                NextVolumeSlider {
+                    volume <=> root.volume;
+                    muted <=> root.muted;
+                    locked: root.bit-perfect-exclusive;
+                    slider-width: 140px;
+                    volume-changed(v) => { root.volume-changed(v); }
+                    toggle-mute => { root.toggle-mute(); }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    NextIconButton { icon-path: NextIconPaths.audio-output; icon-sz: 20px; clicked => { root.open-output-popover(); } }
+                    NextIconButton { icon-path: NextIconPaths.settings; icon-sz: 20px; clicked => { root.open-eq-page(); } }
+                    NextIconButton {
+                        icon-path: root.right-tab == "queue" ? NextIconPaths.queue : NextIconPaths.lyrics;
+                        icon-sz: 20px;
+                        active: false;
+                        clicked => {
+                            if (root.narrow-mode) {
+                                root.narrow-right-open = !root.narrow-right-open;
+                            } else {
+                                root.right-tab = root.right-tab == "lyrics" ? "queue" : "lyrics";
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !root.narrow-mode && !root.has-lyrics && root.right-tab == "lyrics": Text {
+                text: root.lyrics-status;
+                font-size: 12px;
+                color: NextTokens.text-muted;
+                horizontal-alignment: center;
+            }
+        }
+
+        // RIGHT COLUMN (Lyrics / Queue)
+        if root.show-right-col || (root.narrow-mode && root.narrow-right-open): VerticalLayout {
+            width: root.narrow-mode ? parent.width : (parent.width - 56px) * 0.56;
+            height: 100%;
+            spacing: 16px;
+
+            // Glass segmented capsule ("Lirik | Antrean", >=96px per segment) + circular 36px "Aa" button
+            HorizontalLayout {
+                spacing: 12px;
+                if root.narrow-mode: NextIconButton {
+                    icon-path: NextIconPaths.chevron-left;
+                    icon-sz: 18px;
+                    clicked => { root.narrow-right-open = false; }
+                }
+                Rectangle {
+                    width: 204px;
+                    height: 36px;
+                    border-radius: 18px;
+                    background: rgba(255, 255, 255, 0.08);
+                    border-width: 1px;
+                    border-color: rgba(255, 255, 255, 0.14);
+
+                    // Active glass pill
+                    Rectangle {
+                        x: root.right-tab == "queue" ? 102px : 3px;
+                        y: 3px;
+                        width: 99px;
+                        height: 30px;
+                        border-radius: 15px;
+                        background: rgba(255, 255, 255, 0.18);
+                        animate x { duration: 220ms; easing: NextTokens.ease-out; }
+                    }
+
+                    HorizontalLayout {
+                        padding: 3px;
+                        Rectangle {
+                            width: 99px;
+                            height: 30px;
+                            TouchArea { mouse-cursor: pointer; clicked => { root.right-tab = "lyrics"; } }
+                            Text {
+                                text: NextI18n.tab-lyrics;
+                                font-size: 14px;
+                                font-weight: 600;
+                                color: root.right-tab == "lyrics" ? rgba(255, 255, 255, 0.92) : rgba(255, 255, 255, 0.70);
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                        Rectangle {
+                            width: 99px;
+                            height: 30px;
+                            TouchArea { mouse-cursor: pointer; clicked => { root.right-tab = "queue"; } }
+                            Text {
+                                text: NextI18n.tab-queue;
+                                font-size: 14px;
+                                font-weight: 600;
+                                color: root.right-tab == "queue" ? rgba(255, 255, 255, 0.92) : rgba(255, 255, 255, 0.70);
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                if root.right-tab == "lyrics": Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 18px;
+                    background: aa-ta.has-hover || root.aa-popover-open ? rgba(255, 255, 255, 0.18) : rgba(255, 255, 255, 0.08);
+                    border-width: 1px;
+                    border-color: rgba(255, 255, 255, 0.14);
+                    animate background { duration: NextTokens.dur-fast; }
+                    aa-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.aa-popover-open = !root.aa-popover-open;
+                        }
+                    }
+                    Text {
+                        text: "Aa";
+                        font-size: 13px;
+                        font-weight: 600;
+                        color: rgba(255, 255, 255, 0.92);
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // Lyrics Viewport (no dark rectangle band; LyricsViewport handles distance fade cleanly)
+            if root.right-tab == "lyrics": Rectangle {
+                vertical-stretch: 1;
+                clip: true;
+
+                property <length> base-lyric-font: root.width >= 1600px ? 40px : (root.width >= 1200px ? 34px : 30px);
+
+                NextLyricsViewport {
+                    width: 100%;
+                    height: 100%;
+                    lines: root.lyrics-lines;
+                    active-index: root.active-lyric-index;
+                    font-size: base-lyric-font * root.lyrics-font-scale;
+                    synced: root.lyrics-synced;
+                    fullscreen-mode: true;
+                    is-instrumental: root.lyrics-instrumental;
+                    is-loading: root.lyrics-loading;
+                    seek-line(s) => { root.seek-lyric(s); }
+                }
+
+                if root.lyrics-lines.length > 0 && !root.lyrics-instrumental: Rectangle {
+                    x: parent.width - self.width - NextTokens.s12;
+                    y: parent.height - self.height - NextTokens.s12;
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 18px;
+                    background: tr-ta.has-hover || root.translate-enabled
+                        ? rgba(44, 34, 46, 0.88)
+                        : rgba(20, 16, 22, 0.72);
+                    border-width: 1px;
+                    border-color: root.translate-enabled
+                        ? rgba(255, 255, 255, 0.34)
+                        : rgba(255, 255, 255, 0.16);
+                    animate background, border-color { duration: NextTokens.dur-fast; }
+                    tr-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.aa-popover-open = false;
+                            root.toggle-translate();
+                        }
+                    }
+                    NextIcon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        icon-size: 16px;
+                        path-data: NextIconPaths.translate;
+                        icon-color: root.translate-enabled ? NextTokens.text-primary : rgba(255, 255, 255, 0.84);
+                    }
+                    if root.translate-enabled: Rectangle {
+                        x: parent.width - 8px;
+                        y: 2px;
+                        width: 6px;
+                        height: 6px;
+                        border-radius: 3px;
+                        background: NextTokens.accent;
+                    }
+                }
+            }
+
+            // Queue Mode: 3 flat sections (Sedang diputar, Berikutnya, Autoplay)
+            if root.right-tab == "queue": Flickable {
+                vertical-stretch: 1;
+                content-height: q-col.preferred-height;
+                q-col := VerticalLayout {
+                    width: 100%;
+                    spacing: 12px;
+                    Text { text: "Sedang diputar"; font-size: 12px; font-weight: 600; color: NextTokens.text-secondary; }
+                    Rectangle {
+                        height: 56px;
+                        border-radius: NextTokens.radius-control;
+                        background: rgba(255, 255, 255, 0.08);
+                        HorizontalLayout {
+                            padding-left: 10px; padding-right: 10px; spacing: 12px;
+                            VerticalLayout { alignment: center; NextCover { width: 40px; height: 40px; source: root.track-artwork; has-artwork: root.has-artwork; corner-radius: 6px; } }
+                            VerticalLayout {
+                                alignment: center; horizontal-stretch: 1;
+                                Text { text: root.track-title; font-size: 13px; font-weight: 600; color: NextTokens.accent; overflow: elide; }
+                                Text { text: root.track-artist; font-size: 11px; color: NextTokens.text-secondary; overflow: elide; }
+                            }
+                        }
+                    }
+
+                    Text { text: "Berikutnya dalam antrean"; font-size: 12px; font-weight: 600; color: NextTokens.text-secondary; }
+                    for qt[qidx] in root.queue-items: Rectangle {
+                        height: 56px;
+                        border-radius: NextTokens.radius-control;
+                        background: qrow-ta.has-hover ? NextTokens.bg-hover : transparent;
+                        qrow-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.select-queue-item(qidx); }
+                        }
+                        HorizontalLayout {
+                            padding-left: 10px; padding-right: 10px; spacing: 12px;
+                            VerticalLayout { alignment: center; NextCover { width: 40px; height: 40px; source: qt.artwork; has-artwork: qt.has-artwork; corner-radius: 6px; } }
+                            VerticalLayout {
+                                alignment: center; horizontal-stretch: 1;
+                                Text { text: qt.title; font-size: 13px; font-weight: 600; color: NextTokens.text-primary; overflow: elide; }
+                                Text { text: qt.artist; font-size: 11px; color: NextTokens.text-secondary; overflow: elide; }
+                            }
+                            Text { text: qt.duration-text; font-size: 11px; color: NextTokens.text-muted; vertical-alignment: center; }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        Text { text: "Autoplay"; font-size: 12px; font-weight: 600; color: NextTokens.text-secondary; horizontal-stretch: 1; vertical-alignment: center; }
+                        Text { text: root.autoplay-enabled ? "Aktif" : "Mati"; font-size: 11px; color: NextTokens.text-muted; vertical-alignment: center; }
+                    }
+                    for at in root.autoplay-items: Rectangle {
+                        height: 56px;
+                        border-radius: NextTokens.radius-control;
+                        background: transparent;
+                        HorizontalLayout {
+                            padding-left: 10px; padding-right: 10px; spacing: 12px;
+                            VerticalLayout { alignment: center; NextCover { width: 40px; height: 40px; source: at.artwork; has-artwork: at.has-artwork; corner-radius: 6px; } }
+                            VerticalLayout {
+                                alignment: center; horizontal-stretch: 1;
+                                Text { text: at.title; font-size: 13px; font-weight: 600; color: NextTokens.text-primary; overflow: elide; }
+                                Text { text: at.artist; font-size: 11px; color: NextTokens.text-secondary; overflow: elide; }
+                            }
+                            Text { text: at.duration-text; font-size: 11px; color: NextTokens.text-muted; vertical-alignment: center; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // "Aa" Text-size Popover
+    if root.aa-popover-open: NextGlassPanel {
+        x: parent.width - 268px;
+        y: 96px;
+        width: 220px;
+        height: 82px;
+        corner-radius: NextTokens.radius-card;
+        backdrop: root.mesh-backdrop;
+        win-w: root.width;
+        win-h: root.height;
+        VerticalLayout {
+            padding: 12px;
+            spacing: 8px;
+            Text { text: "Ukuran teks lirik (" + Math.round(root.lyrics-font-scale * 100) + "%)"; font-size: 12px; font-weight: 600; color: NextTokens.text-primary; }
+            NextSeekBar {
+                width: 100%;
+                value: clamp((root.lyrics-font-scale - 0.75) / 0.5, 0.0, 1.0);
+                seeked(r) => { root.lyrics-font-scale = 0.75 + r * 0.5; }
+            }
+        }
+    }
+
+    // "..." Track Menu Popover
+    if root.menu-popover-open: NextGlassPanel {
+        x: root.narrow-mode ? (parent.width - 268px) : 48px + (parent.width - 96px) * 0.44 - 220px;
+        y: parent.height * 0.52;
+        width: 220px;
+        height: menu-col.preferred-height;
+        corner-radius: NextTokens.radius-card;
+        backdrop: root.mesh-backdrop;
+        win-w: root.width;
+        win-h: root.height;
+        menu-col := VerticalLayout {
+            width: 100%;
+            padding: 6px;
+            spacing: 2px;
+            for item in [
+                { id: "playlist", label: "Tambah ke playlist" },
+                { id: "download", label: "Unduh" },
+                { id: "artist", label: "Lihat artis" },
+                { id: "album", label: "Lihat album" },
+                { id: "info", label: "Info lagu" },
+                { id: "eq", label: "Efek & EQ" },
+                { id: "output", label: "Perangkat output" },
+            ]: Rectangle {
+                height: 34px;
+                border-radius: 8px;
+                background: mta.has-hover ? NextTokens.bg-hover : transparent;
+                mta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.menu-popover-open = false;
+                        root.open-menu-action(item.id);
+                    }
+                }
+                Text {
+                    x: 10px;
+                    text: item.label;
+                    font-size: 12px;
+                    color: NextTokens.text-primary;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}

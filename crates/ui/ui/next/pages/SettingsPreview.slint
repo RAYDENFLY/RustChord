@@ -1,0 +1,69 @@
+import { NextMockData } from "../mock_data.slint";
+import { NextAppShell } from "../shell/AppShell.slint";
+import { NextSettingSearchItem } from "SettingsPage.slint";
+
+export component SettingsPreview inherits Window {
+    title: "RustCord UI Next - Preview Pengaturan";
+    preferred-width: 1280px;
+    preferred-height: 820px;
+    min-width: 880px;
+    min-height: 580px;
+
+    property <string> route: "settings";
+    property <string> cat: "efek";
+    property <string> sq: "";
+    property <float> ts: 1.0;
+    property <[NextSettingSearchItem]> mock-matches: [
+        { id: "audio_buffer", category-id: "audio", category-label: "Audio", title: "Ukuran buffer audio", description: "100 ms · Sesuaikan latensi dan stabilitas pemutaran" },
+        { id: "audio_device", category-id: "audio", category-label: "Audio", title: "Perangkat aktif", description: "Speakers (Realtek High Definition Audio USB-C DAC Studio Reference 32-bit 384kHz)" },
+        { id: "bit_perfect", category-id: "audio", category-label: "Audio", title: "Mode WASAPI Exclusive / Bit-perfect", description: "Lewati mixer Windows dan nonaktifkan DSP" },
+    ];
+
+    NextAppShell {
+        width: 100%;
+        height: 100%;
+        mesh-backdrop: NextMockData.mesh-burgundy;
+        prev-mesh-backdrop: NextMockData.mesh-burgundy;
+        active-route <=> root.route;
+        page-title: "Pengaturan";
+        account-name: "Ray Extended";
+        yt-signed-in: true;
+        yt-account-status: "Terhubung (Personal: Ray Extended)";
+        discord-rpc-enabled: true;
+        autoplay-enabled: true;
+        audio-device-name: "Speakers (Realtek High Definition Audio USB-C DAC Studio Reference 32-bit 384kHz)";
+        bit-perfect-exclusive: false;
+        enhanced-enabled: true;
+        enhanced-style: "Natural";
+        eq-enabled: true;
+        eq-preset: "Harman IEM";
+        download-count: 18;
+        addon-count: 2;
+        addons: [
+            { id: "confih", name: "Confih Hi-Res", version: "1.4.2", description: "FLAC lossless streaming addon", install-url: "https://bitchord.confih.tech/manifest.json", enabled: true, auth-required: false, health-status: "Online", quality-label: "Lossless", last-connected: "Baru saja" },
+            { id: "jepa", name: "Jepa Audio", version: "1.1.0", description: "Direct catalog search", install-url: "https://bitchord.jepa.my.id/manifest.json", enabled: false, auth-required: false, health-status: "Nonaktif", quality-label: "High", last-connected: "-" },
+        ];
+        addon-url-input: "https://addon.example.com/manifest.json";
+        addon-status-message: "Addon manifest verified and saved.";
+        power-saver-mode: false;
+        renderer-backend: "femtovg";
+        app-version: "0.2.0";
+        update-banner-visible: true;
+        update-version: "0.2.1";
+        sidebar-playlists: NextMockData.demo-sidebar-playlists;
+        settings-active-category <=> root.cat;
+        settings-search-query <=> root.sq;
+        settings-search-matches: root.mock-matches;
+        settings-text-scale: root.ts;
+        settings-cycle-text-scale => { root.ts = root.ts > 1.1 ? 1.0 : 1.22; }
+        track-title: "Bukan Garem";
+        track-artist: "Rantau, vander! & Pierre Lynx";
+        is-playing: true;
+        is-favorite: true;
+        progress: 0.36;
+        elapsed-text: "1:14";
+        duration-text: "3:24";
+
+        navigate(r) => { root.route = r; }
+    }
+}

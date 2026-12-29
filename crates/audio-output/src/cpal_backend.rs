@@ -1,4 +1,6 @@
 use std::sync::Arc;
+#[cfg(windows)]
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, SampleFormat as CpalSampleFormat, Stream, StreamConfig};
@@ -112,13 +114,53 @@ impl AudioOutputBackend for CpalSharedBackend {
             err_state.mark_disconnected(format!("{err}"));
         };
 
+        #[cfg(windows)]
+        fn ensure_audio_callback_qos_exempt(flag: &AtomicBool) {
+            if !flag.swap(true, Ordering::AcqRel) {
+                #[repr(C)]
+                struct ThreadPowerThrottlingState {
+                    version: u32,
+                    control_mask: u32,
+                    state_mask: u32,
+                }
+                unsafe extern "system" {
+                    fn GetCurrentThread() -> *mut std::ffi::c_void;
+                    fn SetThreadPriority(h_thread: *mut std::ffi::c_void, n_priority: i32) -> i32;
+                    fn SetThreadInformation(
+                        h_thread: *mut std::ffi::c_void,
+                        class: i32,
+                        info: *const std::ffi::c_void,
+                        size: u32,
+                    ) -> i32;
+                }
+                let state = ThreadPowerThrottlingState {
+                    version: 1,
+                    control_mask: 0x1,
+                    state_mask: 0,
+                };
+                unsafe {
+                    let _ = SetThreadInformation(
+                        GetCurrentThread(),
+                        4, // ThreadPowerThrottling
+                        (&state as *const ThreadPowerThrottlingState).cast(),
+                        std::mem::size_of::<ThreadPowerThrottlingState>() as u32,
+                    );
+                    let _ = SetThreadPriority(GetCurrentThread(), 2); // THREAD_PRIORITY_HIGHEST
+                }
+            }
+        }
+
         let stream = match (negotiated.sample_format, consumer) {
             (OutputSampleFormat::F32, PcmRingConsumer::F32(mut cons)) => {
                 let st = Arc::clone(&shared);
+                #[cfg(windows)]
+                let qos_done = Arc::new(AtomicBool::new(false));
                 cpal_device
                     .build_output_stream(
                         stream_config,
                         move |data: &mut [f32], _| {
+                            #[cfg(windows)]
+                            ensure_audio_callback_qos_exempt(&qos_done);
                             fill_f32_output(&mut cons, data, channels, &st);
                         },
                         err_cb,
@@ -128,10 +170,14 @@ impl AudioOutputBackend for CpalSharedBackend {
             }
             (OutputSampleFormat::I16, PcmRingConsumer::I32(mut cons)) => {
                 let st = Arc::clone(&shared);
+                #[cfg(windows)]
+                let qos_done = Arc::new(AtomicBool::new(false));
                 cpal_device
                     .build_output_stream(
                         stream_config,
                         move |data: &mut [i16], _| {
+                            #[cfg(windows)]
+                            ensure_audio_callback_qos_exempt(&qos_done);
                             fill_i16_output(&mut cons, data, channels, &st);
                         },
                         err_cb,
@@ -144,10 +190,14 @@ impl AudioOutputBackend for CpalSharedBackend {
                 PcmRingConsumer::I32(mut cons),
             ) => {
                 let st = Arc::clone(&shared);
+                #[cfg(windows)]
+                let qos_done = Arc::new(AtomicBool::new(false));
                 cpal_device
                     .build_output_stream(
                         stream_config,
                         move |data: &mut [i32], _| {
+                            #[cfg(windows)]
+                            ensure_audio_callback_qos_exempt(&qos_done);
                             fill_i32_output(&mut cons, data, channels, &st);
                         },
                         err_cb,

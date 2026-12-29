@@ -1,0 +1,202 @@
+import { NextTokens } from "../tokens.slint";
+import { NextI18n } from "../i18n.slint";
+import { NextIconPaths } from "../icons.slint";
+import { HistoryUiItem } from "../../components/ContentViews.slint";
+import { NextPageContainer } from "../components/PageContainer.slint";
+import { NextGlassPanel } from "../components/GlassPanel.slint";
+import { NextButton, NextIconButton } from "../components/Controls.slint";
+import { NextCover, NextArtistLink } from "../components/Media.slint";
+import { NextListHeader, NextEmptyState } from "../components/Feedback.slint";
+
+component NextHistoryRow inherits Rectangle {
+    in property <HistoryUiItem> item;
+    in property <bool> is-current: false;
+    in property <bool> show-album: true;
+    callback play-clicked();
+    callback delete-clicked();
+    callback artist-clicked(string, string);
+
+    height: 56px;
+    border-radius: NextTokens.radius-control;
+    background: root.is-current
+        ? NextTokens.accent-soft
+        : (row-ta.pressed ? NextTokens.bg-pressed : (row-ta.has-hover ? NextTokens.bg-hover : transparent));
+    animate background { duration: NextTokens.dur-fast; easing: NextTokens.ease-out; }
+
+    row-ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.play-clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: NextTokens.s12;
+        padding-right: NextTokens.s8;
+        spacing: NextTokens.s12;
+
+        VerticalLayout {
+            alignment: center;
+            NextCover {
+                width: 40px;
+                height: 40px;
+                corner-radius: 8px;
+                source: item.artwork;
+                has-artwork: item.has-artwork;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+
+            Text {
+                text: item.title;
+                font-size: NextTokens.font-item;
+                font-weight: 600;
+                color: root.is-current ? NextTokens.accent : NextTokens.text-primary;
+                overflow: elide;
+            }
+
+            NextArtistLink {
+                artist-text: item.artist;
+                artist-id: item.artist-id;
+                clickable: item.artist != "";
+                artist-clicked(n, id) => { root.artist-clicked(n, id); }
+            }
+        }
+
+        if root.show-album && item.album != "": VerticalLayout {
+            alignment: center;
+            width: 220px;
+            Text {
+                text: item.album;
+                font-size: NextTokens.font-caption;
+                color: NextTokens.text-muted;
+                overflow: elide;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            Text {
+                text: item.duration-text;
+                font-size: NextTokens.font-caption;
+                color: NextTokens.text-muted;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            NextIconButton {
+                icon-path: NextIconPaths.trash;
+                icon-sz: 16px;
+                clicked => { root.delete-clicked(); }
+            }
+        }
+    }
+}
+
+export component NextHistoryPage inherits Rectangle {
+    in property <[HistoryUiItem]> items;
+    in property <string> current-track-key: "";
+    in property <image> backdrop;
+    in property <length> win-w: 1280px;
+    in property <length> win-h: 720px;
+
+    callback play-item(int);
+    callback play-all();
+    callback delete-item(int);
+    callback clear-all();
+    callback artist-clicked(string, string);
+
+    property <bool> confirm-clear: false;
+
+    background: transparent;
+
+    NextPageContainer {
+        width: 100%;
+        height: 100%;
+
+        HorizontalLayout {
+            alignment: space-between;
+            spacing: NextTokens.s16;
+
+            NextListHeader {
+                horizontal-stretch: 1;
+                title: NextI18n.nav-history;
+                subtitle: root.items.length > 0 ? root.items.length + " lagu terakhir diputar" : "Catatan lagu yang pernah diputar";
+            }
+
+            if root.items.length > 0: VerticalLayout {
+                alignment: center;
+                HorizontalLayout {
+                    spacing: NextTokens.s8;
+
+                    if !root.confirm-clear: NextButton {
+                        label: "Putar Semua";
+                        primary: true;
+                        clicked => { root.play-all(); }
+                    }
+                    if !root.confirm-clear: NextButton {
+                        label: "Hapus Semua";
+                        clicked => { root.confirm-clear = true; }
+                    }
+                    if root.confirm-clear: NextButton {
+                        label: "Ya, Hapus Semua";
+                        primary: true;
+                        clicked => {
+                            root.confirm-clear = false;
+                            root.clear-all();
+                        }
+                    }
+                    if root.confirm-clear: NextButton {
+                        label: "Batal";
+                        clicked => { root.confirm-clear = false; }
+                    }
+                }
+            }
+        }
+
+        if root.items.length == 0: NextGlassPanel {
+            height: 220px;
+            corner-radius: NextTokens.radius-card;
+            backdrop: root.backdrop;
+            win-w: root.win-w;
+            win-h: root.win-h;
+
+            NextEmptyState {
+                icon-path: NextIconPaths.clock;
+                title: "Belum ada riwayat putar";
+                subtitle: "Lagu yang diputar minimal 30 detik atau setengah durasi akan muncul otomatis di sini.";
+            }
+        }
+
+        if root.items.length > 0: VerticalLayout {
+            spacing: 4px;
+            for it[idx] in root.items: VerticalLayout {
+                spacing: 4px;
+
+                if idx == 0 || root.items[idx].date-group != root.items[idx - 1].date-group: Rectangle {
+                    height: idx == 0 ? 28px : 40px;
+                    Text {
+                        x: NextTokens.s12;
+                        y: idx == 0 ? 4px : 16px;
+                        text: it.date-group != "" ? it.date-group : "Lainnya";
+                        font-size: NextTokens.font-caption;
+                        font-weight: 700;
+                        color: NextTokens.text-secondary;
+                    }
+                }
+
+                NextHistoryRow {
+                    item: it;
+                    is-current: it.track-key != "" && it.track-key == root.current-track-key;
+                    show-album: root.width >= 760px;
+                    play-clicked => { root.play-item(idx); }
+                    delete-clicked => { root.delete-item(it.id); }
+                    artist-clicked(n, id) => { root.artist-clicked(n, id); }
+                }
+            }
+        }
+    }
+}

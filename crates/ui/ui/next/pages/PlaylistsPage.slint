@@ -1,0 +1,597 @@
+import { NextTokens } from "../tokens.slint";
+import { NextI18n } from "../i18n.slint";
+import { NextIcon, NextIconPaths } from "../icons.slint";
+import { NextTrackItem } from "../models.slint";
+import { UserPlaylistUiItem, PlaylistTrackUiItem } from "../../components/ContentViews.slint";
+import { NextPageContainer } from "../components/PageContainer.slint";
+import { NextGlassPanel } from "../components/GlassPanel.slint";
+import { NextButton, NextIconButton } from "../components/Controls.slint";
+import { NextSongRow } from "../components/Media.slint";
+import { NextListHeader, NextEmptyState } from "../components/Feedback.slint";
+
+component PlaylistCoverMosaic inherits Rectangle {
+    in property <UserPlaylistUiItem> pl;
+    in property <length> size: 120px;
+    in property <length> corner-radius: 12px;
+
+    property <length> half: size / 2;
+
+    width: size;
+    height: size;
+    border-radius: root.corner-radius;
+    clip: true;
+    background: pl.is-system
+        ? @linear-gradient(135deg, #C42A40 0%, #4C0909 100%)
+        : NextTokens.bg-artwork;
+    border-width: 1px;
+    border-color: rgba(255, 255, 255, 0.08);
+
+    if pl.is-system: NextIcon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        icon-size: size * 0.36;
+        path-data: NextIconPaths.heart-filled;
+        icon-color: #FFFFFF;
+    }
+
+    if !pl.is-system && !pl.has-cover0: NextIcon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        icon-size: size * 0.34;
+        path-data: NextIconPaths.playlists;
+        icon-color: NextTokens.text-muted;
+    }
+
+    if !pl.is-system && pl.has-cover0 && !(pl.has-cover1 && pl.has-cover2 && pl.has-cover3): Image {
+        width: 100%;
+        height: 100%;
+        source: pl.cover0;
+        image-fit: cover;
+        image-rendering: smooth;
+    }
+
+    if !pl.is-system && pl.has-cover0 && pl.has-cover1 && pl.has-cover2 && pl.has-cover3: Rectangle {
+        width: 100%;
+        height: 100%;
+        Image { x: 0px; y: 0px; width: half; height: half; source: pl.cover0; image-fit: cover; }
+        Image { x: half; y: 0px; width: half; height: half; source: pl.cover1; image-fit: cover; }
+        Image { x: 0px; y: half; width: half; height: half; source: pl.cover2; image-fit: cover; }
+        Image { x: half; y: half; width: half; height: half; source: pl.cover3; image-fit: cover; }
+    }
+}
+
+component PlaylistCard inherits Rectangle {
+    in property <UserPlaylistUiItem> pl;
+    in property <length> card-width: 180px;
+    callback clicked();
+    callback play-clicked();
+
+    width: card-width;
+    height: card-col.preferred-height;
+    border-radius: NextTokens.radius-card;
+    background: card-ta.has-hover ? rgba(255, 255, 255, 0.06) : transparent;
+    animate background { duration: NextTokens.dur-fast; easing: NextTokens.ease-out; }
+
+    card-ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    card-col := VerticalLayout {
+        padding: NextTokens.s8;
+        spacing: NextTokens.s8;
+
+        Rectangle {
+            width: root.card-width - NextTokens.s16;
+            height: self.width;
+
+            PlaylistCoverMosaic {
+                pl: root.pl;
+                size: parent.width;
+                corner-radius: 12px;
+            }
+
+            // Hover floating play button
+            Rectangle {
+                x: parent.width - self.width - NextTokens.s8;
+                y: parent.height - self.height - NextTokens.s8;
+                width: 36px;
+                height: 36px;
+                border-radius: 18px;
+                background: play-ov.has-hover ? NextTokens.accent-hover : NextTokens.accent;
+                opacity: card-ta.has-hover || play-ov.has-hover ? 1.0 : 0.0;
+                animate opacity, background { duration: NextTokens.dur-fast; }
+
+                play-ov := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.play-clicked(); }
+                }
+                NextIcon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    icon-size: 16px;
+                    path-data: NextIconPaths.play;
+                    icon-color: #FFFFFF;
+                }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: pl.name;
+                font-size: NextTokens.font-item;
+                font-weight: 600;
+                color: NextTokens.text-primary;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+            Text {
+                text: pl.track-count + " lagu" + (pl.description != "" ? " · " + pl.description : "");
+                font-size: NextTokens.font-caption;
+                color: NextTokens.text-secondary;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+export component NextPlaylistsPage inherits Rectangle {
+    in property <[UserPlaylistUiItem]> playlists;
+    in property <int> selected-id: 0;
+    in property <string> selected-name: "";
+    in property <string> selected-desc: "";
+    in property <string> selected-duration: "0 mnt";
+    in property <bool> selected-is-system: false;
+    in property <[PlaylistTrackUiItem]> selected-tracks;
+    in property <string> current-track-key: "";
+    in property <image> backdrop;
+    in property <length> win-w: 1280px;
+    in property <length> win-h: 720px;
+
+    callback open-playlist(int);
+    callback create-playlist(string, string);
+    callback play-playlist(int, bool);
+    callback play-playlist-track(int, int);
+    callback download-playlist-all(int);
+    callback filter-playlist(string, string);
+    callback toggle-like(string);
+    callback open-song-menu(NextTrackItem);
+    callback artist-clicked(string, string);
+
+    property <bool> create-open: false;
+    property <string> new-name: "";
+    property <string> new-desc: "";
+    property <string> filter-query: "";
+    property <int> grid-cols: root.width >= 1040px ? 5 : (root.width >= 780px ? 4 : (root.width >= 540px ? 3 : 2));
+
+    background: transparent;
+
+    NextPageContainer {
+        width: 100%;
+        height: 100%;
+
+        // =========================================================
+        // A. PLAYLIST OVERVIEW (CLEAN COVER-FIRST GRID)
+        // =========================================================
+        if root.selected-id == 0: VerticalLayout {
+            spacing: NextTokens.s24;
+
+            HorizontalLayout {
+                alignment: space-between;
+                spacing: NextTokens.s16;
+
+                NextListHeader {
+                    horizontal-stretch: 1;
+                    title: NextI18n.nav-playlists;
+                    subtitle: root.playlists.length > 0
+                        ? root.playlists.length + " playlist tersimpan"
+                        : "Buat dan atur daftar putar lokal";
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    NextButton {
+                        label: root.create-open ? "Tutup Formulir" : "+ Buat Playlist";
+                        primary: !root.create-open;
+                        clicked => { root.create-open = !root.create-open; }
+                    }
+                }
+            }
+
+            if root.create-open: NextGlassPanel {
+                height: create-col.preferred-height;
+                corner-radius: NextTokens.radius-card;
+                elevation: "medium";
+                backdrop: root.backdrop;
+                win-w: root.win-w;
+                win-h: root.win-h;
+
+                create-col := VerticalLayout {
+                    padding: NextTokens.s16;
+                    spacing: NextTokens.s12;
+
+                    Text {
+                        text: "Buat Playlist Baru";
+                        font-size: NextTokens.font-section;
+                        font-weight: 700;
+                        color: NextTokens.text-primary;
+                    }
+
+                    Rectangle {
+                        height: 40px;
+                        border-radius: 10px;
+                        background: np-name.has-focus ? rgba(255, 255, 255, 0.12) : rgba(255, 255, 255, 0.08);
+                        border-width: 1px;
+                        border-color: np-name.has-focus ? NextTokens.border-focus : NextTokens.border-subtle;
+
+                        np-name := TextInput {
+                            x: 12px;
+                            width: max(0px, parent.width - 24px);
+                            height: 100%;
+                            text <=> root.new-name;
+                            font-size: NextTokens.font-item;
+                            color: NextTokens.text-primary;
+                            vertical-alignment: center;
+                        }
+                        if root.new-name == "" && !np-name.has-focus: Text {
+                            x: 12px;
+                            width: max(0px, parent.width - 24px);
+                            height: 100%;
+                            text: "Nama playlist...";
+                            font-size: NextTokens.font-item;
+                            color: NextTokens.text-muted;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    Rectangle {
+                        height: 40px;
+                        border-radius: 10px;
+                        background: np-desc.has-focus ? rgba(255, 255, 255, 0.12) : rgba(255, 255, 255, 0.08);
+                        border-width: 1px;
+                        border-color: np-desc.has-focus ? NextTokens.border-focus : NextTokens.border-subtle;
+
+                        np-desc := TextInput {
+                            x: 12px;
+                            width: max(0px, parent.width - 24px);
+                            height: 100%;
+                            text <=> root.new-desc;
+                            font-size: NextTokens.font-item;
+                            color: NextTokens.text-primary;
+                            vertical-alignment: center;
+                        }
+                        if root.new-desc == "" && !np-desc.has-focus: Text {
+                            x: 12px;
+                            width: max(0px, parent.width - 24px);
+                            height: 100%;
+                            text: "Deskripsi (opsional)...";
+                            font-size: NextTokens.font-item;
+                            color: NextTokens.text-muted;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: NextTokens.s8;
+                        NextButton {
+                            label: "Batal";
+                            clicked => {
+                                root.create-open = false;
+                                root.new-name = "";
+                                root.new-desc = "";
+                            }
+                        }
+                        NextButton {
+                            label: "Simpan";
+                            primary: true;
+                            enabled: root.new-name != "";
+                            clicked => {
+                                root.create-playlist(root.new-name, root.new-desc);
+                                root.create-open = false;
+                                root.new-name = "";
+                                root.new-desc = "";
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.playlists.length == 0: NextGlassPanel {
+                height: 220px;
+                corner-radius: NextTokens.radius-card;
+                backdrop: root.backdrop;
+                win-w: root.win-w;
+                win-h: root.win-h;
+                NextEmptyState {
+                    icon-path: NextIconPaths.playlists;
+                    title: "Belum ada playlist";
+                    subtitle: "Buat playlist pertama kamu untuk mengelompokkan lagu favorit.";
+                    action-label: "+ Buat Playlist";
+                    action-clicked => { root.create-open = true; }
+                }
+            }
+
+            if root.playlists.length > 0: VerticalLayout {
+                spacing: NextTokens.s16;
+
+                for r in [0, 1, 2, 3, 4, 5]: Rectangle {
+                    property <int> row-start: r * root.grid-cols;
+                    property <length> gap: NextTokens.s16;
+                    property <length> col-w: max(120px, (self.width - gap * (root.grid-cols - 1)) / root.grid-cols);
+                    visible: row-start < root.playlists.length;
+                    height: self.visible ? (col-w + 54px) : 0px;
+
+                    for c in [0, 1, 2, 3, 4]: Rectangle {
+                        property <int> pidx: row-start + c;
+                        x: c * (col-w + gap);
+                        y: 0px;
+                        width: col-w;
+                        height: col-w + 54px;
+                        visible: c < root.grid-cols && pidx < root.playlists.length;
+
+                        if c < root.grid-cols && pidx < root.playlists.length: PlaylistCard {
+                            width: 100%;
+                            card-width: col-w;
+                            pl: root.playlists[pidx];
+                            clicked => { root.open-playlist(root.playlists[pidx].id); }
+                            play-clicked => { root.play-playlist(root.playlists[pidx].id, false); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // =========================================================
+        // B. PLAYLIST DETAIL VIEW (OPEN EDITORIAL HERO)
+        // =========================================================
+        if root.selected-id != 0: VerticalLayout {
+            spacing: NextTokens.s24;
+
+            HorizontalLayout {
+                alignment: start;
+                NextButton {
+                    label: "Semua Playlist";
+                    clicked => { root.open-playlist(0); }
+                }
+            }
+
+            // Open Editorial Hero Header (directly over mesh backdrop)
+            HorizontalLayout {
+                spacing: NextTokens.s24;
+
+                Rectangle {
+                    width: 192px;
+                    height: 192px;
+                    border-radius: 14px;
+                    clip: true;
+                    background: root.selected-is-system
+                        ? @linear-gradient(135deg, #C42A40 0%, #4C0909 100%)
+                        : NextTokens.bg-artwork;
+                    border-width: 1px;
+                    border-color: NextTokens.border-subtle;
+                    drop-shadow-blur: 24px;
+                    drop-shadow-offset-y: 10px;
+                    drop-shadow-color: rgba(0, 0, 0, 0.48);
+
+                    if root.selected-is-system: NextIcon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        icon-size: 64px;
+                        path-data: NextIconPaths.heart-filled;
+                        icon-color: #FFFFFF;
+                    }
+                    if !root.selected-is-system && (root.selected-tracks.length == 0 || !root.selected-tracks[0].has-artwork): NextIcon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        icon-size: 56px;
+                        path-data: NextIconPaths.playlists;
+                        icon-color: NextTokens.text-muted;
+                    }
+                    if !root.selected-is-system && root.selected-tracks.length > 0 && root.selected-tracks[0].has-artwork: Image {
+                        width: 100%;
+                        height: 100%;
+                        source: root.selected-tracks[0].artwork;
+                        image-fit: cover;
+                        image-rendering: smooth;
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: space-between;
+                    padding-top: NextTokens.s4;
+                    padding-bottom: NextTokens.s4;
+
+                    VerticalLayout {
+                        spacing: NextTokens.s8;
+                        Text {
+                            text: root.selected-is-system ? "PLAYLIST SISTEM" : "PLAYLIST";
+                            font-size: 11px;
+                            font-weight: 700;
+                            letter-spacing: 0.8px;
+                            color: NextTokens.accent;
+                        }
+                        Text {
+                            text: root.selected-name;
+                            font-size: 36px;
+                            font-weight: 700;
+                            color: NextTokens.text-primary;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: (root.selected-desc != "" ? root.selected-desc + " · " : "")
+                                + root.selected-tracks.length + " lagu · " + root.selected-duration;
+                            font-size: 14px;
+                            color: NextTokens.text-secondary;
+                            overflow: elide;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: NextTokens.s8;
+                        NextButton {
+                            label: "Putar Semua";
+                            primary: true;
+                            enabled: root.selected-tracks.length > 0;
+                            clicked => { root.play-playlist(root.selected-id, false); }
+                        }
+                        NextButton {
+                            label: "Acak";
+                            enabled: root.selected-tracks.length > 0;
+                            clicked => { root.play-playlist(root.selected-id, true); }
+                        }
+                        NextButton {
+                            label: "Unduh Semua";
+                            enabled: root.selected-tracks.length > 0;
+                            clicked => { root.download-playlist-all(root.selected-id); }
+                        }
+                    }
+                }
+            }
+
+            // Tracklist header row + compact right-aligned filter (max 280px)
+            if root.selected-tracks.length > 0 || root.filter-query != "": VerticalLayout {
+                spacing: NextTokens.s12;
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    spacing: NextTokens.s16;
+
+                    Text {
+                        text: "Daftar Lagu";
+                        font-size: NextTokens.font-section;
+                        font-weight: 700;
+                        color: NextTokens.text-primary;
+                        vertical-alignment: center;
+                    }
+
+                    Rectangle {
+                        width: min(280px, max(160px, root.width * 0.36));
+                        height: 34px;
+                        border-radius: 17px;
+                        background: pl-flt.has-focus ? rgba(255, 255, 255, 0.12) : rgba(255, 255, 255, 0.07);
+                        border-width: 1px;
+                        border-color: pl-flt.has-focus ? NextTokens.border-focus : NextTokens.border-subtle;
+
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 6px;
+                            spacing: 8px;
+                            VerticalLayout {
+                                alignment: center;
+                                NextIcon { icon-size: 14px; path-data: NextIconPaths.search; icon-color: NextTokens.text-muted; }
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                pl-flt := TextInput {
+                                    width: 100%; height: 100%;
+                                    text <=> root.filter-query;
+                                    font-size: 13px;
+                                    color: NextTokens.text-primary;
+                                    vertical-alignment: center;
+                                    edited => { root.filter-playlist(self.text, "recent"); }
+                                }
+                                if root.filter-query == "" && !pl-flt.has-focus: Text {
+                                    width: 100%; height: 100%;
+                                    text: "Saring lagu...";
+                                    font-size: 13px;
+                                    color: NextTokens.text-muted;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+                            if root.filter-query != "": VerticalLayout {
+                                alignment: center;
+                                NextIconButton {
+                                    icon-path: NextIconPaths.close;
+                                    icon-sz: 13px;
+                                    clicked => {
+                                        root.filter-query = "";
+                                        root.filter-playlist("", "recent");
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if root.selected-tracks.length > 0: VerticalLayout {
+                    spacing: NextTokens.s8;
+                    HorizontalLayout {
+                        padding-left: NextTokens.s12;
+                        padding-right: NextTokens.s12;
+                        spacing: NextTokens.s12;
+                        Text {
+                            width: 28px;
+                            text: "#";
+                            font-size: 11px;
+                            font-weight: 600;
+                            color: NextTokens.text-muted;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: "Lagu";
+                            font-size: 11px;
+                            font-weight: 600;
+                            color: NextTokens.text-muted;
+                        }
+                        Text {
+                            width: 48px;
+                            text: "Durasi";
+                            font-size: 11px;
+                            font-weight: 600;
+                            color: NextTokens.text-muted;
+                            horizontal-alignment: right;
+                        }
+                    }
+                    Rectangle {
+                        height: 1px;
+                        background: rgba(255, 255, 255, 0.08);
+                    }
+                }
+            }
+
+            if root.selected-tracks.length == 0: NextGlassPanel {
+                height: 200px;
+                corner-radius: NextTokens.radius-card;
+                backdrop: root.backdrop;
+                win-w: root.win-w;
+                win-h: root.win-h;
+                NextEmptyState {
+                    icon-path: NextIconPaths.songs;
+                    title: "Playlist ini masih kosong";
+                    subtitle: "Klik kanan atau ikon titik tiga pada lagu mana pun untuk menambahkannya ke sini.";
+                }
+            }
+
+            if root.selected-tracks.length > 0: VerticalLayout {
+                spacing: 2px;
+                for tr[idx] in root.selected-tracks: NextSongRow {
+                    property <NextTrackItem> row-item: {
+                        track-key: tr.track-key,
+                        title: tr.title,
+                        artist: tr.artist,
+                        artist-id: tr.artist-id,
+                        album: tr.album,
+                        duration-text: tr.duration-text,
+                        quality-badge: "",
+                        is-liked: tr.is-liked,
+                        is-playing: tr.track-key != "" && tr.track-key == root.current-track-key,
+                        artwork: tr.artwork,
+                        has-artwork: tr.has-artwork,
+                    };
+                    item: row-item;
+                    row-index: idx;
+                    play-clicked => { root.play-playlist-track(root.selected-id, tr.position); }
+                    like-clicked => { root.toggle-like(tr.track-key); }
+                    more-clicked => { root.open-song-menu(row-item); }
+                    artist-clicked(n, id) => { root.artist-clicked(n, id); }
+                }
+            }
+        }
+    }
+}

@@ -889,7 +889,7 @@ export component FullscreenPlayerView inherits Rectangle {
                                                 lyr-flick.active-row-gen += 1;
                                             }
                                         }
-                                        height: show-row ? max(46px, lyr-line-txt.preferred-height + 14px) : 0px;
+                                        height: show-row ? max(46px, col-lyr.preferred-height) : 0px;
                                         clip: true;
                                         background: transparent;
                                         opacity: show-row ? 1.0 : 0.0;
@@ -903,11 +903,12 @@ export component FullscreenPlayerView inherits Rectangle {
                                                 }
                                             }
                                         }
-                                        HorizontalLayout {
+                                        col-lyr := VerticalLayout {
                                             padding-left: (root.lyrics-synced && dist == 0 && !is-interlude) ? 18px : 12px;
                                             padding-right: 12px;
                                             padding-top: 6px;
                                             padding-bottom: 6px;
+                                            spacing: 4px;
                                             animate padding-left { duration: 300ms; easing: ThemeTokens.ease-out; }
                                             lyr-line-txt := Text {
                                                 width: 100%;
@@ -920,6 +921,22 @@ export component FullscreenPlayerView inherits Rectangle {
                                                     : (!root.lyrics-synced
                                                         ? 0.85
                                                         : (dist == 0 ? 1.0 : (dist == 1 ? 0.52 : (dist == 2 ? 0.34 : 0.20))));
+                                                wrap: word-wrap;
+                                                horizontal-alignment: left;
+                                                animate opacity, color {
+                                                    duration: 300ms;
+                                                    easing: ThemeTokens.ease-out;
+                                                }
+                                            }
+                                            if !is-interlude && line.translated-text != "": Text {
+                                                width: 100%;
+                                                text: line.translated-text;
+                                                font-size: clamp((root.lyrics-font-size + 2.0) * 1px, 16px, 22px);
+                                                font-weight: 500;
+                                                color: (root.lyrics-synced && dist == 0) ? #FFFFFF : ThemeTokens.text-secondary;
+                                                opacity: !root.lyrics-synced
+                                                    ? 0.70
+                                                    : (dist == 0 ? 0.78 : (dist == 1 ? 0.40 : (dist == 2 ? 0.26 : 0.14)));
                                                 wrap: word-wrap;
                                                 horizontal-alignment: left;
                                                 animate opacity, color {

@@ -414,8 +414,10 @@ export component CleanShell inherits Rectangle {
     callback cycle-renderer-backend();
     callback refresh-memory-diagnostics();
     callback trim-memory-now();
+    callback open-glass-spike();
     callback set-lyrics-font-size(float);
     callback refresh-audio-devices();
+    callback open-windows-sound-settings();
     callback select-audio-device(string);
     callback select-queue-item(int);
     callback remove-manual-queue-item(int);
@@ -1045,6 +1047,7 @@ export component CleanShell inherits Rectangle {
                         reset-skipped-update => { root.reset-skipped-update(); }
                         refresh-memory-diagnostics => { root.refresh-memory-diagnostics(); }
                         trim-memory-now => { root.trim-memory-now(); }
+                        open-glass-spike => { root.open-glass-spike(); }
                         play-history-item(idx) => { root.play-history-item(idx); }
                         play-all-history => { root.play-all-history(); }
                         delete-history-item(id) => { root.delete-history-item(id); }
@@ -1124,6 +1127,7 @@ export component CleanShell inherits Rectangle {
                     close-panel => { root.close-panel(); }
                     toggle-bit-perfect => { root.toggle-bit-perfect(); }
                     refresh-audio-devices => { root.refresh-audio-devices(); }
+                    open-windows-sound-settings => { root.open-windows-sound-settings(); }
                     select-audio-device(id) => { root.select-audio-device(id); }
                     select-queue-item(i) => { root.select-queue-item(i); }
                     remove-manual-queue-item(i) => { root.remove-manual-queue-item(i); }
@@ -1408,6 +1412,7 @@ export component CleanShell inherits Rectangle {
             close-panel => { root.close-panel(); }
             toggle-bit-perfect => { root.toggle-bit-perfect(); }
             refresh-audio-devices => { root.refresh-audio-devices(); }
+            open-windows-sound-settings => { root.open-windows-sound-settings(); }
             select-audio-device(id) => { root.select-audio-device(id); }
             select-queue-item(i) => { root.select-queue-item(i); }
             remove-manual-queue-item(i) => { root.remove-manual-queue-item(i); }

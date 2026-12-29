@@ -1,0 +1,101 @@
+import { NextMockData } from "../mock_data.slint";
+import { NextAppShell } from "../shell/AppShell.slint";
+
+export component AppShellPreview inherits Window {
+    title: "RustCord UI Next - Preview Tahap 2.1 (AppShell + Beranda + Pencarian)";
+    preferred-width: 1280px;
+    preferred-height: 820px;
+    min-width: 880px;
+    min-height: 580px;
+
+    property <string> route: "listen-now";
+    property <string> panel: "lyrics";
+    property <bool> sb-collapsed: false;
+    property <bool> demo-song-menu: false;
+    property <int> demo-sel-pl-id: 0;
+
+    NextAppShell {
+        width: 100%;
+        height: 100%;
+        mesh-backdrop: NextMockData.mesh-burgundy;
+        prev-mesh-backdrop: NextMockData.mesh-burgundy;
+        active-route <=> root.route;
+        page-title: root.route == "listen-now" ? "Beranda"
+            : (root.route == "search" ? "Pencarian"
+            : (root.route == "liked" ? "Lagu Disukai"
+            : (root.route == "new" ? "Baru"
+            : (root.route == "playlists" || root.route == "albums" ? "Playlist"
+            : (root.route == "collection" ? "Koleksi"
+            : (root.route == "artist" || root.route == "artists" ? "Artis"
+            : (root.route == "recently-added" ? "Riwayat"
+            : (root.route == "songs" ? "Unduhan"
+            : (root.route == "local" ? "Musik Lokal"
+            : (root.route == "settings" ? "Pengaturan" : "Jelajah"))))))))));
+        sidebar-collapsed <=> root.sb-collapsed;
+        show-alignment-guides: false;
+        active-panel <=> root.panel;
+        account-name: "Ray Extended";
+        has-artists: true;
+        has-albums: true;
+        sidebar-playlists: NextMockData.demo-sidebar-playlists;
+        home-recents: NextMockData.demo-tracks;
+        home-shelves: [
+            { title: "Rekomendasi Untukmu", items: NextMockData.demo-albums },
+            { title: "Album & Mix Pilihan", items: NextMockData.demo-albums },
+        ];
+        recent-search-queries: ["Rantau", "Dejhan", "Blueswan", "Pierre Lynx"];
+        search-played-items: NextMockData.demo-tracks;
+        search-results: NextMockData.demo-tracks;
+        liked-tracks: NextMockData.demo-tracks;
+        new-tracks: NextMockData.demo-tracks;
+        new-albums: NextMockData.demo-albums;
+        artist-page: NextMockData.demo-artist;
+        history-items: NextMockData.demo-history;
+        download-items: NextMockData.demo-downloads;
+        download-dir: "D:\\Music\\RustCord\\Downloads";
+        local-folders: ["D:\\Music\\FLAC Archive", "E:\\Hi-Res Library"];
+        local-tracks: NextMockData.demo-tracks;
+        current-track-key: "yt:demo_1";
+        song-menu-open <=> root.demo-song-menu;
+        menu-track: NextMockData.demo-tracks[0];
+        track-title: "Bukan Garem";
+        track-artist: "Rantau, vander! & Pierre Lynx";
+        track-artist-id: "art_1";
+        track-album: "Sore di Selatan";
+        track-source: "YouTube Music";
+        track-details: NextMockData.demo-track-details;
+        playback-status: "Memutar · WASAPI Shared";
+        audio-output: NextMockData.demo-audio-output;
+        audio-devices: NextMockData.demo-audio-devices;
+        audio-device-name: NextMockData.demo-audio-output.device-name;
+        audio-format-text: "96000 Hz · 24-bit int";
+        audio-quality-verdict: NextMockData.demo-audio-output.quality-verdict;
+        audio-device-warning: NextMockData.demo-audio-output.device-warning;
+        enhanced-status-summary: "Enhanced Natural (50%) · EQ: Flat";
+        user-playlists: NextMockData.demo-user-playlists;
+        albums-items: NextMockData.demo-albums;
+        selected-playlist-id <=> root.demo-sel-pl-id;
+        selected-playlist-name: "Sesi Malam FLAC";
+        selected-playlist-desc: "Koleksi hi-res santai";
+        selected-playlist-duration: "10 mnt";
+        selected-playlist-tracks: NextMockData.demo-playlist-tracks;
+        collection-page: NextMockData.demo-collection;
+        is-playing: true;
+        is-favorite: true;
+        progress: 0.36;
+        elapsed-text: "1:14";
+        duration-text: "3:24";
+        lyrics-lines: NextMockData.demo-lyrics;
+        active-lyric-index: 2;
+        lyrics-synced: true;
+        lyrics-translate-enabled: true;
+        lyrics-translate-lang-label: "Indonesia";
+        queue-items: NextMockData.demo-tracks;
+
+        navigate(r) => { root.route = r; }
+        open-user-playlist(id) => { root.demo-sel-pl-id = id; }
+        open-collection(it) => { root.route = "collection"; }
+        artist-clicked(n, id) => { root.route = "artist"; }
+        toggle-panel(p) => { root.panel = root.panel == p ? "none" : p; }
+    }
+}

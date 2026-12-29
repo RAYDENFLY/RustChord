@@ -1,0 +1,96 @@
+import { NextTokens } from "../tokens.slint";
+
+// Single reusable Liquid Glass surface with aligned 320x180 source-clip backdrop.
+export component NextGlassPanel inherits Rectangle {
+    in property <image> backdrop;
+    in property <image> prev-backdrop;
+    in property <float> backdrop-fade: 1.0;
+    in property <length> win-w: 1280px;
+    in property <length> win-h: 720px;
+    in property <length> corner-radius: NextTokens.radius-card;
+    in property <string> elevation: "medium"; // "large" | "medium" | "pill" | "flat"
+    in property <bool> show-rim: true;
+    in property <color> tint-color: NextTokens.glass-tint;
+    in property <color> solid-color: NextTokens.glass-solid;
+
+    border-radius: root.corner-radius;
+    background: NextTokens.reduce-transparency ? root.solid-color : transparent;
+    clip: true;
+
+    drop-shadow-blur: (root.elevation == "large" && !NextTokens.reduce-transparency) ? 24px : 0px;
+    drop-shadow-offset-y: (root.elevation == "large" && !NextTokens.reduce-transparency) ? 10px : 0px;
+    drop-shadow-color: rgba(0, 0, 0, 0.45);
+
+    if !NextTokens.reduce-transparency: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        clip: true;
+
+        if root.backdrop-fade < 0.999: Image {
+            x: -root.absolute-position.x - (root.win-w * 0.015);
+            y: -root.absolute-position.y - (root.win-h * 0.015);
+            width: root.win-w * 1.03;
+            height: root.win-h * 1.03;
+            source: root.prev-backdrop;
+            image-fit: fill;
+            image-rendering: smooth;
+            opacity: (1.0 - root.backdrop-fade);
+        }
+
+        Image {
+            x: -root.absolute-position.x - (root.win-w * 0.015);
+            y: -root.absolute-position.y - (root.win-h * 0.015);
+            width: root.win-w * 1.03;
+            height: root.win-h * 1.03;
+            source: root.backdrop;
+            image-fit: fill;
+            opacity: root.backdrop-fade;
+        }
+
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            background: root.tint-color;
+        }
+
+        // Thin vertical sheen
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            background: @linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0.01) 45%, rgba(0, 0, 0, 0.14) 100%);
+        }
+    }
+
+    // Content slot pinned at (0,0) so children never create layout binding loops with absolute-position
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        @children
+    }
+
+    // 1px diagonal rim gradient
+    if root.show-rim: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        border-radius: root.corner-radius;
+        border-width: 1px;
+        border-color: NextTokens.reduce-transparency
+            ? NextTokens.border-subtle
+            : @linear-gradient(135deg, NextTokens.glass-rim-light 0%, NextTokens.glass-rim-mid 50%, NextTokens.glass-rim-end 100%);
+    }
+
+    // 1px top specular highlight
+    if root.show-rim && !NextTokens.reduce-transparency && root.width > root.corner-radius * 2 + 8px: Rectangle {
+        x: root.corner-radius;
+        y: 1px;
+        width: max(0px, root.width - root.corner-radius * 2);
+        height: 1px;
+        background: NextTokens.glass-highlight;
+    }
+}

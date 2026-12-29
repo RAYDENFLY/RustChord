@@ -149,8 +149,8 @@ pub enum FallbackPolicy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ResamplerPreset {
     Fast,
-    #[default]
     Balanced,
+    #[default]
     High,
 }
 

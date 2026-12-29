@@ -1,0 +1,237 @@
+import { NextTokens } from "../tokens.slint";
+import { NextI18n } from "../i18n.slint";
+import { NextIconPaths } from "../icons.slint";
+import { DownloadUiItem } from "../../components/ContentViews.slint";
+import { NextPageContainer } from "../components/PageContainer.slint";
+import { NextGlassPanel } from "../components/GlassPanel.slint";
+import { NextButton, NextIconButton } from "../components/Controls.slint";
+import { NextCover, NextArtistLink } from "../components/Media.slint";
+import { NextListHeader, NextEmptyState } from "../components/Feedback.slint";
+
+component NextDownloadRow inherits NextGlassPanel {
+    in property <DownloadUiItem> item;
+    in property <bool> is-current: false;
+    callback play-clicked();
+    callback pause-clicked();
+    callback resume-clicked();
+    callback cancel-clicked();
+    callback remove-clicked();
+    callback artist-clicked(string, string);
+
+    property <bool> is-active: item.status == "downloading" || item.status == "queued";
+    property <bool> is-done: item.status == "completed";
+    property <bool> is-failed: item.status == "failed";
+
+    height: is-active ? 74px : 64px;
+    corner-radius: NextTokens.radius-control;
+    elevation: "low";
+    tint-color: root.is-current ? NextTokens.accent-soft : NextTokens.glass-tint;
+
+    VerticalLayout {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        padding-left: NextTokens.s12;
+        padding-right: NextTokens.s12;
+        padding-top: NextTokens.s8;
+        padding-bottom: NextTokens.s8;
+        spacing: 6px;
+        alignment: center;
+
+        HorizontalLayout {
+            spacing: NextTokens.s12;
+
+            NextCover {
+                width: 44px;
+                height: 44px;
+                corner-radius: 8px;
+                source: item.artwork;
+                has-artwork: item.has-artwork;
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+
+                Text {
+                    text: item.title;
+                    font-size: NextTokens.font-item;
+                    font-weight: 600;
+                    color: root.is-current ? NextTokens.accent : NextTokens.text-primary;
+                    overflow: elide;
+                }
+
+                HorizontalLayout {
+                    spacing: NextTokens.s8;
+                    NextArtistLink {
+                        width: min(220px, self.text-preferred-width);
+                        artist-text: item.artist;
+                        artist-id: item.artist-id;
+                        clickable: item.artist != "";
+                        artist-clicked(n, id) => { root.artist-clicked(n, id); }
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.is-failed && item.error-message != ""
+                            ? "· Gagal: " + item.error-message
+                            : (root.is-active
+                                ? "· " + (item.status == "queued" ? "Menunggu..." : "Mengunduh " + Math.round(item.progress * 100) + "%")
+                                : (item.status == "paused"
+                                    ? "· Dijeda (" + Math.round(item.progress * 100) + "%)"
+                                    : "· " + (item.format-label != "" ? item.format-label : "Audio") + (item.size-text != "" ? " · " + item.size-text : "")));
+                        font-size: NextTokens.font-caption;
+                        color: root.is-failed ? NextTokens.semantic-danger : NextTokens.text-muted;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            if item.duration-text != "": VerticalLayout {
+                alignment: center;
+                Text {
+                    text: item.duration-text;
+                    font-size: NextTokens.font-caption;
+                    color: NextTokens.text-muted;
+                }
+            }
+
+            HorizontalLayout {
+                horizontal-stretch: 0;
+                spacing: NextTokens.s4;
+                alignment: center;
+
+                if root.is-done: NextIconButton {
+                    icon-path: NextIconPaths.play;
+                    icon-sz: 18px;
+                    clicked => { root.play-clicked(); }
+                }
+
+                if root.is-active: NextIconButton {
+                    icon-path: NextIconPaths.pause;
+                    icon-sz: 18px;
+                    clicked => { root.pause-clicked(); }
+                }
+
+                if item.status == "paused" || root.is-failed: NextIconButton {
+                    icon-path: NextIconPaths.play;
+                    icon-sz: 18px;
+                    clicked => { root.resume-clicked(); }
+                }
+
+                if root.is-active: NextIconButton {
+                    icon-path: NextIconPaths.close;
+                    icon-sz: 16px;
+                    clicked => { root.cancel-clicked(); }
+                }
+
+                if !root.is-active: NextIconButton {
+                    icon-path: NextIconPaths.trash;
+                    icon-sz: 16px;
+                    clicked => { root.remove-clicked(); }
+                }
+            }
+        }
+
+        if root.is-active: Rectangle {
+            height: 3px;
+            border-radius: 2px;
+            background: rgba(255, 255, 255, 0.12);
+            clip: true;
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                height: 3px;
+                width: parent.width * clamp(item.progress, 0.0, 1.0);
+                border-radius: 2px;
+                background: NextTokens.accent;
+            }
+        }
+    }
+}
+
+export component NextDownloadsPage inherits Rectangle {
+    in property <[DownloadUiItem]> items;
+    in property <string> download-dir: "";
+    in property <string> current-track-key: "";
+    in property <image> backdrop;
+    in property <length> win-w: 1280px;
+    in property <length> win-h: 720px;
+
+    callback play-download(string);
+    callback pause-download(string);
+    callback resume-download(string);
+    callback cancel-download(string);
+    callback remove-download(string, bool);
+    callback open-dir();
+    callback browse-dir();
+    callback artist-clicked(string, string);
+
+    background: transparent;
+
+    NextPageContainer {
+        width: 100%;
+        height: 100%;
+
+        HorizontalLayout {
+            alignment: space-between;
+            spacing: NextTokens.s16;
+
+            NextListHeader {
+                horizontal-stretch: 1;
+                title: NextI18n.nav-downloads;
+                subtitle: root.download-dir != "" ? "Folder: " + root.download-dir : "Lagu tersimpan untuk pemutaran offline";
+            }
+
+            VerticalLayout {
+                alignment: center;
+                HorizontalLayout {
+                    spacing: NextTokens.s8;
+                    NextButton {
+                        label: "Ubah Folder";
+                        clicked => { root.browse-dir(); }
+                    }
+                    NextButton {
+                        label: "Buka Folder";
+                        primary: true;
+                        clicked => { root.open-dir(); }
+                    }
+                }
+            }
+        }
+
+        if root.items.length == 0: NextGlassPanel {
+            height: 220px;
+            corner-radius: NextTokens.radius-card;
+            backdrop: root.backdrop;
+            win-w: root.win-w;
+            win-h: root.win-h;
+
+            NextEmptyState {
+                icon-path: NextIconPaths.downloads;
+                title: "Belum ada unduhan offline";
+                subtitle: "Unduh lagu dari menu lagu untuk memutar tanpa koneksi internet.";
+                action-label: "Buka Folder Unduhan";
+                action-clicked => { root.open-dir(); }
+            }
+        }
+
+        if root.items.length > 0: VerticalLayout {
+            spacing: NextTokens.s8;
+            for it in root.items: NextDownloadRow {
+                item: it;
+                is-current: it.track-key != "" && it.track-key == root.current-track-key;
+                backdrop: root.backdrop;
+                win-w: root.win-w;
+                win-h: root.win-h;
+                play-clicked => { root.play-download(it.track-key); }
+                pause-clicked => { root.pause-download(it.track-key); }
+                resume-clicked => { root.resume-download(it.track-key); }
+                cancel-clicked => { root.cancel-download(it.track-key); }
+                remove-clicked => { root.remove-download(it.track-key, true); }
+                artist-clicked(n, id) => { root.artist-clicked(n, id); }
+            }
+        }
+    }
+}

@@ -1,0 +1,71 @@
+import { NextTokens } from "../tokens.slint";
+import { NextI18n } from "../i18n.slint";
+import { NextIconPaths } from "../icons.slint";
+import { NextAlbumItem } from "../models.slint";
+import { NextPageContainer } from "../components/PageContainer.slint";
+import { NextAlbumCard } from "../components/Media.slint";
+import { NextListHeader, NextEmptyState } from "../components/Feedback.slint";
+
+export component NextAlbumsPage inherits Rectangle {
+    in property <[NextAlbumItem]> albums;
+    in property <image> backdrop;
+    in property <length> win-w: 1280px;
+    in property <length> win-h: 720px;
+
+    callback open-album(NextAlbumItem);
+
+    property <int> grid-cols: root.width >= 1120px ? 5 : (root.width >= 820px ? 4 : (root.width >= 560px ? 3 : 2));
+
+    background: transparent;
+
+    NextPageContainer {
+        width: 100%;
+        height: 100%;
+
+        VerticalLayout {
+            spacing: NextTokens.s24;
+
+            NextListHeader {
+                title: "Album";
+                subtitle: root.albums.length > 0
+                    ? root.albums.length + " album di pustaka & riwayat"
+                    : "Album dari riwayat putar, unduhan, dan musik lokal";
+            }
+
+            if root.albums.length == 0: NextEmptyState {
+                height: 240px;
+                icon-path: NextIconPaths.album;
+                title: "Belum ada album";
+                subtitle: "Putar album dari Beranda/Pencarian atau pindai Musik Lokal untuk melihat koleksi albummu di sini.";
+            }
+
+            if root.albums.length > 0: VerticalLayout {
+                spacing: NextTokens.s16;
+
+                for r in [0, 1, 2, 3, 4, 5, 6, 7]: Rectangle {
+                    property <int> row-start: r * root.grid-cols;
+                    property <length> gap: NextTokens.s16;
+                    property <length> col-w: max(120px, (self.width - gap * (root.grid-cols - 1)) / root.grid-cols);
+                    visible: row-start < root.albums.length;
+                    height: self.visible ? (col-w + 54px) : 0px;
+
+                    for c in [0, 1, 2, 3, 4]: Rectangle {
+                        property <int> aidx: row-start + c;
+                        x: c * (col-w + gap);
+                        y: 0px;
+                        width: col-w;
+                        height: col-w + 54px;
+                        visible: c < root.grid-cols && aidx < root.albums.length;
+
+                        if c < root.grid-cols && aidx < root.albums.length: NextAlbumCard {
+                            width: 100%;
+                            item: root.albums[aidx];
+                            card-width: col-w;
+                            clicked => { root.open-album(root.albums[aidx]); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

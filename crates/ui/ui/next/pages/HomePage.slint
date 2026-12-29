@@ -1,0 +1,181 @@
+import { NextTokens } from "../tokens.slint";
+import { NextIconPaths } from "../icons.slint";
+import { NextTrackItem, NextAlbumItem } from "../models.slint";
+import { NextPageContainer } from "../components/PageContainer.slint";
+import { NextButton, NextIconButton } from "../components/Controls.slint";
+import { NextListHeader, NextEmptyState, NextSkeleton } from "../components/Feedback.slint";
+import { NextSongRow, NextShelf } from "../components/Media.slint";
+import { NextBanner } from "../components/Overlays.slint";
+import { NextGlassPanel } from "../components/GlassPanel.slint";
+
+export struct NextHomeShelf {
+    title: string,
+    items: [NextAlbumItem],
+}
+
+export component NextHomePage inherits Rectangle {
+    in property <string> greeting: "Selamat malam";
+    in property <[NextTrackItem]> recents;
+    in property <[NextHomeShelf]> shelves;
+    in property <bool> loading: false;
+    in property <string> error-message: "";
+    in property <image> backdrop;
+    in property <length> win-w: 1280px;
+    in property <length> win-h: 720px;
+
+    callback play-track(string);
+    callback toggle-like(string);
+    callback open-song-menu(NextTrackItem);
+    callback open-collection(NextAlbumItem);
+    callback artist-clicked(string, string);
+    callback reconnect-clicked();
+    callback retry-clicked();
+
+    property <bool> two-col-recents: root.width >= 960px;
+
+    background: transparent;
+
+    NextPageContainer {
+        width: 100%;
+        height: 100%;
+
+        // 1. Greeting Header + subtle Refresh action
+        HorizontalLayout {
+            alignment: space-between;
+            spacing: NextTokens.s12;
+
+            NextListHeader {
+                horizontal-stretch: 1;
+                title: root.greeting;
+            }
+
+            VerticalLayout {
+                alignment: center;
+                HorizontalLayout {
+                    spacing: NextTokens.s8;
+                    if root.loading && (root.recents.length > 0 || root.shelves.length > 0): VerticalLayout {
+                        alignment: center;
+                        Text {
+                            text: "Menyegarkan...";
+                            font-size: NextTokens.font-caption;
+                            color: NextTokens.text-muted;
+                        }
+                    }
+                    NextIconButton {
+                        icon-path: NextIconPaths.refresh;
+                        icon-sz: 18px;
+                        enabled: !root.loading;
+                        clicked => { root.retry-clicked(); }
+                    }
+                }
+            }
+        }
+
+        // Session expired / error fallback banner
+        if root.error-message != "": NextBanner {
+            is-error: true;
+            message: root.error-message;
+            action-label: "Hubungkan ulang";
+            action-clicked => { root.reconnect-clicked(); }
+        }
+
+        // Loading Skeleton
+        if root.loading && root.recents.length == 0 && root.shelves.length == 0: VerticalLayout {
+            spacing: NextTokens.s24;
+            for i in [0, 1, 2, 3]: HorizontalLayout {
+                spacing: NextTokens.s12;
+                NextSkeleton { width: 40px; height: 40px; corner-radius: 8px; }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 6px;
+                    NextSkeleton { width: 55%; height: 12px; }
+                    NextSkeleton { width: 35%; height: 10px; }
+                }
+            }
+        }
+
+        // Empty fallback
+        if !root.loading && root.recents.length == 0 && root.shelves.length == 0 && root.error-message == "": NextGlassPanel {
+            height: 220px;
+            corner-radius: NextTokens.radius-card;
+            backdrop: root.backdrop;
+            win-w: root.win-w;
+            win-h: root.win-h;
+            NextEmptyState {
+                icon-path: NextIconPaths.home;
+                title: "Belum ada musik di Beranda";
+                subtitle: "Putar lagu atau hubungkan akun YouTube Music untuk melihat rekomendasi.";
+                action-label: "Muat ulang";
+                action-clicked => { root.retry-clicked(); }
+            }
+        }
+
+        // 2. Continuity ("Terputar terakhir"): dense list rows (asymmetric rhythm vs large shelves)
+        if root.recents.length > 0: VerticalLayout {
+            spacing: NextTokens.s12;
+            Text {
+                text: "Terputar terakhir";
+                font-size: NextTokens.font-section;
+                font-weight: 700;
+                color: NextTokens.text-primary;
+            }
+
+            if !root.two-col-recents: VerticalLayout {
+                spacing: 4px;
+                for i in [0, 1, 2, 3, 4, 5]: Rectangle {
+                    height: i < root.recents.length ? 56px : 0px;
+                    visible: i < root.recents.length;
+                    if i < root.recents.length: NextSongRow {
+                        width: 100%;
+                        height: 56px;
+                        item: root.recents[i];
+                        play-clicked => { root.play-track(root.recents[i].track-key); }
+                        like-clicked => { root.toggle-like(root.recents[i].track-key); }
+                        more-clicked => { root.open-song-menu(root.recents[i]); }
+                        artist-clicked(n, id) => { root.artist-clicked(n, id); }
+                    }
+                }
+            }
+
+            if root.two-col-recents: GridLayout {
+                spacing-horizontal: NextTokens.s24;
+                spacing-vertical: 4px;
+                for r in [0, 1, 2, 3]: Row {
+                    for c in [0, 1]: Rectangle {
+                        horizontal-stretch: 1;
+                        height: (r * 2 + c) < root.recents.length ? 56px : 0px;
+                        visible: (r * 2 + c) < root.recents.length;
+                        if (r * 2 + c) < root.recents.length: NextSongRow {
+                            width: 100%;
+                            height: 56px;
+                            item: root.recents[r * 2 + c];
+                            play-clicked => { root.play-track(root.recents[r * 2 + c].track-key); }
+                            like-clicked => { root.toggle-like(root.recents[r * 2 + c].track-key); }
+                            more-clicked => { root.open-song-menu(root.recents[r * 2 + c]); }
+                            artist-clicked(n, id) => { root.artist-clicked(n, id); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Discovery Shelves (large 176px cards)
+        for sh in root.shelves: VerticalLayout {
+            if sh.items.length > 0: NextShelf {
+                title: sh.title;
+                items: sh.items;
+                card-width: 176px;
+                item-clicked(it) => {
+                    if (it.kind == "artist") {
+                        root.artist-clicked(it.title, it.browse-id);
+                    } else if (it.kind == "album" || it.kind == "playlist" || it.kind == "collection") {
+                        root.open-collection(it);
+                    } else {
+                        root.play-track(it.browse-id);
+                    }
+                }
+            }
+        }
+    }
+}

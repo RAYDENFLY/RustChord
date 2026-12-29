@@ -244,12 +244,35 @@ pub async fn check_github_releases_with_options(
         req = req.header(reqwest::header::IF_NONE_MATCH, etag);
     }
 
-    let resp = req.send().await.map_err(|e| e.to_string())?;
+    let mut resp = req.send().await.map_err(|e| e.to_string())?;
     if resp.status() == reqwest::StatusCode::NOT_MODIFIED {
         return Ok(UpdateCheckOutcome::NotModified);
     }
+
+    let mut used_list_endpoint = accept_beta;
+    if !accept_beta && resp.status() == reqwest::StatusCode::NOT_FOUND {
+        // GitHub returns 404 on /releases/latest when a repo has no stable release yet
+        // (e.g. only prereleases/drafts or no releases). Fall back to /releases?per_page=10.
+        let list_url = format!("{base}/repos/{repo_slug}/releases?per_page=10");
+        let mut fallback_req = client
+            .get(&list_url)
+            .header(reqwest::header::ACCEPT, "application/vnd.github+json");
+        if let Some(etag) = cached_etag.map(str::trim).filter(|s| !s.is_empty()) {
+            fallback_req = fallback_req.header(reqwest::header::IF_NONE_MATCH, etag);
+        }
+        resp = fallback_req.send().await.map_err(|e| e.to_string())?;
+        if resp.status() == reqwest::StatusCode::NOT_MODIFIED {
+            return Ok(UpdateCheckOutcome::NotModified);
+        }
+        used_list_endpoint = true;
+    }
+
     if !resp.status().is_success() {
-        return Err(format!("GitHub Releases HTTP {}", resp.status().as_u16()));
+        return Err(if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            "Repositori rilis tidak ditemukan (HTTP 404)".to_string()
+        } else {
+            format!("GitHub Releases HTTP {}", resp.status().as_u16())
+        });
     }
 
     let next_etag = resp
@@ -258,7 +281,7 @@ pub async fn check_github_releases_with_options(
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
 
-    let candidates: Vec<GithubRelease> = if accept_beta {
+    let candidates: Vec<GithubRelease> = if used_list_endpoint {
         resp.json().await.map_err(|e| e.to_string())?
     } else {
         vec![resp.json().await.map_err(|e| e.to_string())?]
@@ -395,7 +418,7 @@ where
     }
 
     let client = reqwest::Client::builder()
-        .user_agent("RustCord-Updater/0.1.7")
+        .user_agent(concat!("RustCord-Updater/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(std::time::Duration::from_secs(15))
         .build()
         .map_err(|e| e.to_string())?;
@@ -746,5 +769,32 @@ mod tests {
         assert!(res.is_err());
         assert!(!tmp.join("rustcord-update-0.0.2.exe.part").exists());
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn latest_404_falls_back_to_releases_list_without_error() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/repos/RAYDENFLY/RustChord/releases/latest"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/repos/RAYDENFLY/RustChord/releases"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("[]"))
+            .mount(&server)
+            .await;
+
+        let out = check_github_releases_with_options(
+            &server.uri(),
+            "RAYDENFLY/RustChord",
+            "1.0.0",
+            false,
+            None,
+            None,
+        )
+        .await
+        .expect("fallback should succeed when /releases returns []");
+        assert!(matches!(out, UpdateCheckOutcome::UpToDate { .. }));
     }
 }

@@ -11,12 +11,13 @@ use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, FindWindowW, GWLP_WNDPROC, GetClientRect, GetForegroundWindow,
-    GetWindowLongPtrW, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTLEFT, HTRIGHT, HTTOP,
-    HTTOPLEFT, HTTOPRIGHT, IsIconic, IsZoomed, MA_ACTIVATE, NCCALCSIZE_PARAMS, SW_MINIMIZE,
-    SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
-    ShowWindow, WM_MOUSEACTIVATE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCLBUTTONDOWN, WM_SIZE, WNDPROC,
-    WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
+    GetWindowLongPtrW, GetWindowRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTLEFT,
+    HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IDC_ARROW, IsIconic, IsZoomed, LoadCursorW, MA_ACTIVATE,
+    NCCALCSIZE_PARAMS, PostMessageW, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW,
+    SetCursor, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_EXITSIZEMOVE,
+    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDOWN,
+    WM_SIZE, WNDPROC, WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
 };
 use windows::core::{PCSTR, w};
 
@@ -281,6 +282,70 @@ unsafe extern "system" fn frameless_wndproc(
     if msg == WM_MOUSEACTIVATE {
         return LRESULT(MA_ACTIVATE as isize);
     }
+    if msg == WM_NCHITTEST {
+        unsafe {
+            if !IsZoomed(hwnd).as_bool() {
+                let mut rc = RECT::default();
+                if GetWindowRect(hwnd, &mut rc).is_ok() {
+                    let hdc = GetDC(Some(hwnd));
+                    let dpi = if !hdc.is_invalid() {
+                        let d = GetDeviceCaps(Some(hdc), LOGPIXELSX);
+                        let _ = ReleaseDC(Some(hwnd), hdc);
+                        if d > 0 { d as f32 } else { 96.0 }
+                    } else {
+                        96.0
+                    };
+                    let scale = dpi / 96.0;
+                    let border = (6.0 * scale).round().max(5.0) as i32;
+                    let corner = (10.0 * scale).round().max(8.0) as i32;
+                    let x = (lparam.0 & 0xffff) as i16 as i32;
+                    let y = ((lparam.0 >> 16) & 0xffff) as i16 as i32;
+                    let on_left_edge = x >= rc.left && x < rc.left + border;
+                    let on_right_edge = x <= rc.right && x > rc.right - border;
+                    let on_top_edge = y >= rc.top && y < rc.top + border;
+                    let on_bottom_edge = y <= rc.bottom && y > rc.bottom - border;
+                    let in_left_corner = x >= rc.left && x < rc.left + corner;
+                    let in_right_corner = x <= rc.right && x > rc.right - corner;
+                    let in_top_corner = y >= rc.top && y < rc.top + corner;
+                    let in_bottom_corner = y <= rc.bottom && y > rc.bottom - corner;
+                    let ht = if (on_top_edge || on_left_edge) && in_top_corner && in_left_corner {
+                        Some(HTTOPLEFT)
+                    } else if (on_top_edge || on_right_edge) && in_top_corner && in_right_corner {
+                        Some(HTTOPRIGHT)
+                    } else if (on_bottom_edge || on_left_edge) && in_bottom_corner && in_left_corner
+                    {
+                        Some(HTBOTTOMLEFT)
+                    } else if (on_bottom_edge || on_right_edge)
+                        && in_bottom_corner
+                        && in_right_corner
+                    {
+                        Some(HTBOTTOMRIGHT)
+                    } else if on_top_edge {
+                        Some(HTTOP)
+                    } else if on_bottom_edge {
+                        Some(HTBOTTOM)
+                    } else if on_left_edge {
+                        Some(HTLEFT)
+                    } else if on_right_edge {
+                        Some(HTRIGHT)
+                    } else {
+                        None
+                    };
+                    if let Some(hit) = ht {
+                        return LRESULT(hit as isize);
+                    }
+                }
+            }
+        }
+    }
+    if msg == WM_EXITSIZEMOVE {
+        unsafe {
+            let _ = ReleaseCapture();
+            if let Ok(arrow) = LoadCursorW(None, IDC_ARROW) {
+                SetCursor(Some(arrow));
+            }
+        }
+    }
     let orig_raw = ORIG_WNDPROC.load(Ordering::Relaxed);
     if orig_raw != 0 {
         let orig: WNDPROC = unsafe { std::mem::transmute(orig_raw) };
@@ -299,6 +364,11 @@ pub fn start_window_drag() {
                 Some(WPARAM(HTCAPTION as usize)),
                 Some(LPARAM(0)),
             );
+            let _ = ReleaseCapture();
+            if let Ok(arrow) = LoadCursorW(None, IDC_ARROW) {
+                SetCursor(Some(arrow));
+            }
+            let _ = PostMessageW(Some(hwnd), WM_LBUTTONUP, WPARAM(0), LPARAM(0));
         }
     }
 }
@@ -324,6 +394,11 @@ pub fn start_window_resize(dir: &str) {
                 Some(WPARAM(ht as usize)),
                 Some(LPARAM(0)),
             );
+            let _ = ReleaseCapture();
+            if let Ok(arrow) = LoadCursorW(None, IDC_ARROW) {
+                SetCursor(Some(arrow));
+            }
+            let _ = PostMessageW(Some(hwnd), WM_LBUTTONUP, WPARAM(0), LPARAM(0));
         }
     }
 }
@@ -361,4 +436,66 @@ pub fn show_window_no_activate(hwnd: HWND) {
     unsafe {
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     }
+}
+
+struct HwndHandle(raw_window_handle::Win32WindowHandle);
+
+impl raw_window_handle::HasWindowHandle for HwndHandle {
+    fn window_handle(
+        &self,
+    ) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
+        Ok(unsafe {
+            raw_window_handle::WindowHandle::borrow_raw(raw_window_handle::RawWindowHandle::Win32(
+                self.0,
+            ))
+        })
+    }
+}
+
+pub fn apply_window_vibrancy(mode: &str) -> String {
+    let Some(hwnd) = main_hwnd() else {
+        return "HWND utama belum ditemukan".to_string();
+    };
+    let Some(nz) = std::num::NonZeroIsize::new(hwnd.0 as isize) else {
+        return "HWND tidak valid".to_string();
+    };
+    let handle = HwndHandle(raw_window_handle::Win32WindowHandle::new(nz));
+
+    let _ = window_vibrancy::clear_mica(&handle);
+    let _ = window_vibrancy::clear_acrylic(&handle);
+
+    match mode {
+        "mica" => match window_vibrancy::apply_mica(&handle, Some(true)) {
+            Ok(()) => "Mica aktif (dark)".to_string(),
+            Err(e) => {
+                tracing::warn!(target: "rustcord::vibrancy", error = %e, "apply_mica failed");
+                format!("Mica gagal: {e}")
+            }
+        },
+        "acrylic" => match window_vibrancy::apply_acrylic(&handle, Some((14, 10, 14, 140))) {
+            Ok(()) => "Acrylic aktif".to_string(),
+            Err(e) => {
+                tracing::warn!(target: "rustcord::vibrancy", error = %e, "apply_acrylic failed");
+                format!("Acrylic gagal: {e}")
+            }
+        },
+        _ => "Mati (solid)".to_string(),
+    }
+}
+
+pub fn main_window_dpi() -> u32 {
+    let Some(hwnd) = main_hwnd() else {
+        return 96;
+    };
+    unsafe {
+        let hdc = GetDC(Some(hwnd));
+        if !hdc.is_invalid() {
+            let d = GetDeviceCaps(Some(hdc), LOGPIXELSX);
+            let _ = ReleaseDC(Some(hwnd), hdc);
+            if d > 0 {
+                return d as u32;
+            }
+        }
+    }
+    96
 }

@@ -1,0 +1,77 @@
+// Unified Liquid Glass design tokens for RustCord UI Next.
+// Single source of truth for colors (cover-derived + warm dark neutrals), radii, spacing, typography, and motion.
+
+export global NextTokens {
+    // Accessibility & system state
+    in-out property <bool> reduce-motion: false;
+    in-out property <bool> reduce-transparency: false;
+    in-out property <bool> window-focused: true;
+
+    // Cover-derived primary accent (default warm burgundy-rose, updated dynamically from active cover)
+    in-out property <color> accent: #D13B4E;
+    out property <color> accent-hover: accent.brighter(0.12);
+    out property <color> accent-soft: accent.with-alpha(0.20);
+
+    // Core dark neutral surfaces
+    out property <color> bg-base: #0A080C;
+    out property <color> bg-elevated: #17131B;
+    out property <color> bg-hover: rgba(255, 255, 255, 0.07);
+    out property <color> bg-pressed: rgba(255, 255, 255, 0.12);
+    out property <color> bg-artwork: #1B1620;
+
+    // Glass surface tokens (balanced alpha 0.45 so cover mesh shows through while keeping >=7:1 / >=4.5:1 contrast)
+    out property <color> glass-tint: rgba(12, 10, 14, 0.45);
+    out property <color> glass-tint-elevated: rgba(18, 15, 22, 0.62);
+    out property <color> glass-solid: #16121A;
+    out property <color> glass-rim-light: rgba(255, 255, 255, 0.22);
+    out property <color> glass-rim-mid: rgba(255, 255, 255, 0.06);
+    out property <color> glass-rim-end: rgba(255, 255, 255, 0.12);
+    out property <color> glass-highlight: rgba(255, 255, 255, 0.18);
+    out property <color> border-subtle: rgba(255, 255, 255, 0.08);
+    out property <color> border-focus: rgba(255, 255, 255, 0.48);
+
+    // Text hierarchy (>= 4.5:1 contrast on dark glass)
+    out property <color> text-primary: #FFFFFF;
+    out property <color> text-secondary: rgba(255, 255, 255, 0.68);
+    out property <color> text-muted: rgba(255, 255, 255, 0.48);
+    out property <color> text-disabled: rgba(255, 255, 255, 0.30);
+
+    // Semantic colors
+    out property <color> semantic-ok: #30D158;
+    out property <color> semantic-warn: #FF9F0A;
+    out property <color> semantic-danger: #FF453A;
+
+    // Radii
+    out property <length> radius-control: 10px;
+    out property <length> radius-card: 16px;
+    out property <length> radius-panel: 24px;
+    out property <length> radius-pill: 999px;
+
+    // Spacing scale (4 / 8 / 12 / 16 / 24 / 32 / 48)
+    out property <length> s4: 4px;
+    out property <length> s8: 8px;
+    out property <length> s12: 12px;
+    out property <length> s16: 16px;
+    out property <length> s24: 24px;
+    out property <length> s32: 32px;
+    out property <length> s48: 48px;
+
+    // Typography scale
+    out property <length> font-display: 34px;
+    out property <length> font-section: 20px;
+    out property <length> font-item: 14px;
+    out property <length> font-caption: 12px;
+
+    // Motion
+    out property <duration> dur-fast: reduce-motion ? 0ms : 150ms;
+    out property <duration> dur-base: reduce-motion ? 0ms : 240ms;
+    out property <duration> dur-slow: reduce-motion ? 0ms : 400ms;
+    out property <easing> ease-out: cubic-bezier(0.22, 1.0, 0.36, 1.0);
+
+    // Shell dimensions
+    out property <length> titlebar-h: 36px;
+    out property <length> sidebar-w: 224px;
+    out property <length> sidebar-collapsed-w: 72px;
+    out property <length> playerbar-h: 76px;
+    out property <length> sidepanel-w: 340px;
+}

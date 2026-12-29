@@ -1,0 +1,1105 @@
+import { NextTokens } from "../tokens.slint";
+import { NextI18n } from "../i18n.slint";
+import { NextEqFilterItem, NextGeqBandItem, NextAutoEqItem } from "../models.slint";
+import { AddonUiItem } from "../../components/ContentViews.slint";
+import { EqEditorPanel } from "../components/EqEditorPanel.slint";
+import { NextIcon, NextIconPaths } from "../icons.slint";
+import { NextGlassPanel } from "../components/GlassPanel.slint";
+import { NextButton, NextIconButton, NextToggle, NextSegmentedTabBar } from "../components/Controls.slint";
+import { NextEmptyState } from "../components/Feedback.slint";
+import {
+    NextSettingsGroup,
+    NextSettingsNavRow,
+    NextSettingsRow,
+    NextSettingsValueRow,
+    NextSettingsSliderRow,
+    NextSettingsActionRow,
+    NextSettingsHeader,
+    NextSettingsCollapsibleAdvanced,
+} from "../components/SettingsPrimitives.slint";
+
+export struct NextSettingSearchItem {
+    id: string,
+    category-id: string,
+    category-label: string,
+    title: string,
+    description: string,
+}
+
+export component NextSettingsPage inherits Rectangle {
+    in property <image> backdrop;
+    in property <length> win-w: 1280px;
+    in property <length> win-h: 720px;
+
+    // Category navigation & search state
+    in-out property <string> active-category: ""; // "" = main category list
+    in-out property <string> settings-search-query: "";
+    in property <[NextSettingSearchItem]> search-matches;
+    in-out property <string> highlighted-setting-id: "";
+    in-out property <float> text-scale: 1.0; // 1.0 = Normal, 1.22 = Besar
+    callback search-query-changed(string);
+
+    // Account & Integrations
+    in property <bool> yt-signed-in: false;
+    in property <string> yt-account-name: "Belum masuk";
+    in property <string> yt-account-email: "";
+    in property <string> yt-account-status: "Belum terhubung";
+    in property <image> yt-account-avatar;
+    in property <bool> has-yt-account-avatar: false;
+    in-out property <bool> yt-enabled: true;
+    in property <string> yt-proxy-mode: "Inherit";
+    in-out property <bool> discord-rpc-enabled: true;
+    in-out property <bool> discord-show-cover: true;
+    in-out property <bool> discord-hide-when-paused: false;
+    in property <string> discord-status-display: "track";
+    in property <string> discord-status-text: "Menunggu Discord desktop";
+    in property <string> discord-diagnostics-text: "";
+    in property <bool> lastfm-connected: false;
+    in property <bool> listenbrainz-connected: false;
+
+    // Playback
+    in-out property <bool> autoplay-enabled: true;
+    in property <string> crossfade-text: "Mati";
+    in-out property <bool> gapless-enabled: true;
+    in property <string> sleep-timer-text: "Mati";
+    in-out property <bool> resume-last-session: true;
+    in-out property <bool> normalize-volume: false;
+
+    // Audio
+    in property <string> audio-device-name: "Default Sistem";
+    in property <string> audio-mode-label: "Berbagi (Shared)";
+    in-out property <bool> bit-perfect-exclusive: false;
+    in property <string> audio-quality-verdict: "Siap";
+    in property <string> audio-device-warning: "";
+    in property <string> audio-buffer-text: "100 ms";
+    in-out property <float> audio-buffer-norm: 0.35;
+    in property <string> audio-resampler-text: "Sinc Sedang";
+    in property <string> audio-priority: "normal";
+    in property <string> audio-path-status: "Aktif · 48 kHz / 24-bit";
+    in property <int> audio-underrun-count: 0;
+
+    // Effects & EQ
+    in-out property <bool> enhanced-enabled: false;
+    in property <string> enhanced-style: "Natural";
+    in-out property <float> enhanced-intensity: 0.5;
+    in-out property <bool> eq-enabled: false;
+    in property <string> eq-preset: "Flat";
+    in-out property <bool> eq-auto-preset-per-device: true;
+    in-out property <bool> eq-ab-bypass: false;
+    in property <string> eq-level-vs-orig-text: "+0.0 LU";
+    in-out property <bool> eq-auto-headroom: true;
+    in property <string> eq-headroom-text: "0.0 dB";
+    in-out property <[NextEqFilterItem]> eq-filters;
+    in-out property <int> eq-selected-filter-id: 1;
+    in property <string> eq-combined-curve-svg: "M 0 100 L 600 100";
+    in-out property <bool> eq-geq-31-mode: true;
+    in-out property <[NextGeqBandItem]> eq-geq-bands;
+    in-out property <bool> eq-conv-enabled: false;
+    in property <string> eq-conv-file-name: "Belum dipilih";
+    in-out property <string> eq-conv-channel-mode: "Stereo -> Stereo";
+    in-out property <bool> eq-conv-normalize: true;
+    in property <string> eq-conv-norm-level-text: "0.0 dB";
+    in-out property <string> eq-raw-apo-text: "";
+    in property <string> eq-raw-apo-validation: "Valid";
+    in property <bool> eq-raw-apo-has-error: false;
+    in-out property <string> eq-autoeq-query: "";
+    in property <[NextAutoEqItem]> eq-autoeq-results;
+
+    // Lyrics
+    in-out property <bool> lyrics-lrclib-enabled: true;
+    in-out property <bool> lyrics-yt-enabled: true;
+    in-out property <bool> lyrics-ovh-enabled: true;
+    in-out property <bool> lyrics-local-enabled: true;
+    in-out property <bool> lyrics-prefer-synced: true;
+    in-out property <float> lyrics-font-size: 22.0;
+    in property <string> lyrics-priority-text: "LRCLIB · YouTube Music";
+    in-out property <bool> lyrics-translate-enabled: false;
+    in property <string> lyrics-translate-lang-label: "Indonesia";
+    in-out property <bool> lyrics-translate-bilingual: true;
+
+    // Downloads
+    in property <string> download-dir: "Musik/RustCord";
+    in property <int> download-count: 0;
+    in-out property <bool> prefer-offline-playback: true;
+
+    // Addons
+    in property <int> addon-count: 0;
+    in property <[AddonUiItem]> addons;
+    in-out property <string> addon-url-input: "";
+    in property <string> addon-status-message: "";
+    in property <bool> addon-busy: false;
+    in-out property <bool> global-proxy-enabled: false;
+    in property <string> global-proxy-summary: "Mati";
+
+    // Appearance
+    in property <string> vibrancy-mode: "off";
+    in-out property <bool> reduce-transparency: false;
+    in-out property <bool> reduce-motion: false;
+    in-out property <bool> cover-accent-enabled: true;
+    in property <string> text-scale-label: root.text-scale > 1.1 ? "Besar" : "Normal";
+
+    // Desktop
+    in-out property <bool> tray-enabled: true;
+    in-out property <bool> start-in-background: false;
+    in property <string> close-action-label: "Tanya tiap kali";
+    in-out property <bool> close-main-on-mini: true;
+
+    // Performance
+    in-out property <bool> power-saver-mode: false;
+    in property <string> renderer-backend: "femtovg";
+    in-out property <bool> low-power-gpu: false;
+    in property <string> memory-diagnostics-text: "Working Set: ~138 MB";
+
+    // Updates
+    in property <string> app-version: "1.0.1";
+    in property <bool> update-banner-visible: false;
+    in property <string> update-version: "";
+    in property <string> update-status-text: "Versi terbaru terpasang";
+    in-out property <bool> update-auto-check: true;
+    in-out property <bool> update-accept-beta: false;
+
+    // About & Advanced
+    in property <string> config-path: "%APPDATA%\\RustCord\\settings.toml";
+
+    // Callbacks (preserving existing hooks)
+    callback connect-yt-account();
+    callback disconnect-yt-account();
+    callback switch-yt-channel();
+    callback toggle-yt-enabled();
+    callback cycle-yt-proxy-mode();
+    callback toggle-discord-rpc();
+    callback toggle-discord-show-cover();
+    callback toggle-discord-hide-when-paused();
+    callback cycle-discord-status-display();
+    callback reconnect-discord();
+    callback toggle-autoplay();
+    callback cycle-crossfade();
+    callback toggle-gapless();
+    callback cycle-sleep-timer();
+    callback toggle-bit-perfect();
+    callback open-windows-sound-settings();
+    callback refresh-audio-devices();
+    callback cycle-audio-buffer();
+    callback cycle-audio-resampler();
+    callback cycle-audio-priority();
+    callback toggle-enhanced();
+    callback cycle-enhanced-style();
+    callback set-enhanced-intensity(float);
+    callback toggle-eq-enabled();
+    callback cycle-eq-preset();
+    callback eq-toggle-ab();
+    callback eq-toggle-auto-headroom();
+    callback eq-toggle-auto-preset-per-device();
+    callback eq-preset-action(string);
+    callback eq-drag-filter(int, float, float);
+    callback eq-finish-filter-drag();
+    callback eq-wheel-filter-q(int, float);
+    callback eq-toggle-filter-enabled(int);
+    callback eq-add-filter();
+    callback eq-duplicate-filter(int);
+    callback eq-delete-filter(int);
+    callback eq-sort-filters();
+    callback eq-toggle-geq-mode();
+    callback eq-set-geq-band(int, float);
+    callback eq-toggle-conv-enabled();
+    callback eq-pick-ir-file();
+    callback eq-cycle-conv-channel-mode();
+    callback eq-toggle-conv-normalize();
+    callback eq-apply-raw-apo();
+    callback eq-export-rew();
+    callback eq-search-autoeq(string);
+    callback eq-apply-autoeq(int);
+    callback toggle-lyrics-source(string);
+    callback toggle-lyrics-prefer-synced();
+    callback set-lyrics-font-size(float);
+    callback clear-lyrics-cache();
+    callback toggle-lyrics-translate();
+    callback cycle-lyrics-translate-lang();
+    callback toggle-lyrics-translate-bilingual();
+    callback choose-download-dir();
+    callback open-addons-manager();
+    callback add-addon(string);
+    callback toggle-addon-enabled(int);
+    callback remove-addon(int);
+    callback test-addon(int);
+    callback toggle-global-proxy();
+    callback cycle-vibrancy-mode();
+    callback toggle-reduce-transparency();
+    callback toggle-reduce-motion();
+    callback toggle-cover-accent();
+    callback cycle-text-scale();
+    callback cycle-app-language();
+    callback cycle-close-action();
+    callback open-mini-player();
+    callback toggle-power-saver();
+    callback cycle-renderer-backend();
+    callback trim-memory-now();
+    callback check-for-updates();
+    callback copy-settings-path();
+    callback open-log-folder();
+    callback export-settings();
+    callback import-settings();
+
+    property <bool> adv-akun-open: false;
+    property <bool> adv-audio-open: false;
+    property <bool> adv-kinerja-open: false;
+    property <length> col-w: root.width < 720px ? max(280px, root.width - 40px) : 640px;
+
+    background: transparent;
+
+    hl-timer := Timer {
+        interval: 1500ms;
+        running: root.highlighted-setting-id != "";
+        triggered => { root.highlighted-setting-id = ""; }
+    }
+
+    FocusScope {
+        key-pressed(ev) => {
+            if (ev.modifiers.control && (ev.text == "f" || ev.text == "F")) {
+                if (root.active-category != "") {
+                    root.active-category = "";
+                }
+                return accept;
+            }
+            if (ev.text == Key.Escape && root.active-category != "") {
+                root.active-category = "";
+                return accept;
+            }
+            reject
+        }
+    }
+
+    // Dynamic summaries
+    property <string> account-summary: root.yt-signed-in
+        ? (root.discord-rpc-enabled ? "Terhubung: YouTube Music, Discord" : "Terhubung: YouTube Music")
+        : (root.discord-rpc-enabled ? "Terhubung: Discord" : "Belum terhubung");
+    property <string> playback-summary: (root.autoplay-enabled ? "Autoplay aktif" : "Autoplay mati") + " · Crossfade " + root.crossfade-text;
+    property <string> audio-summary: root.audio-device-name + ", " + (root.bit-perfect-exclusive ? "Bit-perfect" : "Berbagi");
+    property <string> fx-summary: (!root.enhanced-enabled && !root.eq-enabled)
+        ? "Nonaktif"
+        : ((root.enhanced-enabled ? ("Enhanced " + root.enhanced-style) : "Enhanced mati") + " · EQ " + (root.eq-enabled ? root.eq-preset : "mati"));
+    property <string> lyrics-summary: root.lyrics-priority-text;
+    property <string> downloads-summary: root.download-dir + " · " + root.download-count + " lagu";
+    property <string> addons-summary: root.addon-count > 0 ? (root.addon-count + " terpasang") : "Tidak ada";
+    property <string> perf-summary: (root.power-saver-mode ? "Mode ringan aktif" : "Normal") + " · " + root.renderer-backend;
+    property <string> update-summary: "Versi " + root.app-version + (root.update-banner-visible ? (" · Ada " + root.update-version) : "");
+
+    property <string> active-category-title: root.active-category == "akun" ? NextI18n.cat-account
+        : (root.active-category == "pemutaran" ? NextI18n.cat-playback
+        : (root.active-category == "audio" ? NextI18n.cat-audio
+        : (root.active-category == "efek" ? NextI18n.cat-effects
+        : (root.active-category == "lirik" ? NextI18n.cat-lyrics
+        : (root.active-category == "unduhan" ? NextI18n.cat-downloads
+        : (root.active-category == "addon" ? NextI18n.cat-addons
+        : (root.active-category == "tampilan" ? NextI18n.cat-appearance
+        : (root.active-category == "desktop" ? NextI18n.cat-desktop
+        : (root.active-category == "kinerja" ? NextI18n.cat-performance
+        : (root.active-category == "pembaruan" ? NextI18n.cat-updates : NextI18n.cat-about))))))))));
+
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+        spacing: 0px;
+
+        // 44px Sticky iOS Header (Main: fades in small title on scroll; Detail: "< Pengaturan" + centered title)
+        Rectangle {
+            height: 44px;
+
+            if root.active-category == "": Text {
+                width: 100%;
+                height: 100%;
+                text: NextI18n.settings-title;
+                font-size: 15px;
+                font-weight: 600;
+                color: NextTokens.text-primary;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                opacity: main-flick.content-y < -36px ? 1.0 : 0.0;
+                animate opacity { duration: 150ms; easing: NextTokens.ease-out; }
+            }
+
+            if root.active-category != "": NextSettingsHeader {
+                x: (parent.width - root.col-w) / 2;
+                width: root.col-w;
+                height: 44px;
+                title: root.active-category-title;
+                back-label: "Pengaturan";
+                back-clicked => { root.active-category = ""; }
+            }
+        }
+
+        // Scrollable Body (content starts 16px below header, bottom clearance = 32px + playerbar)
+        TouchArea {
+            vertical-stretch: 1;
+            scroll-event(ev) => {
+                if (ev.delta-y != 0px) {
+                    let min_y = min(0px, main-flick.height - main-flick.content-height);
+                    main-flick.content-y = clamp(main-flick.content-y + ev.delta-y, min_y, 0px);
+                    return accept;
+                }
+                reject
+            }
+
+            main-flick := Flickable {
+                width: 100%;
+                height: 100%;
+                interactive: false;
+                content-height: body-col.preferred-height + 32px + NextTokens.playerbar-h + 16px;
+                animate content-y { duration: 70ms; easing: NextTokens.ease-out; }
+
+            body-col := VerticalLayout {
+                x: (parent.width - root.col-w) / 2;
+                y: 16px;
+                width: root.col-w;
+                alignment: start;
+                spacing: 28px;
+
+                // =========================================================
+                // A. MAIN CATEGORY LIST (iOS Inset Grouped List)
+                // =========================================================
+                if root.active-category == "": VerticalLayout {
+                    alignment: start;
+                    spacing: 16px;
+
+                    // Large 34px Bold Title inside content (shrinks into sticky header on scroll)
+                    Text {
+                        height: self.preferred-height;
+                        text: NextI18n.settings-title;
+                        font-size: 34px;
+                        font-weight: 700;
+                        color: NextTokens.text-primary;
+                        opacity: main-flick.content-y < -36px ? 0.0 : 1.0;
+                        animate opacity { duration: 150ms; easing: NextTokens.ease-out; }
+                    }
+
+                    // Search Bar ("Cari pengaturan", Ctrl+F)
+                    NextGlassPanel {
+                        width: 100%;
+                        height: 40px;
+                        corner-radius: 12px;
+                        elevation: "medium";
+                        backdrop: root.backdrop;
+                        win-w: root.win-w;
+                        win-h: root.win-h;
+                        tint-color: search-inp.has-focus ? rgba(255, 255, 255, 0.10) : NextTokens.glass-tint;
+
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 8px;
+
+                            VerticalLayout {
+                                alignment: center;
+                                NextIcon { icon-size: 16px; path-data: NextIconPaths.search; icon-color: NextTokens.text-secondary; }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                if root.settings-search-query == "": Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: "Cari pengaturan";
+                                    font-size: 14px * root.text-scale;
+                                    color: NextTokens.text-muted;
+                                    vertical-alignment: center;
+                                }
+                                search-inp := TextInput {
+                                    width: 100%;
+                                    height: 100%;
+                                    text <=> root.settings-search-query;
+                                    font-size: 14px * root.text-scale;
+                                    color: NextTokens.text-primary;
+                                    vertical-alignment: center;
+                                    edited => { root.search-query-changed(self.text); }
+                                }
+                            }
+
+                            if root.settings-search-query != "": VerticalLayout {
+                                alignment: center;
+                                NextIconButton {
+                                    icon-path: NextIconPaths.close;
+                                    btn-size: 28px;
+                                    icon-sz: 14px;
+                                    clicked => {
+                                        root.settings-search-query = "";
+                                        root.search-query-changed("");
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Search Results
+                    if root.settings-search-query != "": VerticalLayout {
+                        spacing: 16px;
+
+                        if root.search-matches.length == 0: NextGlassPanel {
+                            width: 100%;
+                            height: 180px;
+                            corner-radius: 14px;
+                            backdrop: root.backdrop;
+                            win-w: root.win-w;
+                            win-h: root.win-h;
+                            NextEmptyState {
+                                icon-path: NextIconPaths.search;
+                                title: "Tidak ada pengaturan yang cocok";
+                                subtitle: "Coba kata kunci lain seperti audio, buffer, lirik, atau tema.";
+                            }
+                        }
+
+                        if root.search-matches.length > 0: NextSettingsGroup {
+                            title: "Hasil Pencarian";
+                            text-scale: root.text-scale;
+                            backdrop: root.backdrop;
+                            win-w: root.win-w;
+                            win-h: root.win-h;
+
+                            for m[midx] in root.search-matches: NextSettingsValueRow {
+                                label: m.category-label + " > " + m.title;
+                                description: m.description;
+                                text-scale: root.text-scale;
+                                show-divider: midx < root.search-matches.length - 1;
+                                clicked => {
+                                    root.highlighted-setting-id = m.id;
+                                    root.active-category = m.category-id;
+                                }
+                            }
+                        }
+                    }
+
+                    // Category List Groups
+                    if root.settings-search-query == "": VerticalLayout {
+                        spacing: 28px;
+
+                        NextSettingsGroup {
+                            title: NextI18n.group-account;
+                            text-scale: root.text-scale;
+                            backdrop: root.backdrop; win-w: root.win-w; win-h: root.win-h;
+                            NextSettingsNavRow {
+                                icon-path: NextIconPaths.artists;
+                                badge-color: rgba(209, 59, 78, 0.42);
+                                title: NextI18n.cat-account;
+                                summary: root.account-summary;
+                                text-scale: root.text-scale;
+                                show-divider: false;
+                                clicked => { root.active-category = "akun"; }
+                            }
+                        }
+
+                        NextSettingsGroup {
+                            title: NextI18n.group-app;
+                            text-scale: root.text-scale;
+                            backdrop: root.backdrop; win-w: root.win-w; win-h: root.win-h;
+                            NextSettingsNavRow { icon-path: NextIconPaths.play; badge-color: rgba(255, 69, 58, 0.36); title: NextI18n.cat-playback; summary: root.playback-summary; text-scale: root.text-scale; clicked => { root.active-category = "pemutaran"; } }
+                            NextSettingsNavRow { icon-path: NextIconPaths.audio-output; badge-color: rgba(48, 209, 88, 0.32); title: NextI18n.cat-audio; summary: root.audio-summary; text-scale: root.text-scale; clicked => { root.active-category = "audio"; } }
+                            NextSettingsNavRow { icon-path: NextIconPaths.new-releases; badge-color: rgba(191, 90, 242, 0.36); title: NextI18n.cat-effects; summary: root.fx-summary; text-scale: root.text-scale; clicked => { root.active-category = "efek"; } }
+                            NextSettingsNavRow { icon-path: NextIconPaths.lyrics; badge-color: rgba(255, 159, 10, 0.36); title: NextI18n.cat-lyrics; summary: root.lyrics-summary; text-scale: root.text-scale; clicked => { root.active-category = "lirik"; } }
+                            NextSettingsNavRow { icon-path: NextIconPaths.downloads; badge-color: rgba(10, 132, 255, 0.36); title: NextI18n.cat-downloads; summary: root.downloads-summary; text-scale: root.text-scale; clicked => { root.active-category = "unduhan"; } }
+                            NextSettingsNavRow { icon-path: NextIconPaths.browse; badge-color: rgba(100, 210, 255, 0.32); title: NextI18n.cat-addons; summary: root.addons-summary; text-scale: root.text-scale; show-divider: false; clicked => { root.active-category = "addon"; } }
+                        }
+
+                        NextSettingsGroup {
+                            title: NextI18n.group-system;
+                            text-scale: root.text-scale;
+                            backdrop: root.backdrop; win-w: root.win-w; win-h: root.win-h;
+                            NextSettingsNavRow { icon-path: NextIconPaths.library; badge-color: rgba(94, 92, 230, 0.40); title: NextI18n.cat-appearance; summary: NextI18n.lang-display + " · Efek latar, animasi, transparansi"; text-scale: root.text-scale; clicked => { root.active-category = "tampilan"; } }
+                            NextSettingsNavRow { icon-path: NextIconPaths.songs; badge-color: rgba(142, 142, 147, 0.34); title: NextI18n.cat-desktop; summary: "Tray, Jendela Mini, penutupan"; text-scale: root.text-scale; clicked => { root.active-category = "desktop"; } }
+                            NextSettingsNavRow { icon-path: NextIconPaths.clock; badge-color: rgba(50, 215, 75, 0.32); title: NextI18n.cat-performance; summary: root.perf-summary; text-scale: root.text-scale; clicked => { root.active-category = "kinerja"; } }
+                            NextSettingsNavRow { icon-path: NextIconPaths.refresh; badge-color: rgba(10, 132, 255, 0.36); title: NextI18n.cat-updates; summary: root.update-summary; text-scale: root.text-scale; clicked => { root.active-category = "pembaruan"; } }
+                            NextSettingsNavRow { icon-path: NextIconPaths.settings; badge-color: rgba(142, 142, 147, 0.34); title: NextI18n.cat-about; summary: "Diagnostik, log, lisensi"; text-scale: root.text-scale; show-divider: false; clicked => { root.active-category = "tentang"; } }
+                        }
+                    }
+                }
+
+                // =========================================================
+                // B. DETAIL PAGES (No duplicate title inside body; 28px group gap)
+                // =========================================================
+
+                // 1. Akun & Integrasi
+                if root.active-category == "akun": VerticalLayout {
+                    spacing: 28px;
+
+                    NextSettingsGroup {
+                        title: "YouTube Music";
+                        footer: "Masuk dengan akun Google untuk mengakses playlist tersimpan, riwayat putar, dan feed rekomendasi pribadi.";
+                        text-scale: root.text-scale;
+                        backdrop: root.backdrop; win-w: root.win-w; win-h: root.win-h;
+
+                        NextSettingsValueRow {
+                            label: root.yt-signed-in ? root.yt-account-name : "Akun YouTube Music";
+                            description: root.yt-account-email != "" ? root.yt-account-email : root.yt-account-status;
+                            value: root.yt-signed-in ? "Ganti Channel" : "Hubungkan";
+                            text-scale: root.text-scale;
+                            highlighted: root.highlighted-setting-id == "yt_account";
+                            clicked => {
+                                if (root.yt-signed-in) { root.switch-yt-channel(); } else { root.connect-yt-account(); }
+                            }
+                        }
+                        NextSettingsRow {
+                            label: "Aktifkan penyedia YouTube Music";
+                            text-scale: root.text-scale;
+                            highlighted: root.highlighted-setting-id == "yt_enabled";
+                            show-divider: false;
+                            NextToggle { checked <=> root.yt-enabled; toggled(v) => { root.toggle-yt-enabled(); } }
+                        }
+                    }
+
+                    NextSettingsGroup {
+                        title: "Discord Rich Presence";
+                        footer: root.discord-status-text;
+                        text-scale: root.text-scale;
+                        backdrop: root.backdrop; win-w: root.win-w; win-h: root.win-h;
+
+                        NextSettingsRow {
+                            label: "Tampilkan status mendengarkan";
+                            text-scale: root.text-scale;
+                            highlighted: root.highlighted-setting-id == "discord_rpc";
+                            NextToggle { checked <=> root.discord-rpc-enabled; toggled(v) => { root.toggle-discord-rpc(); } }
+                        }
+                        NextSettingsValueRow {
+                            label: "Tampilan status utama";
+                            value: root.discord-status-display == "track" ? "Judul Lagu" : (root.discord-status-display == "artist" ? "Artis" : "RustCord");
+                            text-scale: root.text-scale;
+                            clicked => { root.cycle-discord-status-display(); }
+                        }
+                        NextSettingsRow {
+                            label: "Tampilkan sampul album";
+                            text-scale: root.text-scale;
+                            NextToggle { checked <=> root.discord-show-cover; toggled(v) => { root.toggle-discord-show-cover(); } }
+                        }
+                        NextSettingsRow {
+                            label: "Sembunyikan saat dijeda";
+                            text-scale: root.text-scale;
+                            NextToggle { checked <=> root.discord-hide-when-paused; toggled(v) => { root.toggle-discord-hide-when-paused(); } }
+                        }
+                        NextSettingsActionRow {
+                            label: "Coba sambung ulang";
+                            text-scale: root.text-scale;
+                            show-divider: false;
+                            clicked => { root.reconnect-discord(); }
+                        }
+                    }
+
+                    NextSettingsGroup {
+                        title: "Scrobbling";
+                        text-scale: root.text-scale;
+                        backdrop: root.backdrop; win-w: root.win-w; win-h: root.win-h;
+                        NextSettingsValueRow { label: "Last.fm"; value: root.lastfm-connected ? "Terhubung" : "Belum terhubung"; text-scale: root.text-scale; }
+                        NextSettingsValueRow { label: "ListenBrainz"; value: root.listenbrainz-connected ? "Terhubung" : "Belum terhubung"; text-scale: root.text-scale; show-divider: false; }
+                    }
+
+                    NextSettingsCollapsibleAdvanced {
+                        title: "Lanjutan";
+                        expanded <=> root.adv-akun-open;
+                        text-scale: root.text-scale;
+                        backdrop: root.backdrop; win-w: root.win-w; win-h: root.win-h;
+                        NextSettingsValueRow {
+                            label: "Mode proksi YouTube Music";
+                            value: root.yt-proxy-mode;
+                            text-scale: root.text-scale;
+                            show-divider: false;
+                            clicked => { root.cycle-yt-proxy-mode(); }
+                        }
+                    }
+
+                    // Destructive action in its own inset card
+                    if root.yt-signed-in: NextSettingsGroup {
+                        text-scale: root.text-scale;
+                        backdrop: root.backdrop; win-w: root.win-w; win-h: root.win-h;
+                        NextSettingsActionRow {
+                            label: "Putuskan";
+                            destructive: true;
+                            centered: true;
+                            text-scale: root.text-scale;
+                            clicked => { root.disconnect-yt-account(); }
+                        }
+                    }
+                }
+
+                // 2. Pemutaran
+                if root.active-category == "pemutaran": VerticalLayout {
+                    spacing: 28px;
+                    NextSettingsGroup {
+                        title: "Antrean & Transisi";
+                        footer: "Autoplay mengambil lagu serupa secara otomatis setelah antrean manual selesai diputar.";
+                        text-scale: root.text-scale;
+                        backdrop: root.backdrop; win-w: root.win-w; win-h: root.win-h;
+                        NextSettingsRow { label: "Autoplay otomatis"; text-scale: root.text-scale; NextToggle { checked <=> root.autoplay-enabled; toggled(v) => { root.toggle-autoplay(); } } }
+                        NextSettingsValueRow { label: "Crossfade antar lagu"; value: root.crossfade-text; text-scale: root.text-scale; clicked => { root.cycle-crossfade(); } }
+                        NextSettingsRow { label: "Pemutaran tanpa jeda"; text-scale: root.text-scale; show-divider: false; NextToggle { checked <=> root.gapless-enabled; toggled(v) => { root.toggle-gapless(); } } }
+                    }
+                    NextSettingsGroup {
+                        title: "Sesi & Volume";
+                        text-scale: root.text-scale;
+                        backdrop: root.backdrop; win-w: root.win-w; win-h: root.win-h;
+                        NextSettingsValueRow { label: "Timer tidur"; value: root.sleep-timer-text; text-scale: root.text-scale; clicked => { root.cycle-sleep-timer(); } }
+                        NextSettingsRow { label: "Lanjutkan sesi terakhir"; text-scale: root.text-scale; NextToggle { checked <=> root.resume-last-session; } }
+                        NextSettingsRow { label: "Normalisasi volume"; text-scale: root.text-scale; show-divider: false; NextToggle { checked <=> root.normalize-volume; } }
+                    }
+                }
+
+                // 3. Audio
+                if root.active-category == "audio": VerticalLayout {
+                    spacing: 28px;
+                    NextSettingsGroup {
+                        title: "Perangkat Output";
+                        footer: "Mode WASAPI Exclusive melewati mixer Windows dan menonaktifkan seluruh DSP agar sinyal dikirim bit-perfect ke DAC.";
+                        text-scale: root.text-scale;
+                        backdrop: root.backdrop; win-w: root.win-w; win-h: root.win-h;
+                        NextSettingsValueRow {
+                            label: "Perangkat aktif";
+                            value: root.audio-device-name;
+                            text-scale: root.text-scale;
+                            highlighted: root.highlighted-setting-id == "audio_device";
+                            clicked => { root.refresh-audio-devices(); }
+                        }
+                        NextSettingsRow {
+                            label: "Mode WASAPI Exclusive";
+                            description: "Bit-perfect langsung ke perangkat";
+                            text-scale: root.text-scale;
+                            highlighted: root.highlighted-setting-id == "bit_perfect";
+                            NextToggle { checked <=> root.bit-perfect-exclusive; toggled(v) => { root.toggle-bit-perfect(); } }
+                        }
+                        NextSettingsValueRow {
+                            label: "Status jalur audio";
+                            description: root.audio-path-status;
+                            value: "Underrun: " + root.audio-underrun-count;
+                            show-chevron: false;
+                            clickable: false;
+                            text-scale: root.text-scale;
+                            show-divider: root.audio-quality-verdict != "" || root.audio-device-warning != "";
+                        }
+                        if root.audio-quality-verdict != "": NextSettingsValueRow {
+                            label: "Penilaian kualitas";
+                            value: root.audio-quality-verdict;
+                            show-chevron: false;
+                            clickable: false;
+                            text-scale: root.text-scale;
+                            show-divider: root.audio-device-warning != "";
+                        }
+                        if root.audio-device-warning != "": NextSettingsValueRow {
+                            label: "Peringatan perangkat (HDMI / 16-bit)";
+                            description: root.audio-device-warning;
+                            value: "Pengaturan Suara Windows";
+                            text-scale: root.text-scale;
+                            show-divider: false;
+                            clicked => { root.open-windows-sound-settings(); }
+                        }
+                    }
+
+                    NextSettingsGroup {
+                        title: "Penyangga";
+                        footer: "Buffer lebih besar mengurangi risiko audio patah-patah saat beban CPU tinggi, dengan sedikit tambahan latensi.";
+                        text-scale: root.text-scale;
+                        backdrop: root.backdrop; win-w: root.win-w; win-h: root.win-h;
+                        NextSettingsSliderRow {
+                            label: "Ukuran buffer audio";
+                            value-text: root.audio-buffer-text;
+                            value: root.audio-buffer-norm;
+                            text-scale: root.text-scale;
+                            highlighted: root.highlighted-setting-id == "audio_buffer";
+                            show-divider: false;
+                            changed-value(v) => { root.cycle-audio-buffer(); }
+                        }
+                    }
+
+                    NextSettingsCollapsibleAdvanced {
+                        title: "Lanjutan";
+                        expanded <=> root.adv-audio-open;
+                        text-scale: root.text-scale;
+                        backdrop: root.backdrop; win-w: root.win-w; win-h: root.win-h;
+                        NextSettingsValueRow { label: "Kualitas resampler"; value: root.audio-resampler-text; text-scale: root.text-scale; clicked => { root.cycle-audio-resampler(); } }
+                        NextSettingsValueRow { label: "Prioritas thread audio"; value: root.audio-priority; text-scale: root.text-scale; show-divider: false; clicked => { root.cycle-audio-priority(); } }
+                    }
+                }
+
+                // 4. Efek & EQ
+                if root.active-category == "efek": VerticalLayout {
+                    spacing: 28px;
+                    NextSettingsGroup {
+                        title: "Enhanced Audio";
+                        footer: root.bit-perfect-exclusive ? "Efek DSP dinonaktifkan otomatis saat mode Bit-perfect aktif." : "Menggabungkan Bass Enhancer, Clarity Exciter, dan limiter adaptif dengan level-matching otomatis.";
+                        text-scale: root.text-scale;
+                        backdrop: root.backdrop; win-w: root.win-w; win-h: root.win-h;
+                        NextSettingsRow { label: "Aktifkan Enhanced Audio"; text-scale: root.text-scale; NextToggle { checked <=> root.enhanced-enabled; enabled: !root.bit-perfect-exclusive; toggled(v) => { root.toggle-enhanced(); } } }
+                        NextSettingsValueRow { label: "Gaya suara"; value: root.enhanced-style; text-scale: root.text-scale; clickable: !root.bit-perfect-exclusive; clicked => { root.cycle-enhanced-style(); } }
+                        NextSettingsSliderRow {
+                            label: "Intensitas efek";
+                            value-text: Math.round(root.enhanced-intensity * 100) + "%";
+                            value <=> root.enhanced-intensity;
+                            enabled: !root.bit-perfect-exclusive;
+                            text-scale: root.text-scale;
+                            show-divider: false;
+                            changed-value(v) => { root.set-enhanced-intensity(v); }
+                        }
+                    }
+                    EqEditorPanel {
+                        backdrop: root.backdrop;
+                        win-w: root.win-w;
+                        win-h: root.win-h;
+                        disabled: root.bit-perfect-exclusive;
+                        text-scale: root.text-scale;
+                        eq-enabled <=> root.eq-enabled;
+                        active-preset: root.eq-preset;
+                        active-device-name: root.audio-device-name;
+                        auto-preset-per-device <=> root.eq-auto-preset-per-device;
+                        ab-bypass <=> root.eq-ab-bypass;
+                        level-vs-orig-text: root.eq-level-vs-orig-text;
+                        auto-headroom <=> root.eq-auto-headroom;
+                        headroom-text: root.eq-headroom-text;
+                        filters <=> root.eq-filters;
+                        selected-filter-id <=> root.eq-selected-filter-id;
+                        combined-curve-svg: root.eq-combined-curve-svg;
+                        geq-31-mode <=> root.eq-geq-31-mode;
+                        geq-bands <=> root.eq-geq-bands;
+                        conv-enabled <=> root.eq-conv-enabled;
+                        conv-file-name: root.eq-conv-file-name;
+                        conv-channel-mode <=> root.eq-conv-channel-mode;
+                        conv-normalize <=> root.eq-conv-normalize;
+                        conv-norm-level-text: root.eq-conv-norm-level-text;
+                        raw-apo-text <=> root.eq-raw-apo-text;
+                        raw-apo-validation: root.eq-raw-apo-validation;
+                        raw-apo-has-error: root.eq-raw-apo-has-error;
+                        autoeq-query <=> root.eq-autoeq-query;
+                        autoeq-results: root.eq-autoeq-results;
+                        toggle-eq => { root.toggle-eq-enabled(); }
+                        toggle-ab => { root.eq-toggle-ab(); }
+                        toggle-auto-headroom => { root.eq-toggle-auto-headroom(); }
+                        toggle-auto-preset-per-device => { root.eq-toggle-auto-preset-per-device(); }
+                        preset-action(act) => { root.eq-preset-action(act); }
+                        drag-filter(id, x, y) => { root.eq-drag-filter(id, x, y); }
+                        finish-filter-drag => { root.eq-finish-filter-drag(); }
+                        wheel-filter-q(id, d) => { root.eq-wheel-filter-q(id, d); }
+                        toggle-filter-enabled(id) => { root.eq-toggle-filter-enabled(id); }
+                        add-filter => { root.eq-add-filter(); }
+                        duplicate-filter(id) => { root.eq-duplicate-filter(id); }
+                        delete-filter(id) => { root.eq-delete-filter(id); }
+                        sort-filters => { root.eq-sort-filters(); }
+                        toggle-geq-mode => { root.eq-toggle-geq-mode(); }
+                        set-geq-band(idx, g) => { root.eq-set-geq-band(idx, g); }
+                        toggle-conv-enabled => { root.eq-toggle-conv-enabled(); }
+                        pick-ir-file => { root.eq-pick-ir-file(); }
+                        cycle-conv-channel-mode => { root.eq-cycle-conv-channel-mode(); }
+                        toggle-conv-normalize => { root.eq-toggle-conv-normalize(); }
+                        apply-raw-apo => { root.eq-apply-raw-apo(); }
+                        export-rew => { root.eq-export-rew(); }
+                        search-autoeq(q) => { root.eq-search-autoeq(q); }
+                        apply-autoeq(idx) => { root.eq-apply-autoeq(idx); }
+                    }
+                }
+
+                // 5. Lirik
+                if root.active-category == "lirik": VerticalLayout {
+                    spacing: 28px;
+                    NextSettingsGroup {
+                        title: "Sumber Lirik";
+                        text-scale: root.text-scale;
+                        backdrop: root.backdrop; win-w: root.win-w; win-h: root.win-h;
+                        NextSettingsRow { label: "LRCLIB (Tersinkron)"; text-scale: root.text-scale; NextToggle { checked <=> root.lyrics-lrclib-enabled; toggled(v) => { root.toggle-lyrics-source("lrclib"); } } }
+                        NextSettingsRow { label: "YouTube Music"; text-scale: root.text-scale; NextToggle { checked <=> root.lyrics-yt-enabled; toggled(v) => { root.toggle-lyrics-source("yt"); } } }
+                        NextSettingsRow { label: "Lyrics.ovh"; text-scale: root.text-scale; NextToggle { checked <=> root.lyrics-ovh-enabled; toggled(v) => { root.toggle-lyrics-source("ovh"); } } }
+                        NextSettingsRow { label: "File .lrc Lokal"; text-scale: root.text-scale; show-divider: false; NextToggle { checked <=> root.lyrics-local-enabled; toggled(v) => { root.toggle-lyrics-source("local"); } } }
+                    }
+                    NextSettingsGroup {
+                        title: "Tampilan & Cache";
+                        text-scale: root.text-scale;
+                        backdrop: root.backdrop; win-w: root.win-w; win-h: root.win-h;
+                        NextSettingsRow { label: "Utamakan lirik tersinkron"; text-scale: root.text-scale; NextToggle { checked <=> root.lyrics-prefer-synced; toggled(v) => { root.toggle-lyrics-prefer-synced(); } } }
+                        NextSettingsRow { label: "Terjemahkan lirik"; text-scale: root.text-scale; NextToggle { checked <=> root.lyrics-translate-enabled; toggled(v) => { root.toggle-lyrics-translate(); } } }
+                        NextSettingsValueRow { label: "Bahasa terjemahan"; value: root.lyrics-translate-lang-label; text-scale: root.text-scale; clicked => { root.cycle-lyrics-translate-lang(); } }
+                        NextSettingsRow { label: "Mode dwibahasa (asli + terjemahan)"; text-scale: root.text-scale; NextToggle { checked <=> root.lyrics-translate-bilingual; toggled(v) => { root.toggle-lyrics-translate-bilingual(); } } }
+                        NextSettingsSliderRow {
+                            label: "Ukuran font lirik";
+                            value-text: Math.round(root.lyrics-font-size) + " px";
+                            value: clamp((root.lyrics-font-size - 14.0) / 18.0, 0.0, 1.0);
+                            text-scale: root.text-scale;
+                            changed-value(v) => { root.set-lyrics-font-size(14.0 + v * 18.0); }
+                        }
+                        NextSettingsActionRow { label: "Hapus cache lirik"; destructive: true; text-scale: root.text-scale; show-divider: false; clicked => { root.clear-lyrics-cache(); } }
+                    }
+                }
+
+                // 6. Unduhan
+                if root.active-category == "unduhan": VerticalLayout {
+                    spacing: 28px;
+                    NextSettingsGroup {
+                        title: "Penyimpanan Offline";
+                        text-scale: root.text-scale;
+                        backdrop: root.backdrop; win-w: root.win-w; win-h: root.win-h;
+                        NextSettingsValueRow { label: "Folder unduhan"; value: root.download-dir; text-scale: root.text-scale; clicked => { root.choose-download-dir(); } }
+                        NextSettingsRow { label: "Putar berkas offline lebih dulu"; text-scale: root.text-scale; show-divider: false; NextToggle { checked <=> root.prefer-offline-playback; } }
+                    }
+                }
+
+                // 7. Addon
+                if root.active-category == "addon": VerticalLayout {
+                    spacing: 28px;
+                    NextSettingsGroup {
+                        title: "Tambah Addon";
+                        footer: "Masukkan URL manifest JSON addon pihak ketiga (mis. https://example.com/manifest.json).";
+                        text-scale: root.text-scale;
+                        backdrop: root.backdrop; win-w: root.win-w; win-h: root.win-h;
+                        VerticalLayout {
+                            padding-left: NextTokens.s16;
+                            padding-right: NextTokens.s16;
+                            padding-top: NextTokens.s12;
+                            padding-bottom: NextTokens.s12;
+                            spacing: NextTokens.s8;
+                            HorizontalLayout {
+                                spacing: NextTokens.s8;
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    height: 36px;
+                                    border-radius: NextTokens.radius-control;
+                                    background: rgba(255, 255, 255, 0.06);
+                                    border-width: 1px;
+                                    border-color: addon-url-input-box.has-focus ? NextTokens.border-focus : rgba(255, 255, 255, 0.14);
+                                    HorizontalLayout {
+                                        padding-left: NextTokens.s12;
+                                        padding-right: NextTokens.s12;
+                                        addon-url-input-box := TextInput {
+                                            text <=> root.addon-url-input;
+                                            font-size: 12px * root.text-scale;
+                                            color: NextTokens.text-primary;
+                                            vertical-alignment: center;
+                                            horizontal-stretch: 1;
+                                            accepted => {
+                                                if (!root.addon-busy && root.addon-url-input != "") {
+                                                    root.add-addon(root.addon-url-input);
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if root.addon-url-input == "": Text {
+                                        x: NextTokens.s12;
+                                        text: "https://.../manifest.json";
+                                        font-size: 12px * root.text-scale;
+                                        color: NextTokens.text-muted;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                NextButton {
+                                    label: root.addon-busy ? "Memuat..." : "Tambah Addon";
+                                    primary: true;
+                                    enabled: !root.addon-busy && root.addon-url-input != "";
+                                    clicked => { root.add-addon(root.addon-url-input); }
+                                }
+                            }
+                            if root.addon-status-message != "": Text {
+                                text: root.addon-status-message;
+                                font-size: 11px * root.text-scale;
+                                color: NextTokens.text-secondary;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    NextSettingsGroup {
+                        title: "Addon Terpasang (" + root.addons.length + ")";
+                        text-scale: root.text-scale;
+                        backdrop: root.backdrop; win-w: root.win-w; win-h: root.win-h;
+                        if root.addons.length == 0: Rectangle {
+                            height: 54px;
+                            Text {
+                                x: NextTokens.s16;
+                                width: max(0px, parent.width - NextTokens.s32);
+                                height: 100%;
+                                text: "Belum ada addon terpasang.";
+                                font-size: 12.5px * root.text-scale;
+                                color: NextTokens.text-secondary;
+                                vertical-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
+                        for ad[aidx] in root.addons: Rectangle {
+                            min-height: 60px;
+                            HorizontalLayout {
+                                padding-left: NextTokens.s16;
+                                padding-right: NextTokens.s16;
+                                padding-top: 10px;
+                                padding-bottom: 10px;
+                                spacing: NextTokens.s12;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 2px;
+                                    Text {
+                                        text: ad.name + (ad.version != "" ? (" · v" + ad.version) : "");
+                                        font-size: 13.5px * root.text-scale;
+                                        font-weight: 600;
+                                        color: NextTokens.text-primary;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: (ad.health-status != "" ? ad.health-status : (ad.enabled ? "Aktif" : "Nonaktif"))
+                                            + (ad.quality-label != "" ? (" · " + ad.quality-label) : "")
+                                            + (ad.description != "" ? (" — " + ad.description) : "");
+                                        font-size: 11.5px * root.text-scale;
+                                        color: NextTokens.text-secondary;
+                                        overflow: elide;
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    HorizontalLayout {
+                                        spacing: NextTokens.s8;
+                                        NextButton {
+                                            label: "Uji";
+                                            enabled: !root.addon-busy;
+                                            clicked => { root.test-addon(aidx); }
+                                        }
+                                        NextButton {
+                                            label: "Hapus";
+                                            enabled: !root.addon-busy;
+                                            clicked => { root.remove-addon(aidx); }
+                                        }
+                                        NextToggle {
+                                            checked: ad.enabled;
+                                            toggled(v) => { root.toggle-addon-enabled(aidx); }
+                                        }
+                                    }
+                                }
+                            }
+                            if aidx < root.addons.length - 1: Rectangle {
+                                x: NextTokens.s16;
+                                y: parent.height - 1px;
+                                width: max(0px, parent.width - NextTokens.s32);
+                                height: 1px;
+                                background: rgba(255, 255, 255, 0.06);
+                            }
+                        }
+                    }
+
+                    NextSettingsGroup {
+                        title: "Ekstensi & Proksi";
+                        text-scale: root.text-scale;
+                        backdrop: root.backdrop; win-w: root.win-w; win-h: root.win-h;
+                        NextSettingsValueRow { label: "Segarkan status addon"; value: root.addons-summary; text-scale: root.text-scale; clicked => { root.open-addons-manager(); } }
+                        NextSettingsRow { label: "Proksi global"; description: root.global-proxy-summary; text-scale: root.text-scale; show-divider: false; NextToggle { checked <=> root.global-proxy-enabled; toggled(v) => { root.toggle-global-proxy(); } } }
+                    }
+                }
+
+                // 8. Tampilan
+                if root.active-category == "tampilan": VerticalLayout {
+                    spacing: 28px;
+                    NextSettingsGroup {
+                        title: "Kaca & warna";
+                        footer: "Efek latar jendela bersifat eksperimental dan hanya tersedia di Windows. Kurangi transparansi mengganti permukaan kaca menjadi solid.";
+                        text-scale: root.text-scale;
+                        backdrop: root.backdrop; win-w: root.win-w; win-h: root.win-h;
+                        NextSettingsValueRow {
+                            label: "Efek latar jendela";
+                            value: root.vibrancy-mode == "off" ? "Mati" : root.vibrancy-mode;
+                            text-scale: root.text-scale;
+                            highlighted: root.highlighted-setting-id == "vibrancy";
+                            clicked => { root.cycle-vibrancy-mode(); }
+                        }
+                        NextSettingsRow {
+                            label: "Kurangi transparansi";
+                            text-scale: root.text-scale;
+                            NextToggle { checked <=> root.reduce-transparency; toggled(v) => { root.toggle-reduce-transparency(); } }
+                        }
+                        NextSettingsRow {
+                            label: "Kurangi animasi";
+                            text-scale: root.text-scale;
+                            NextToggle { checked <=> root.reduce-motion; toggled(v) => { root.toggle-reduce-motion(); } }
+                        }
+                        NextSettingsRow {
+                            label: "Warna aksen dari sampul lagu";
+                            text-scale: root.text-scale;
+                            NextToggle { checked <=> root.cover-accent-enabled; toggled(v) => { root.toggle-cover-accent(); } }
+                        }
+                        NextSettingsValueRow {
+                            label: "Ukuran teks";
+                            value: root.text-scale-label;
+                            text-scale: root.text-scale;
+                            clicked => { root.cycle-text-scale(); }
+                        }
+                        NextSettingsValueRow {
+                            label: NextI18n.app-language-label;
+                            value: NextI18n.lang-display;
+                            text-scale: root.text-scale;
+                            show-divider: false;
+                            clicked => { root.cycle-app-language(); }
+                        }
+                    }
+                }
+
+                // 9. Desktop
+                if root.active-category == "desktop": VerticalLayout {
+                    spacing: 28px;
+                    NextSettingsGroup {
+                        title: "Jendela & System Tray";
+                        text-scale: root.text-scale;
+                        backdrop: root.backdrop; win-w: root.win-w; win-h: root.win-h;
+                        NextSettingsRow { label: "Tampilkan ikon tray"; text-scale: root.text-scale; NextToggle { checked <=> root.tray-enabled; } }
+                        NextSettingsRow { label: "Mulai tersembunyi"; text-scale: root.text-scale; NextToggle { checked <=> root.start-in-background; } }
+                        NextSettingsValueRow { label: "Aksi tombol tutup"; value: root.close-action-label; text-scale: root.text-scale; clicked => { root.cycle-close-action(); } }
+                        NextSettingsRow { label: "Tutup utama saat Mini dibuka"; text-scale: root.text-scale; NextToggle { checked <=> root.close-main-on-mini; } }
+                        NextSettingsActionRow { label: "Buka Jendela Mini"; text-scale: root.text-scale; show-divider: false; clicked => { root.open-mini-player(); } }
+                    }
+                }
+
+                // 10. Kinerja
+                if root.active-category == "kinerja": VerticalLayout {
+                    spacing: 28px;
+                    NextSettingsGroup {
+                        title: "Sumber Daya";
+                        footer: "Perubahan renderer grafis mulai berlaku setelah aplikasi dimulai ulang.";
+                        text-scale: root.text-scale;
+                        backdrop: root.backdrop; win-w: root.win-w; win-h: root.win-h;
+                        NextSettingsRow { label: "Mode ringan (hemat daya)"; text-scale: root.text-scale; NextToggle { checked <=> root.power-saver-mode; toggled(v) => { root.toggle-power-saver(); } } }
+                        NextSettingsValueRow { label: "Renderer grafis"; value: root.renderer-backend; text-scale: root.text-scale; clicked => { root.cycle-renderer-backend(); } }
+                        NextSettingsRow { label: "GPU hemat daya"; text-scale: root.text-scale; show-divider: false; NextToggle { checked <=> root.low-power-gpu; } }
+                    }
+                    NextSettingsCollapsibleAdvanced {
+                        title: "Lanjutan";
+                        expanded <=> root.adv-kinerja-open;
+                        text-scale: root.text-scale;
+                        backdrop: root.backdrop; win-w: root.win-w; win-h: root.win-h;
+                        NextSettingsValueRow { label: "Diagnostik memori"; value: root.memory-diagnostics-text; show-chevron: false; clickable: false; text-scale: root.text-scale; }
+                        NextSettingsActionRow { label: "Bebaskan RAM sekarang"; text-scale: root.text-scale; show-divider: false; clicked => { root.trim-memory-now(); } }
+                    }
+                }
+
+                // 11. Pembaruan
+                if root.active-category == "pembaruan": VerticalLayout {
+                    spacing: 28px;
+                    NextSettingsGroup {
+                        title: "Versi & Rilis";
+                        footer: root.update-status-text;
+                        text-scale: root.text-scale;
+                        backdrop: root.backdrop; win-w: root.win-w; win-h: root.win-h;
+                        NextSettingsValueRow { label: "Versi terpasang"; value: root.app-version; show-chevron: false; clickable: false; text-scale: root.text-scale; }
+                        NextSettingsRow { label: "Periksa pembaruan otomatis"; text-scale: root.text-scale; NextToggle { checked <=> root.update-auto-check; } }
+                        NextSettingsRow { label: "Terima rilis beta"; text-scale: root.text-scale; NextToggle { checked <=> root.update-accept-beta; } }
+                        NextSettingsActionRow { label: "Periksa pembaruan sekarang"; text-scale: root.text-scale; show-divider: false; clicked => { root.check-for-updates(); } }
+                    }
+                }
+
+                // 12. Lanjutan & Tentang
+                if root.active-category == "tentang": VerticalLayout {
+                    spacing: 28px;
+                    NextSettingsGroup {
+                        title: "Konfigurasi & Log";
+                        footer: "Berkas pengaturan: " + root.config-path;
+                        text-scale: root.text-scale;
+                        backdrop: root.backdrop; win-w: root.win-w; win-h: root.win-h;
+                        NextSettingsActionRow { label: "Salin lokasi berkas pengaturan"; text-scale: root.text-scale; show-divider: true; clicked => { root.copy-settings-path(); } }
+                        NextSettingsActionRow { label: "Buka folder log diagnostik"; text-scale: root.text-scale; show-divider: true; clicked => { root.open-log-folder(); } }
+                        NextSettingsActionRow { label: "Ekspor pengaturan"; text-scale: root.text-scale; show-divider: true; clicked => { root.export-settings(); } }
+                        NextSettingsActionRow { label: "Impor pengaturan"; text-scale: root.text-scale; show-divider: false; clicked => { root.import-settings(); } }
+                    }
+                    NextSettingsGroup {
+                        title: "Tentang RustCord";
+                        footer: "Terinspirasi oleh ekosistem BitChord · Lirik tersinkron oleh LRCLIB.";
+                        text-scale: root.text-scale;
+                        backdrop: root.backdrop; win-w: root.win-w; win-h: root.win-h;
+                        NextSettingsValueRow { label: "Lisensi"; value: "GPL-3.0"; show-chevron: false; clickable: false; text-scale: root.text-scale; show-divider: false; }
+                    }
+                }
+            }
+        }
+        }
+    }
+}

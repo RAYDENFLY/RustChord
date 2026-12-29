@@ -1,0 +1,365 @@
+import { NextTokens } from "../tokens.slint";
+import { NextIcon, NextIconPaths } from "../icons.slint";
+import { NextTrackItem, NextAlbumItem, NextTabItem, NextLyricLine } from "../models.slint";
+import { NextMockData } from "../mock_data.slint";
+import { NextGlassPanel } from "../components/GlassPanel.slint";
+import { NextButton, NextIconButton, NextToggle, NextSegmentedTabBar, NextSeekBar, NextVolumeSlider } from "../components/Controls.slint";
+import { NextEmptyState, NextSkeleton, NextListHeader } from "../components/Feedback.slint";
+import { NextSongRow, NextShelf } from "../components/Media.slint";
+import { NextToast, NextBanner, NextDialog } from "../components/Overlays.slint";
+import { NextLyricsViewport } from "../components/LyricsViewport.slint";
+
+export component ComponentDemoPage inherits Window {
+    title: "RustCord UI Next - Demo Komponen (Tahap 1)";
+    preferred-width: 1280px;
+    preferred-height: 820px;
+    min-width: 960px;
+    min-height: 600px;
+    background: NextTokens.bg-base;
+
+    property <bool> toggle-val: true;
+    property <bool> dialog-open: false;
+    property <bool> toast-open: false;
+    property <string> toast-msg: "Perubahan disimpan";
+    property <int> active-tab: 0;
+    property <float> seek-val: 0.38;
+    property <float> vol-val: 0.72;
+    property <bool> muted-val: false;
+    property <int> lyric-idx: 2;
+    property <int> mesh-variant: 0; // 0=Burgundy, 1=Merah, 2=Biru, 3=Kuning, 4=Putih
+    property <image> active-mesh: mesh-variant == 1 ? NextMockData.mesh-red
+        : (mesh-variant == 2 ? NextMockData.mesh-blue
+        : (mesh-variant == 3 ? NextMockData.mesh-yellow
+        : (mesh-variant == 4 ? NextMockData.mesh-white : NextMockData.mesh-burgundy)));
+
+    // Real Rust-rendered 320x180 opaque mesh backdrop for slint-viewer preview
+    Image {
+        width: 100%;
+        height: 100%;
+        source: root.active-mesh;
+        image-fit: fill;
+    }
+
+    Flickable {
+        width: 100%;
+        height: 100%;
+        content-width: root.width;
+        content-height: main-col.preferred-height + NextTokens.s48;
+
+        main-col := VerticalLayout {
+            x: 0px;
+            y: 0px;
+            width: root.width;
+            padding: NextTokens.s32;
+            spacing: NextTokens.s32;
+
+            // Sticky-style ListHeader + Accessibility toggles
+            HorizontalLayout {
+                alignment: space-between;
+                spacing: NextTokens.s16;
+
+                NextListHeader {
+                    horizontal-stretch: 1;
+                    title: "Demo Komponen Liquid Glass";
+                    subtitle: "Pratinjau komponen standar, crop kaca, dan seluruh state";
+                }
+
+                HorizontalLayout {
+                    spacing: NextTokens.s12;
+                    alignment: end;
+                    VerticalLayout {
+                        alignment: center;
+                        HorizontalLayout {
+                            spacing: NextTokens.s8;
+                            Text { text: "Kurangi transparansi"; font-size: 12px; color: NextTokens.text-secondary; vertical-alignment: center; }
+                            NextToggle { checked <=> NextTokens.reduce-transparency; }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        HorizontalLayout {
+                            spacing: NextTokens.s8;
+                            Text { text: "Kurangi animasi"; font-size: 12px; color: NextTokens.text-secondary; vertical-alignment: center; }
+                            NextToggle { checked <=> NextTokens.reduce-motion; }
+                        }
+                    }
+                }
+            }
+
+            // 0. Backdrop Variant Selector (live GlassPanel source-clip preview)
+            HorizontalLayout {
+                spacing: NextTokens.s8;
+                Text {
+                    text: "Varian Backdrop:";
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: NextTokens.text-secondary;
+                    vertical-alignment: center;
+                }
+                for v[vidx] in ["Burgundy", "Merah", "Biru", "Kuning", "Putih"]: NextButton {
+                    label: v;
+                    primary: root.mesh-variant == vidx;
+                    btn-height: 30px;
+                    clicked => {
+                        root.mesh-variant = vidx;
+                        NextTokens.accent = vidx == 1 ? #E04848
+                            : (vidx == 2 ? #3A8BFF
+                            : (vidx == 3 ? #D49A2A
+                            : (vidx == 4 ? #B8B2BE : #D13B4E)));
+                    }
+                }
+            }
+
+            // 1. Controls + GlassPanel Showcase (2 columns)
+            HorizontalLayout {
+                height: 232px;
+                spacing: NextTokens.s24;
+
+                NextGlassPanel {
+                    horizontal-stretch: 3;
+                    corner-radius: NextTokens.radius-panel;
+                    elevation: "large";
+                    backdrop: root.active-mesh;
+                    win-w: root.width;
+                    win-h: root.height;
+
+                    VerticalLayout {
+                        x: 0px;
+                        y: 0px;
+                        width: 100%;
+                        padding: NextTokens.s24;
+                        spacing: NextTokens.s16;
+
+                        Text {
+                            text: "Kontrol & Tab";
+                            font-size: NextTokens.font-section;
+                            font-weight: 700;
+                            color: NextTokens.text-primary;
+                        }
+
+                        NextSegmentedTabBar {
+                            tabs: NextMockData.demo-tabs;
+                            active-index <=> root.active-tab;
+                        }
+
+                        HorizontalLayout {
+                            spacing: NextTokens.s12;
+                            NextButton {
+                                label: "Putar Semua";
+                                primary: true;
+                                clicked => {
+                                    root.toast-msg = "Memutar daftar contoh";
+                                    root.toast-open = true;
+                                }
+                            }
+                            NextButton {
+                                label: "Buka Dialog";
+                                clicked => { root.dialog-open = true; }
+                            }
+                            NextButton {
+                                label: "Nonaktif";
+                                enabled: false;
+                            }
+                            NextIconButton {
+                                icon-path: NextIconPaths.shuffle;
+                                active: true;
+                            }
+                            NextIconButton {
+                                icon-path: NextIconPaths.repeat;
+                                enabled: false;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                NextToggle { checked <=> root.toggle-val; }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: NextTokens.s16;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                NextSeekBar { value <=> root.seek-val; }
+                            }
+                            NextVolumeSlider {
+                                volume <=> root.vol-val;
+                                muted <=> root.muted-val;
+                                slider-width: 110px;
+                            }
+                        }
+                    }
+                }
+
+                // LyricsViewport preview inside medium GlassPanel
+                NextGlassPanel {
+                    horizontal-stretch: 2;
+                    corner-radius: NextTokens.radius-card;
+                    elevation: "medium";
+                    backdrop: root.active-mesh;
+                    win-w: root.width;
+                    win-h: root.height;
+
+                    VerticalLayout {
+                        x: 0px;
+                        y: 0px;
+                        width: 100%;
+                        height: 100%;
+                        padding: NextTokens.s16;
+                        spacing: NextTokens.s8;
+
+                        Text {
+                            text: "Viewport Lirik";
+                            font-size: NextTokens.font-section;
+                            font-weight: 700;
+                            color: NextTokens.text-primary;
+                        }
+
+                        NextLyricsViewport {
+                            vertical-stretch: 1;
+                            min-height: 180px;
+                            lines: NextMockData.demo-lyrics;
+                            active-index: root.lyric-idx;
+                            seek-line(s) => {
+                                root.toast-msg = "Seek lirik ke " + Math.round(s) + " dtk";
+                                root.toast-open = true;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. SongRow list (including 80+ char long title test)
+            VerticalLayout {
+                spacing: NextTokens.s8;
+                Text {
+                    text: "Daftar Lagu (Normal, Aktif & Judul 80+ Karakter)";
+                    font-size: NextTokens.font-section;
+                    font-weight: 700;
+                    color: NextTokens.text-primary;
+                }
+                for tr[idx] in NextMockData.demo-tracks: NextSongRow {
+                    item: tr;
+                    row-index: idx;
+                    play-clicked => {
+                        root.toast-msg = "Putar: " + tr.title;
+                        root.toast-open = true;
+                    }
+                    like-clicked => {
+                        root.toast-msg = "Favorit diubah";
+                        root.toast-open = true;
+                    }
+                    more-clicked => {
+                        root.toast-msg = "Menu opsi lagu";
+                        root.toast-open = true;
+                    }
+                }
+            }
+
+            // 3. Horizontal Shelf
+            NextShelf {
+                title: "Album & Pilihan";
+                items: NextMockData.demo-albums;
+                item-clicked(it) => {
+                    root.toast-msg = "Buka: " + it.title;
+                    root.toast-open = true;
+                }
+            }
+
+            // 4. Feedback States: Loading (Skeleton), Empty, Error (Banner)
+            VerticalLayout {
+                spacing: NextTokens.s12;
+                Text {
+                    text: "State Umpan Balik (Memuat, Kosong, Error)";
+                    font-size: NextTokens.font-section;
+                    font-weight: 700;
+                    color: NextTokens.text-primary;
+                }
+
+                NextBanner {
+                    is-error: true;
+                    message: "Sesi YouTube Music berakhir. Hubungkan ulang akun untuk melanjutkan sinkronisasi.";
+                    action-label: "Hubungkan ulang";
+                    action-clicked => {
+                        root.toast-msg = "Membuka login Google";
+                        root.toast-open = true;
+                    }
+                }
+
+                HorizontalLayout {
+                    height: 204px;
+                    spacing: NextTokens.s24;
+
+                    // Loading Skeleton state
+                    NextGlassPanel {
+                        horizontal-stretch: 1;
+                        corner-radius: NextTokens.radius-card;
+                        backdrop: root.active-mesh;
+                        win-w: root.width;
+                        win-h: root.height;
+                        VerticalLayout {
+                            x: 0px; y: 0px; width: 100%;
+                            padding: NextTokens.s16;
+                            spacing: NextTokens.s12;
+                            Text { text: "State Memuat"; font-size: 14px; font-weight: 600; color: NextTokens.text-secondary; }
+                            for i in [0, 1, 2]: HorizontalLayout {
+                                spacing: NextTokens.s12;
+                                NextSkeleton { width: 40px; height: 40px; corner-radius: 8px; }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 6px;
+                                    NextSkeleton { width: 70%; height: 12px; }
+                                    NextSkeleton { width: 45%; height: 10px; }
+                                }
+                            }
+                        }
+                    }
+
+                    // Empty State
+                    NextGlassPanel {
+                        horizontal-stretch: 1;
+                        corner-radius: NextTokens.radius-card;
+                        backdrop: root.active-mesh;
+                        win-w: root.width;
+                        win-h: root.height;
+                        NextEmptyState {
+                            icon-path: NextIconPaths.playlists;
+                            title: "Belum ada lagu di playlist ini";
+                            subtitle: "Cari lagu favoritmu lalu tambahkan ke sini.";
+                            action-label: "Jelajahi Musik";
+                            action-clicked => {
+                                root.toast-msg = "Menuju Jelajah";
+                                root.toast-open = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Top-layer Toast
+    NextToast {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - NextTokens.s24;
+        message: root.toast-msg;
+        open: root.toast-open;
+    }
+
+    // Top-layer Modal Dialog
+    NextDialog {
+        width: 100%;
+        height: 100%;
+        open: root.dialog-open;
+        title: "Konfirmasi Contoh";
+        message: "Ini adalah dialog modal pada layer teratas yang memblokir klik di belakangnya.";
+        confirm-label: "Lanjutkan";
+        cancel-label: "Batal";
+        confirmed => {
+            root.dialog-open = false;
+            root.toast-msg = "Dikonfirmasi";
+            root.toast-open = true;
+        }
+        cancelled => { root.dialog-open = false; }
+    }
+}

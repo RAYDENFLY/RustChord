@@ -1,6 +1,7 @@
 /target
 /dist
 /Output
+/upstream
 **/*.rs.bk
 *.pdb
 *.dpapi

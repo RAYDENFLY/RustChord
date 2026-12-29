@@ -1,6 +1,22 @@
 const MAX_LIMITER_CHANNELS: usize = 8;
 /// 5 ms at 192 kHz is 960 samples; 1024 gives zero-allocation lookahead headroom.
 const MAX_LOOKAHEAD_SAMPLES: usize = 1024;
+const TP_TAPS: usize = 8;
+
+const TP_4X_WEIGHTS: [[f64; TP_TAPS]; 3] = [
+    // phase = 0.25 (Hann-windowed sinc over [-4, 4])
+    [
+        -0.004490, 0.025216, -0.097207, 0.900185, 0.241483, -0.074432, 0.015984, -0.001739,
+    ],
+    // phase = 0.50
+    [
+        -0.004442, 0.032089, -0.135527, 0.607880, 0.607880, -0.135527, 0.032089, -0.004442,
+    ],
+    // phase = 0.75
+    [
+        -0.001739, 0.015984, -0.074432, 0.241483, 0.900185, -0.097207, 0.025216, -0.004490,
+    ],
+];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LimiterConfig {
@@ -24,7 +40,8 @@ impl Default for LimiterConfig {
     }
 }
 
-/// 5 ms lookahead peak limiter with program-dependent release preventing digital clipping without pumping.
+/// 5 ms lookahead 4x true-peak limiter with program-dependent release preventing digital and
+/// inter-sample clipping (`dBTP`) without pumping.
 pub struct PeakLimiter {
     envelope: f64,
     ceiling_lin: f64,
@@ -35,6 +52,8 @@ pub struct PeakLimiter {
     delay_buf: [[f64; MAX_LIMITER_CHANNELS]; MAX_LOOKAHEAD_SAMPLES],
     delay_write_idx: usize,
     lookahead_samples: usize,
+    tp_hist: [[f64; TP_TAPS]; MAX_LIMITER_CHANNELS],
+    tp_hist_idx: usize,
     enabled: bool,
 }
 
@@ -50,6 +69,8 @@ impl Default for PeakLimiter {
             delay_buf: [[0.0; MAX_LIMITER_CHANNELS]; MAX_LOOKAHEAD_SAMPLES],
             delay_write_idx: 0,
             lookahead_samples: 240,
+            tp_hist: [[0.0; TP_TAPS]; MAX_LIMITER_CHANNELS],
+            tp_hist_idx: 0,
             enabled: false,
         };
         s.update_config(&LimiterConfig::default(), 48_000);
@@ -79,6 +100,8 @@ impl PeakLimiter {
         self.last_gain_reduction_db = 0.0;
         self.delay_buf = [[0.0; MAX_LIMITER_CHANNELS]; MAX_LOOKAHEAD_SAMPLES];
         self.delay_write_idx = 0;
+        self.tp_hist = [[0.0; TP_TAPS]; MAX_LIMITER_CHANNELS];
+        self.tp_hist_idx = 0;
     }
 
     pub fn last_gain_reduction_db(&self) -> f32 {
@@ -100,6 +123,21 @@ impl PeakLimiter {
         }
 
         let ch = frame.len().min(MAX_LIMITER_CHANNELS);
+        let mut true_peak = frame_peak;
+        for c in 0..ch {
+            self.tp_hist[c][self.tp_hist_idx] = frame[c];
+            for weights in &TP_4X_WEIGHTS {
+                let mut acc = 0.0_f64;
+                for (k, &w) in weights.iter().enumerate() {
+                    let idx = (self.tp_hist_idx + 1 + k) % TP_TAPS;
+                    acc += self.tp_hist[c][idx] * w;
+                }
+                true_peak = true_peak.max(acc.abs());
+            }
+        }
+        self.tp_hist_idx = (self.tp_hist_idx + 1) % TP_TAPS;
+        let detector_peak = true_peak;
+
         let read_idx = (self.delay_write_idx + MAX_LOOKAHEAD_SAMPLES - self.lookahead_samples)
             % MAX_LOOKAHEAD_SAMPLES;
         let mut delayed = [0.0_f64; MAX_LIMITER_CHANNELS];
@@ -107,10 +145,11 @@ impl PeakLimiter {
         self.delay_buf[self.delay_write_idx][..ch].copy_from_slice(&frame[..ch]);
         self.delay_write_idx = (self.delay_write_idx + 1) % MAX_LOOKAHEAD_SAMPLES;
 
-        // Lookahead detector sees incoming peak 5ms early; program-dependent release avoids pumping
-        if frame_peak > self.envelope {
+        // Lookahead 4x true-peak detector sees incoming inter-sample peak 5ms early;
+        // program-dependent release avoids pumping.
+        if detector_peak > self.envelope {
             self.envelope =
-                self.attack_coeff * self.envelope + (1.0 - self.attack_coeff) * frame_peak;
+                self.attack_coeff * self.envelope + (1.0 - self.attack_coeff) * detector_peak;
         } else {
             let sustained = self.envelope > self.ceiling_lin * 1.05;
             let rel_coeff = if sustained {
@@ -118,7 +157,7 @@ impl PeakLimiter {
             } else {
                 self.release_fast_coeff
             };
-            self.envelope = rel_coeff * self.envelope + (1.0 - rel_coeff) * frame_peak;
+            self.envelope = rel_coeff * self.envelope + (1.0 - rel_coeff) * detector_peak;
         }
 
         let gain = if self.envelope > self.ceiling_lin && self.envelope > 1e-12 {

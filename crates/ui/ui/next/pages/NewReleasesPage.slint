@@ -1,0 +1,130 @@
+import { NextTokens } from "../tokens.slint";
+import { NextI18n } from "../i18n.slint";
+import { NextIconPaths } from "../icons.slint";
+import { NextTrackItem, NextAlbumItem } from "../models.slint";
+import { NextPageContainer } from "../components/PageContainer.slint";
+import { NextGlassPanel } from "../components/GlassPanel.slint";
+import { NextButton, NextIconButton } from "../components/Controls.slint";
+import { NextSongRow, NextShelf } from "../components/Media.slint";
+import { NextListHeader, NextEmptyState, NextSkeleton } from "../components/Feedback.slint";
+
+export component NextNewReleasesPage inherits Rectangle {
+    in property <[NextTrackItem]> tracks;
+    in property <[NextAlbumItem]> albums;
+    in property <bool> loading: false;
+    in property <image> backdrop;
+    in property <length> win-w: 1280px;
+    in property <length> win-h: 720px;
+
+    callback play-track(int);
+    callback play-song-key(string);
+    callback play-all();
+    callback toggle-like(string);
+    callback open-song-menu(NextTrackItem);
+    callback open-collection(NextAlbumItem);
+    callback artist-clicked(string, string);
+    callback refresh-clicked();
+
+    background: transparent;
+
+    NextPageContainer {
+        width: 100%;
+        height: 100%;
+
+        HorizontalLayout {
+            alignment: space-between;
+            spacing: NextTokens.s16;
+
+            NextListHeader {
+                horizontal-stretch: 1;
+                title: NextI18n.nav-new;
+                subtitle: "Rilis album dan lagu terbaru untukmu";
+            }
+
+            VerticalLayout {
+                alignment: center;
+                HorizontalLayout {
+                    spacing: NextTokens.s8;
+                    NextIconButton {
+                        icon-path: NextIconPaths.refresh;
+                        icon-sz: 18px;
+                        enabled: !root.loading;
+                        clicked => { root.refresh-clicked(); }
+                    }
+                    if root.tracks.length > 0: NextButton {
+                        label: "Putar Semua";
+                        primary: true;
+                        clicked => { root.play-all(); }
+                    }
+                }
+            }
+        }
+
+        if root.loading && root.tracks.length == 0 && root.albums.length == 0: VerticalLayout {
+            spacing: NextTokens.s12;
+            for i in [0, 1, 2, 3]: HorizontalLayout {
+                spacing: NextTokens.s12;
+                NextSkeleton { width: 40px; height: 40px; corner-radius: 8px; }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 6px;
+                    NextSkeleton { width: 52%; height: 12px; }
+                    NextSkeleton { width: 32%; height: 10px; }
+                }
+            }
+        }
+
+        if !root.loading && root.tracks.length == 0 && root.albums.length == 0: NextGlassPanel {
+            height: 220px;
+            corner-radius: NextTokens.radius-card;
+            backdrop: root.backdrop;
+            win-w: root.win-w;
+            win-h: root.win-h;
+
+            NextEmptyState {
+                icon-path: NextIconPaths.new-releases;
+                title: "Belum ada rilis terbaru";
+                subtitle: "Segarkan untuk mengambil rilis terbaru dari YouTube Music.";
+                action-label: "Muat ulang";
+                action-clicked => { root.refresh-clicked(); }
+            }
+        }
+
+        if root.albums.length > 0: NextShelf {
+            title: "Album & Rilis Pilihan";
+            items: root.albums;
+            card-width: 172px;
+            item-clicked(it) => {
+                if (it.kind == "artist") {
+                    root.artist-clicked(it.title, it.browse-id);
+                } else if (it.kind == "album" || it.kind == "playlist" || it.kind == "collection") {
+                    root.open-collection(it);
+                } else {
+                    root.play-song-key(it.browse-id);
+                }
+            }
+        }
+
+        if root.tracks.length > 0: VerticalLayout {
+            spacing: NextTokens.s12;
+            Text {
+                text: "Lagu Terbaru";
+                font-size: NextTokens.font-section;
+                font-weight: 700;
+                color: NextTokens.text-primary;
+            }
+            VerticalLayout {
+                spacing: 2px;
+                for tr[idx] in root.tracks: NextSongRow {
+                    item: tr;
+                    row-index: idx;
+                    play-clicked => { root.play-track(idx); }
+                    like-clicked => { root.toggle-like(tr.track-key); }
+                    more-clicked => { root.open-song-menu(tr); }
+                    artist-clicked(n, id) => { root.artist-clicked(n, id); }
+                }
+            }
+        }
+    }
+}

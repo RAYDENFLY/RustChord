@@ -1,0 +1,349 @@
+import { NextTokens } from "../tokens.slint";
+import { NextIcon, NextIconPaths } from "../icons.slint";
+import { NextTabItem } from "../models.slint";
+
+export component NextButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    in property <bool> enabled: true;
+    in property <length> btn-height: 36px;
+    callback clicked();
+
+    height: btn-height;
+    width: txt.preferred-width + NextTokens.s32;
+    border-radius: NextTokens.radius-control;
+    opacity: enabled ? 1.0 : 0.42;
+    background: !enabled
+        ? (primary ? NextTokens.accent : NextTokens.bg-hover)
+        : (ta.pressed
+            ? (primary ? NextTokens.accent : NextTokens.bg-pressed)
+            : (ta.has-hover
+                ? (primary ? NextTokens.accent-hover : NextTokens.bg-hover)
+                : (primary ? NextTokens.accent : rgba(255, 255, 255, 0.04))));
+    border-width: primary ? 0px : 1px;
+    border-color: fs.has-focus ? NextTokens.border-focus : NextTokens.border-subtle;
+    animate background { duration: NextTokens.dur-fast; easing: NextTokens.ease-out; }
+
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(ev) => {
+            if (ev.text == Key.Return || ev.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    txt := Text {
+        width: 100%;
+        height: 100%;
+        text: root.label;
+        font-size: 13px;
+        font-weight: 600;
+        color: NextTokens.text-primary;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component NextIconButton inherits Rectangle {
+    in property <string> icon-path;
+    in property <bool> active: false;
+    in property <bool> enabled: true;
+    in property <length> btn-size: 36px;
+    in property <length> icon-sz: 20px;
+    callback clicked();
+
+    width: max(36px, btn-size);
+    height: max(36px, btn-size);
+    border-radius: NextTokens.radius-control;
+    opacity: enabled ? 1.0 : 0.40;
+    background: active
+        ? NextTokens.accent-soft
+        : (enabled && ta.pressed ? NextTokens.bg-pressed : (enabled && ta.has-hover ? NextTokens.bg-hover : transparent));
+    border-width: fs.has-focus ? 1px : 0px;
+    border-color: NextTokens.border-focus;
+    animate background { duration: NextTokens.dur-fast; easing: NextTokens.ease-out; }
+
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(ev) => {
+            if (ev.text == Key.Return || ev.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    NextIcon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        icon-size: root.icon-sz;
+        path-data: root.icon-path;
+        icon-color: root.active ? NextTokens.accent : (ta.has-hover ? NextTokens.text-primary : NextTokens.text-secondary);
+    }
+}
+
+export component NextHeartButton inherits Rectangle {
+    in-out property <bool> liked: false;
+    in property <bool> enabled: true;
+    in property <length> btn-size: 36px;
+    callback clicked();
+
+    property <length> icon-sz: liked ? 19px : 17px;
+
+    width: max(36px, btn-size);
+    height: max(36px, btn-size);
+    border-radius: NextTokens.radius-control;
+    opacity: enabled ? 1.0 : 0.28;
+    background: enabled && ta.pressed
+        ? NextTokens.bg-pressed
+        : (enabled && ta.has-hover ? NextTokens.bg-hover : transparent);
+    border-width: fs.has-focus ? 1px : 0px;
+    border-color: NextTokens.border-focus;
+    animate background { duration: NextTokens.dur-fast; easing: NextTokens.ease-out; }
+    animate opacity { duration: NextTokens.dur-fast; easing: NextTokens.ease-out; }
+
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(ev) => {
+            if (ev.text == Key.Return || ev.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    NextIcon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        icon-size: root.icon-sz;
+        path-data: root.liked ? NextIconPaths.heart-filled : NextIconPaths.heart-outline;
+        icon-color: root.liked ? NextTokens.accent : (ta.has-hover ? NextTokens.text-primary : NextTokens.text-secondary);
+        animate icon-size { duration: 180ms; easing: cubic-bezier(0.34, 1.56, 0.64, 1.0); }
+    }
+}
+
+export component NextToggle inherits Rectangle {
+    in-out property <bool> checked: false;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+
+    width: 46px;
+    height: 28px;
+    border-radius: 14px;
+    opacity: enabled ? 1.0 : 0.42;
+    background: checked ? NextTokens.accent : rgba(255, 255, 255, 0.16);
+    border-width: fs.has-focus ? 2px : 1px;
+    border-color: fs.has-focus ? NextTokens.accent : (checked ? NextTokens.accent : NextTokens.border-subtle);
+    animate background { duration: 200ms; easing: NextTokens.ease-out; }
+
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(ev) => {
+            if (ev.text == Key.Return || ev.text == " ") {
+                root.checked = !root.checked;
+                root.toggled(root.checked);
+                return accept;
+            }
+            reject
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: enabled ? pointer : default;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+
+    Rectangle {
+        x: root.checked ? parent.width - self.width - 2px : 2px;
+        y: (parent.height - self.height) / 2;
+        width: 24px;
+        height: 24px;
+        border-radius: 12px;
+        background: #FFFFFF;
+        drop-shadow-blur: 4px;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-color: rgba(0, 0, 0, 0.28);
+        animate x { duration: 200ms; easing: NextTokens.ease-out; }
+    }
+}
+
+export component NextSegmentedTabBar inherits Rectangle {
+    in property <[NextTabItem]> tabs;
+    in-out property <int> active-index: 0;
+    callback tab-selected(int, string);
+
+    property <int> count: max(1, tabs.length);
+    property <length> slot-w: max(0px, (self.width - 6px) / count);
+
+    height: 34px;
+    border-radius: NextTokens.radius-control;
+    background: rgba(255, 255, 255, 0.06);
+    border-width: 1px;
+    border-color: NextTokens.border-subtle;
+
+    // Sliding active glass capsule (equal-width slot, macOS segmented style)
+    Rectangle {
+        x: 3px + clamp(root.active-index, 0, root.count - 1) * slot-w;
+        y: 3px;
+        width: slot-w;
+        height: 28px;
+        border-radius: 7px;
+        background: rgba(255, 255, 255, 0.16);
+        border-width: 1px;
+        border-color: rgba(255, 255, 255, 0.22);
+        animate x { duration: NextTokens.dur-base; easing: NextTokens.ease-out; }
+    }
+
+    for tab[idx] in root.tabs: Rectangle {
+        x: 3px + idx * slot-w;
+        y: 3px;
+        width: slot-w;
+        height: 28px;
+        border-radius: 7px;
+
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.active-index = idx;
+                root.tab-selected(idx, tab.id);
+            }
+        }
+
+        Text {
+            width: 100%;
+            height: 100%;
+            text: tab.label;
+            font-size: 12px;
+            font-weight: root.active-index == idx ? 600 : 500;
+            color: root.active-index == idx ? NextTokens.text-primary : NextTokens.text-secondary;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+export component NextSeekBar inherits Rectangle {
+    in-out property <float> value: 0.0; // 0..1
+    in property <bool> enabled: true;
+    callback seeked(float);
+
+    property <float> clamped: clamp(value, 0.0, 1.0);
+    property <length> thumb-sz: (ta.has-hover || ta.pressed) && enabled ? 12px : 8px;
+    property <length> usable-w: max(0px, self.width - 12px);
+    property <length> thumb-center-x: 6px + clamped * usable-w;
+
+    height: 18px;
+    background: transparent;
+    opacity: enabled ? 1.0 : 0.40;
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: enabled ? pointer : default;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                let r = clamp((self.mouse-x - 6px) / max(1px, root.usable-w), 0.0, 1.0);
+                root.value = r;
+                root.seeked(r);
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                let r = clamp((self.mouse-x - 6px) / max(1px, root.usable-w), 0.0, 1.0);
+                root.value = r;
+                root.seeked(r);
+            }
+        }
+    }
+
+    // Track
+    Rectangle {
+        x: 6px;
+        y: (parent.height - 4px) / 2;
+        width: root.usable-w;
+        height: 4px;
+        border-radius: 2px;
+        background: rgba(255, 255, 255, 0.16);
+    }
+
+    // Fill from left, ending exactly at thumb center
+    Rectangle {
+        x: 6px;
+        y: (parent.height - 4px) / 2;
+        width: max(0px, root.thumb-center-x - 6px);
+        height: 4px;
+        border-radius: 2px;
+        background: ta.has-hover || ta.pressed ? NextTokens.accent : #FFFFFF;
+    }
+
+    // Thumb centered on track & fill end
+    Rectangle {
+        x: root.thumb-center-x - root.thumb-sz / 2;
+        y: (parent.height - root.thumb-sz) / 2;
+        width: root.thumb-sz;
+        height: root.thumb-sz;
+        border-radius: root.thumb-sz / 2;
+        background: #FFFFFF;
+        animate width, height { duration: NextTokens.dur-fast; easing: NextTokens.ease-out; }
+    }
+}
+
+export component NextVolumeSlider inherits HorizontalLayout {
+    in-out property <float> volume: 0.75;
+    in-out property <bool> muted: false;
+    in property <bool> locked: false;
+    in property <length> slider-width: 100px;
+    callback volume-changed(float);
+    callback toggle-mute();
+
+    spacing: 4px;
+    alignment: center;
+
+    NextIconButton {
+        icon-path: (muted || volume <= 0.001) ? NextIconPaths.volume-mute : NextIconPaths.volume-high;
+        enabled: !locked;
+        btn-size: 36px;
+        icon-sz: 18px;
+        clicked => { root.toggle-mute(); }
+    }
+
+    VerticalLayout {
+        alignment: center;
+        NextSeekBar {
+            width: root.slider-width;
+            value: root.muted ? 0.0 : root.volume;
+            enabled: !root.locked;
+            seeked(v) => {
+                root.volume = v;
+                root.volume-changed(v);
+            }
+        }
+    }
+}

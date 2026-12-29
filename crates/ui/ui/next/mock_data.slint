@@ -1,0 +1,207 @@
+import { NextTrackItem, NextAlbumItem, NextTabItem, NextLyricLine, NextSidebarPlaylistItem } from "models.slint";
+import { ArtistPageUiModel, HistoryUiItem, DownloadUiItem, SearchResultItem, UserPlaylistUiItem, PlaylistTrackUiItem, CollectionPageUiModel } from "../components/ContentViews.slint";
+import { TrackDetailsModel, AudioOutputUiModel, AudioDeviceUiItem } from "../components/SidePanel.slint";
+
+export global NextMockData {
+    out property <image> mesh-burgundy: @image-url("assets/mesh_burgundy.png");
+    out property <image> mesh-red: @image-url("assets/mesh_red.png");
+    out property <image> mesh-blue: @image-url("assets/mesh_blue.png");
+    out property <image> mesh-yellow: @image-url("assets/mesh_yellow.png");
+    out property <image> mesh-white: @image-url("assets/mesh_white.png");
+
+    out property <[NextTabItem]> demo-tabs: [
+        { id: "semua", label: "Semua" },
+        { id: "komponen", label: "Kontrol" },
+        { id: "media", label: "Media" },
+        { id: "lirik", label: "Lirik" },
+    ];
+
+    out property <[NextTrackItem]> demo-tracks: [
+        {
+            track-key: "yt:demo_1",
+            title: "Bukan Garem",
+            artist: "Rantau, vander! & Pierre Lynx",
+            artist-id: "art_1",
+            album: "Sore di Selatan",
+            duration-text: "3:24",
+            quality-badge: "FLAC 24-bit",
+            is-liked: true,
+            is-playing: true,
+            has-artwork: false,
+        },
+        {
+            track-key: "yt:demo_2",
+            title: "Judul Lagu Sangat Panjang Sekali Untuk Menguji Elide Di Lebar Seribu Piksel Agar Tidak Meluber Keluar Baris",
+            artist: "Ardy Minaj, Dejhan & Kelompok Uji Tipografi Indonesia",
+            artist-id: "art_2",
+            album: "Eksperimen Tipografi",
+            duration-text: "4:18",
+            quality-badge: "Hi-Res 96 kHz",
+            is-liked: false,
+            is-playing: false,
+            has-artwork: false,
+        },
+        {
+            track-key: "yt:demo_3",
+            title: "Blueswan (Intro)",
+            artist: "Dejhan",
+            artist-id: "art_3",
+            album: "Malam Tenang",
+            duration-text: "2:51",
+            quality-badge: "Opus 48 kHz",
+            is-liked: false,
+            is-playing: false,
+            has-artwork: false,
+        },
+    ];
+
+    out property <[NextAlbumItem]> demo-albums: [
+        { browse-id: "alb_1", kind: "album", title: "Sore di Selatan", subtitle: "Rantau", has-artwork: false },
+        { browse-id: "alb_2", kind: "album", title: "Malam Tenang", subtitle: "Dejhan", has-artwork: false },
+        { browse-id: "alb_3", kind: "playlist", title: "Fokus Malam", subtitle: "Playlist Kurasi", has-artwork: false },
+        { browse-id: "alb_4", kind: "artist", title: "Pierre Lynx", subtitle: "Artis", has-artwork: false },
+        { browse-id: "alb_5", kind: "album", title: "Rilis Terbaru", subtitle: "Crawla", has-artwork: false },
+    ];
+
+    out property <[NextLyricLine]> demo-lyrics: [
+        { text: "Lampu jalan mulai menyala di ujung senja", translated-text: "Streetlights begin to glow at the edge of dusk", start-secs: 4.0, has-timestamp: true, is-active: false },
+        { text: "Langkah pelan menyusuri trotoar yang basah dan memantulkan cahaya kota", translated-text: "Slow steps along the wet sidewalk reflecting the city lights", start-secs: 10.0, has-timestamp: true, is-active: false },
+        { text: "Suara bass bergetar hangat di ruang kaca yang tenang", translated-text: "Warm bass resonates inside the quiet glass room", start-secs: 16.0, has-timestamp: true, is-active: true },
+        { text: "...", translated-text: "", start-secs: 20.0, has-timestamp: true, is-active: false },
+        { text: "Menjaga irama tetap tenang hingga pagi tiba di sudut pelabuhan", translated-text: "Keeping the rhythm calm until morning arrives at the harbor corner", start-secs: 22.0, has-timestamp: true, is-active: false },
+        { text: "Tak ada tergesa, hanya nada dan ruang bernapas", translated-text: "No rush, just notes and space to breathe", start-secs: 28.0, has-timestamp: true, is-active: false },
+        { text: "Hingga lagu terakhir perlahan meredup", translated-text: "Until the final song slowly fades away", start-secs: 34.0, has-timestamp: true, is-active: false },
+    ];
+
+    out property <[image]> demo-covers: [
+        @image-url("assets/mesh_burgundy.png"),
+        @image-url("assets/mesh_red.png"),
+        @image-url("assets/mesh_blue.png"),
+        @image-url("assets/mesh_yellow.png"),
+        @image-url("assets/mesh_white.png"),
+    ];
+
+    out property <[NextSidebarPlaylistItem]> demo-sidebar-playlists: [
+        { id: "yt:VLPL1", browse-id: "VLPL1", local-id: -1, title: "Sesi Malam Tanpa Batas", subtitle: "YouTube Music", is-youtube: true, is-pinned: true, has-artwork: false },
+        { id: "local:1", browse-id: "", local-id: 1, title: "Koleksi FLAC Pilihan Utama", subtitle: "Lokal · 24 lagu", is-youtube: false, is-pinned: true, has-artwork: false },
+        { id: "yt:VLPL2", browse-id: "VLPL2", local-id: -1, title: "Mix Santai Sore Hari Bersama Teman di Kafe Sudut Kota", subtitle: "YouTube Music", is-youtube: true, is-pinned: false, has-artwork: false },
+        { id: "local:2", browse-id: "", local-id: 2, title: "Akustik", subtitle: "Lokal · 12 lagu", is-youtube: false, is-pinned: false, has-artwork: false },
+        { id: "yt:VLPL3", browse-id: "VLPL3", local-id: -1, title: "Lofi & Fokus Kerja", subtitle: "YouTube Music", is-youtube: true, is-pinned: false, has-artwork: false },
+        { id: "yt:VLPL4", browse-id: "VLPL4", local-id: -1, title: "Indo Indie 2020-an", subtitle: "YouTube Music", is-youtube: true, is-pinned: false, has-artwork: false },
+        { id: "local:3", browse-id: "", local-id: 3, title: "Instrumental Uji Audio Hi-Res 96kHz", subtitle: "Lokal · 8 lagu", is-youtube: false, is-pinned: false, has-artwork: false },
+        { id: "yt:VLPL5", browse-id: "VLPL5", local-id: -1, title: "R&B Tengah Malam", subtitle: "YouTube Music", is-youtube: true, is-pinned: false, has-artwork: false },
+        { id: "yt:VLPL6", browse-id: "VLPL6", local-id: -1, title: "Jazzy Rainy Sunday", subtitle: "YouTube Music", is-youtube: true, is-pinned: false, has-artwork: false },
+        { id: "local:4", browse-id: "", local-id: 4, title: "Demo", subtitle: "Lokal · 5 lagu", is-youtube: false, is-pinned: false, has-artwork: false },
+        { id: "yt:VLPL7", browse-id: "VLPL7", local-id: -1, title: "Soundtrack Perjalanan Jauh Lintas Jawa", subtitle: "YouTube Music", is-youtube: true, is-pinned: false, has-artwork: false },
+        { id: "yt:VLPL8", browse-id: "VLPL8", local-id: -1, title: "Electronic Minimal", subtitle: "YouTube Music", is-youtube: true, is-pinned: false, has-artwork: false },
+        { id: "local:5", browse-id: "", local-id: 5, title: "Favorit Tahun Lalu", subtitle: "Lokal · 19 lagu", is-youtube: false, is-pinned: false, has-artwork: false },
+        { id: "yt:VLPL9", browse-id: "VLPL9", local-id: -1, title: "City Pop & Synthwave", subtitle: "YouTube Music", is-youtube: true, is-pinned: false, has-artwork: false },
+    ];
+
+    out property <[HistoryUiItem]> demo-history: [
+        { id: 1, track-key: "yt:demo_1", title: "Bukan Garem", artist: "Rantau, vander! & Pierre Lynx", artist-id: "art_1", album: "Sore di Selatan", duration-text: "3:24", date-group: "Hari ini", has-artwork: false },
+        { id: 2, track-key: "yt:demo_2", title: "Judul Lagu Sangat Panjang Sekali Untuk Menguji Elide Di Lebar Seribu Piksel", artist: "Ardy Minaj & Dejhan", artist-id: "art_2", album: "Eksperimen Tipografi", duration-text: "4:18", date-group: "Hari ini", has-artwork: false },
+        { id: 3, track-key: "yt:demo_3", title: "Blueswan (Intro)", artist: "Dejhan", artist-id: "art_3", album: "Malam Tenang", duration-text: "2:51", date-group: "Kemarin", has-artwork: false },
+        { id: 4, track-key: "local:demo_4", title: "Senja di Pelabuhan", artist: "Crawla", artist-id: "art_4", album: "Akustik Tengah Malam", duration-text: "5:02", date-group: "Kemarin", has-artwork: false },
+    ];
+
+    out property <[DownloadUiItem]> demo-downloads: [
+        { track-key: "yt:demo_1", track-id: "demo_1", title: "Bukan Garem", artist: "Rantau, vander! & Pierre Lynx", artist-id: "art_1", album: "Sore di Selatan", duration-text: "3:24", has-artwork: false, status: "completed", progress: 1.0, format-label: "OPUS 160 kbps", size-text: "4.1 MB", error-message: "" },
+        { track-key: "yt:demo_2", track-id: "demo_2", title: "Blueswan (Extended Mix)", artist: "Dejhan", artist-id: "art_3", album: "Malam Tenang", duration-text: "4:18", has-artwork: false, status: "downloading", progress: 0.64, format-label: "M4A", size-text: "5.8 MB", error-message: "" },
+        { track-key: "yt:demo_3", track-id: "demo_3", title: "Kota Hujan", artist: "Pierre Lynx", artist-id: "art_4", album: "Rilis Terbaru", duration-text: "3:49", has-artwork: false, status: "paused", progress: 0.35, format-label: "M4A", size-text: "2.1 MB", error-message: "" },
+    ];
+
+    out property <[SearchResultItem]> demo-artist-top-songs: [
+        { track-key: "yt:demo_1", track-id: "demo_1", title: "Bukan Garem", artist: "Rantau", artist-id: "art_1", album: "Sore di Selatan", duration-text: "3:24", source-id: "youtube-music", source-label: "YouTube Music", provider: "YouTube Music", advertised-quality: "Opus", download-status: "none", download-progress: 0.0, browse-id: "", item-kind: "song", has-artwork: false },
+        { track-key: "yt:art_2", track-id: "art_2", title: "Lampu Jalanan", artist: "Rantau", artist-id: "art_1", album: "Trotoar Basah", duration-text: "3:52", source-id: "youtube-music", source-label: "YouTube Music", provider: "YouTube Music", advertised-quality: "Opus", download-status: "none", download-progress: 0.0, browse-id: "", item-kind: "song", has-artwork: false },
+        { track-key: "yt:art_3", track-id: "art_3", title: "Pelabuhan Terakhir", artist: "Rantau, Dejhan", artist-id: "art_1", album: "Malam Tenang", duration-text: "4:10", source-id: "youtube-music", source-label: "YouTube Music", provider: "YouTube Music", advertised-quality: "Opus", download-status: "none", download-progress: 0.0, browse-id: "", item-kind: "song", has-artwork: false },
+    ];
+
+    out property <ArtistPageUiModel> demo-artist: {
+        browse-id: "art_1",
+        name: "Rantau",
+        subscribers: "148 rb pelanggan",
+        about: "Proyek musik independen yang memadukan nuansa lo-fi selatan, ritme downtempo, dan eksplorasi tekstur analog hangat.",
+        has-hero-artwork: false,
+        is-local: false,
+        is-followed: false,
+        loading: false,
+        error: "",
+        top-songs: demo-artist-top-songs,
+        shelves: [
+            { title: "Album", items: [
+                { track-key: "b1", track-id: "b1", title: "Sore di Selatan", artist: "2025 · Album", artist-id: "art_1", album: "", duration-text: "", source-id: "yt", source-label: "", provider: "", advertised-quality: "", download-status: "none", download-progress: 0.0, browse-id: "alb_1", item-kind: "album", has-artwork: false },
+                { track-key: "b2", track-id: "b2", title: "Trotoar Basah", artist: "2024 · Album", artist-id: "art_1", album: "", duration-text: "", source-id: "yt", source-label: "", provider: "", advertised-quality: "", download-status: "none", download-progress: 0.0, browse-id: "alb_2", item-kind: "album", has-artwork: false },
+                { track-key: "b3", track-id: "b3", title: "Jeda Tengah Malam", artist: "2023 · EP", artist-id: "art_1", album: "", duration-text: "", source-id: "yt", source-label: "", provider: "", advertised-quality: "", download-status: "none", download-progress: 0.0, browse-id: "alb_3", item-kind: "album", has-artwork: false },
+                { track-key: "b4", track-id: "b4", title: "Sesi Akustik 2022", artist: "2022 · Live", artist-id: "art_1", album: "", duration-text: "", source-id: "yt", source-label: "", provider: "", advertised-quality: "", download-status: "none", download-progress: 0.0, browse-id: "alb_4", item-kind: "album", has-artwork: false },
+            ] },
+        ],
+    };
+
+    out property <TrackDetailsModel> demo-track-details: {
+        source-id: "youtube-music",
+        track-id: "demo_1",
+        provider: "YouTube Music",
+        title: "Bukan Garem",
+        artist: "Rantau, vander! & Pierre Lynx",
+        album: "Sore di Selatan",
+        duration: "3:24",
+        requested-quality: "Lossless / Terbaik",
+        advertised-quality: "Opus 160 kbps",
+        resolved-quality: "Opus 48 kHz · 160 kbps",
+        codec: "Opus",
+        bitrate: "160 kbps",
+        sample-rate: "48.0 kHz",
+        bit-depth: "32-bit float (decode)",
+        channels: "2 (Stereo)",
+        transport: "HTTPS Stream (Range)",
+        resolution-status: "Tersambung · Streaming aktif",
+    };
+
+    out property <AudioOutputUiModel> demo-audio-output: {
+        backend: "WASAPI (Windows)",
+        device-name: "FiiO K7 DAC (USB Audio 2.0)",
+        mode: "Exclusive (Bit-Perfect)",
+        sample-rate: "96000 Hz",
+        sample-format: "24-bit int",
+        channels: "2 ch",
+        connection-status: "Aktif · Memutar",
+        underrun-count: "0",
+        bit-perfect-status: "Aktif (DSP dilewati)",
+        conversion-status: "Langsung tanpa resampling",
+        error-message: "",
+        quality-verdict: "Bit-Perfect · 96 kHz / 24-bit",
+        device-warning: "Perangkat HDMI/DisplayPort terbatas di 16-bit / 48 kHz. Pilih DAC atau ubah ke 24-bit di Pengaturan Suara Windows.",
+    };
+
+    out property <[AudioDeviceUiItem]> demo-audio-devices: [
+        { id: "dev_1", name: "FiiO K7 DAC (USB Audio 2.0)", is-default: true, is-selected: true },
+        { id: "dev_2", name: "Realtek High Definition Audio (Speakers)", is-default: false, is-selected: false },
+        { id: "dev_3", name: "24G2W1G4 (NVIDIA High Definition Audio)", is-default: false, is-selected: false },
+    ];
+
+    out property <[UserPlaylistUiItem]> demo-user-playlists: [
+        { id: -1, name: "Lagu yang Disukai", description: "Lagu favorit lokal", track-count: 18, is-system: true, has-cover0: false, has-cover1: false, has-cover2: false, has-cover3: false },
+        { id: 1, name: "Sesi Malam FLAC", description: "Koleksi hi-res santai", track-count: 24, is-system: false, has-cover0: false, has-cover1: false, has-cover2: false, has-cover3: false },
+        { id: 2, name: "Lofi & Fokus", description: "Untuk kerja malam", track-count: 15, is-system: false, has-cover0: false, has-cover1: false, has-cover2: false, has-cover3: false },
+        { id: 3, name: "Perjalanan Jauh", description: "Indie & City Pop", track-count: 32, is-system: false, has-cover0: false, has-cover1: false, has-cover2: false, has-cover3: false },
+    ];
+
+    out property <[PlaylistTrackUiItem]> demo-playlist-tracks: [
+        { position: 0, track-key: "yt:demo_1", title: "Bukan Garem", artist: "Rantau, vander! & Pierre Lynx", artist-id: "art_1", album: "Sore di Selatan", duration-text: "3:24", added-text: "Hari ini", is-liked: true, download-status: "completed", download-progress: 1.0, has-artwork: false },
+        { position: 1, track-key: "yt:demo_2", title: "Lampu Jalanan", artist: "Rantau", artist-id: "art_1", album: "Trotoar Basah", duration-text: "3:52", added-text: "Kemarin", is-liked: false, download-status: "none", download-progress: 0.0, has-artwork: false },
+        { position: 2, track-key: "yt:demo_3", title: "Blueswan (Intro)", artist: "Dejhan", artist-id: "art_3", album: "Malam Tenang", duration-text: "2:51", added-text: "2 hari lalu", is-liked: true, download-status: "none", download-progress: 0.0, has-artwork: false },
+    ];
+
+    out property <CollectionPageUiModel> demo-collection: {
+        browse-id: "MPREb_demo1",
+        kind: "album",
+        title: "Sore di Selatan",
+        subtitle: "Rantau",
+        artist-id: "art_1",
+        has-artwork: false,
+        loading: false,
+        error: "",
+        tracks: demo-artist-top-songs,
+    };
+}

@@ -1,0 +1,97 @@
+// Single reusable Liquid Glass surface with aligned 320x180 source-clip backdrop.
+// Adapted for RustCord (GPL-3.0).
+
+export component GlassPanel inherits Rectangle {
+    in property <image> backdrop;
+    in property <image> prev-backdrop;
+    in property <float> backdrop-fade: 1.0;
+    in property <length> abs-x: 0px;
+    in property <length> abs-y: 0px;
+    in property <length> win-w: 1280px;
+    in property <length> win-h: 720px;
+    in property <bool> reduce-transparency: false;
+    in property <length> corner-radius: 16px;
+    in property <string> elevation: "medium"; // "large" | "medium" | "pill"
+    in property <color> tint-color: rgba(12, 10, 14, 0.45);
+    in property <color> solid-color: #161218;
+
+    border-radius: root.corner-radius;
+    background: root.reduce-transparency ? root.solid-color : transparent;
+    clip: true;
+
+    drop-shadow-blur: (root.elevation == "large" && !root.reduce-transparency) ? 24px : 0px;
+    drop-shadow-offset-y: (root.elevation == "large" && !root.reduce-transparency) ? 10px : 0px;
+    drop-shadow-color: rgba(0, 0, 0, 0.45);
+
+    // Aligned source-clip backdrop (~1.03x zoom)
+    if !root.reduce-transparency: Rectangle {
+        width: 100%;
+        height: 100%;
+        clip: true;
+
+        if root.backdrop-fade < 0.999: Image {
+            x: -root.abs-x - (root.win-w * 0.015);
+            y: -root.abs-y - (root.win-h * 0.015);
+            width: root.win-w * 1.03;
+            height: root.win-h * 1.03;
+            source: root.prev-backdrop;
+            image-fit: fill;
+            image-rendering: smooth;
+            opacity: (1.0 - root.backdrop-fade) * 0.85;
+        }
+
+        Image {
+            x: -root.abs-x - (root.win-w * 0.015);
+            y: -root.abs-y - (root.win-h * 0.015);
+            width: root.win-w * 1.03;
+            height: root.win-h * 1.03;
+            source: root.backdrop;
+            image-fit: fill;
+            image-rendering: smooth;
+            opacity: root.backdrop-fade * 0.85;
+        }
+
+        // Dark contrast tint
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            background: root.tint-color;
+        }
+
+        // Subtle vertical sheen
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            background: @linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0.01) 45%, rgba(0, 0, 0, 0.14) 100%);
+        }
+    }
+
+    // Content slot (x/y pinned so children never cause layout binding loops with absolute-position)
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        @children
+    }
+
+    // 1px diagonal rim gradient
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: root.corner-radius;
+        border-width: 1px;
+        border-color: root.reduce-transparency
+            ? rgba(255, 255, 255, 0.10)
+            : @linear-gradient(135deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.05) 50%, rgba(255, 255, 255, 0.12) 100%);
+    }
+
+    // 1px top specular highlight
+    if !root.reduce-transparency && root.width > root.corner-radius * 2 + 8px: Rectangle {
+        x: root.corner-radius;
+        y: 1px;
+        width: max(0px, root.width - root.corner-radius * 2);
+        height: 1px;
+        background: rgba(255, 255, 255, 0.18);
+    }
+}

@@ -1,0 +1,387 @@
+import { GlassPanel } from "../components/GlassPanel.slint";
+import { VectorIcon, IconPaths } from "../icons.slint";
+
+component SpikeChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 32px;
+    width: txt.preferred-width + 24px;
+    border-radius: 16px;
+    background: active
+        ? rgba(255, 255, 255, 0.18)
+        : (ta.has-hover ? rgba(255, 255, 255, 0.09) : rgba(255, 255, 255, 0.04));
+    border-width: 1px;
+    border-color: active ? rgba(255, 255, 255, 0.30) : rgba(255, 255, 255, 0.10);
+    animate background { duration: 150ms; }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    txt := Text {
+        width: 100%;
+        height: 100%;
+        text: root.label;
+        font-size: 12px;
+        font-weight: root.active ? 600 : 500;
+        color: root.active ? #FFFFFF : rgba(255, 255, 255, 0.72);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component GlassSpikePage inherits Rectangle {
+    in property <image> backdrop;
+    in property <image> prev-backdrop;
+    in property <float> backdrop-fade: 1.0;
+    in property <string> vibrancy-mode: "mica";
+    in property <string> vibrancy-status: "Mica aktif";
+    in property <bool> reduce-transparency: false;
+    in property <string> renderer-backend: "auto";
+    in property <int> window-dpi: 96;
+    in property <length> win-w: 1280px;
+    in property <length> win-h: 720px;
+    in property <image> sample-artwork;
+    in property <bool> has-sample-artwork: false;
+
+    callback set-vibrancy-mode(string);
+    callback toggle-reduce-transparency();
+    callback select-spike-palette(int);
+    callback close-spike();
+
+    property <int> active-palette: 0;
+    property <int> active-tab: 0;
+
+    // Opaque 320x180 mesh backdrop when vibrancy is off (default), or transparent only when experimental Mica/Acrylic is on
+    background: root.reduce-transparency
+        ? #100D11
+        : (root.vibrancy-mode == "off" ? #0A080C : rgba(10, 8, 12, 0.42));
+
+    if !root.reduce-transparency && root.vibrancy-mode == "off": Rectangle {
+        x: 0px;
+        y: -36px;
+        width: root.win-w;
+        height: root.win-h;
+        clip: true;
+
+        if root.backdrop-fade < 0.999: Image {
+            width: 100%;
+            height: 100%;
+            source: root.prev-backdrop;
+            image-fit: fill;
+            opacity: 1.0 - root.backdrop-fade;
+        }
+        Image {
+            width: 100%;
+            height: 100%;
+            source: root.backdrop;
+            image-fit: fill;
+            opacity: root.backdrop-fade;
+        }
+    }
+
+    property <bool> compact-hdr: root.win-w < 1120px;
+
+    VerticalLayout {
+        padding: 32px;
+        spacing: 24px;
+
+        // Top Header + Responsive Controls Pill (stacks cleanly below 1120px)
+        VerticalLayout {
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 16px;
+                alignment: space-between;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 4px;
+                    Text {
+                        text: "Glass Spike (Tahap 1)";
+                        font-size: 32px;
+                        font-weight: 700;
+                        color: #FFFFFF;
+                    }
+                    Text {
+                        text: "Backdrop mesh 320x180 opak + source-clip GlassPanel (vibrancy eksperimental: " + root.vibrancy-mode + ")";
+                        font-size: 12px;
+                        color: rgba(255, 255, 255, 0.68);
+                        wrap: word-wrap;
+                    }
+                }
+
+                if !root.compact-hdr: VerticalLayout {
+                    alignment: center;
+                    pill-top := GlassPanel {
+                        height: 44px;
+                        width: pill-row.preferred-width + 16px;
+                        corner-radius: 22px;
+                        elevation: "pill";
+                        backdrop: root.backdrop;
+                        prev-backdrop: root.prev-backdrop;
+                        backdrop-fade: root.backdrop-fade;
+                        reduce-transparency: root.reduce-transparency;
+                        abs-x: self.absolute-position.x;
+                        abs-y: self.absolute-position.y;
+                        win-w: root.win-w;
+                        win-h: root.win-h;
+
+                        pill-row := HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            spacing: 6px;
+                            alignment: center;
+
+                            SpikeChip {
+                                label: "Mati";
+                                active: root.vibrancy-mode == "off";
+                                clicked => { root.set-vibrancy-mode("off"); }
+                            }
+                            SpikeChip {
+                                label: "Mica";
+                                active: root.vibrancy-mode == "mica";
+                                clicked => { root.set-vibrancy-mode("mica"); }
+                            }
+                            SpikeChip {
+                                label: "Acrylic";
+                                active: root.vibrancy-mode == "acrylic";
+                                clicked => { root.set-vibrancy-mode("acrylic"); }
+                            }
+                            SpikeChip {
+                                label: root.reduce-transparency ? "Transparansi: Mati" : "Transparansi: Aktif";
+                                active: root.reduce-transparency;
+                                clicked => { root.toggle-reduce-transparency(); }
+                            }
+                            SpikeChip {
+                                label: "Tutup Spike";
+                                clicked => { root.close-spike(); }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.compact-hdr: HorizontalLayout {
+                alignment: start;
+                pill-top-compact := GlassPanel {
+                    height: 44px;
+                    width: pill-row-c.preferred-width + 16px;
+                    corner-radius: 22px;
+                    elevation: "pill";
+                    backdrop: root.backdrop;
+                    prev-backdrop: root.prev-backdrop;
+                    backdrop-fade: root.backdrop-fade;
+                    reduce-transparency: root.reduce-transparency;
+                    abs-x: self.absolute-position.x;
+                    abs-y: self.absolute-position.y;
+                    win-w: root.win-w;
+                    win-h: root.win-h;
+
+                    pill-row-c := HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 6px;
+                        alignment: center;
+
+                        SpikeChip { label: "Mati"; active: root.vibrancy-mode == "off"; clicked => { root.set-vibrancy-mode("off"); } }
+                        SpikeChip { label: "Mica"; active: root.vibrancy-mode == "mica"; clicked => { root.set-vibrancy-mode("mica"); } }
+                        SpikeChip { label: "Acrylic"; active: root.vibrancy-mode == "acrylic"; clicked => { root.set-vibrancy-mode("acrylic"); } }
+                        SpikeChip { label: root.reduce-transparency ? "Transparansi: Mati" : "Transparansi: Aktif"; active: root.reduce-transparency; clicked => { root.toggle-reduce-transparency(); } }
+                        SpikeChip { label: "Tutup Spike"; clicked => { root.close-spike(); } }
+                    }
+                }
+            }
+        }
+
+        // Main 2-column showcase: Large GlassPanel + Medium GlassPanel
+        HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: 24px;
+
+            // 1. Large GlassPanel (radius 24px, soft shadow)
+            large-panel := GlassPanel {
+                horizontal-stretch: 3;
+                corner-radius: 24px;
+                elevation: "large";
+                backdrop: root.backdrop;
+                prev-backdrop: root.prev-backdrop;
+                backdrop-fade: root.backdrop-fade;
+                reduce-transparency: root.reduce-transparency;
+                abs-x: self.absolute-position.x;
+                abs-y: self.absolute-position.y;
+                win-w: root.win-w;
+                win-h: root.win-h;
+
+                VerticalLayout {
+                    padding: 28px;
+                    spacing: 20px;
+
+                    HorizontalLayout {
+                        spacing: 20px;
+                        Rectangle {
+                            width: 132px;
+                            height: 132px;
+                            border-radius: 16px;
+                            background: #1C161D;
+                            border-width: 1px;
+                            border-color: rgba(255, 255, 255, 0.14);
+                            clip: true;
+                            if root.has-sample-artwork: Image {
+                                width: 100%;
+                                height: 100%;
+                                source: root.sample-artwork;
+                                image-fit: cover;
+                            }
+                            if !root.has-sample-artwork: VectorIcon {
+                                x: 46px; y: 46px; icon-size: 40px;
+                                path-data: IconPaths.songs;
+                                icon-color: rgba(255, 255, 255, 0.55);
+                            }
+                        }
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 8px;
+                            Text {
+                                text: "Panel Kaca Besar (24px)";
+                                font-size: 20px;
+                                font-weight: 700;
+                                color: #FFFFFF;
+                            }
+                            Text {
+                                text: "Backdrop mesh 320x180 dipotong sejajar posisi absolut panel (zoom ~1.03x) dengan crossfade 600ms.";
+                                font-size: 13px;
+                                color: rgba(255, 255, 255, 0.72);
+                                wrap: word-wrap;
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                SpikeChip {
+                                    label: "Burgundy";
+                                    active: root.active-palette == 0;
+                                    clicked => { root.active-palette = 0; root.select-spike-palette(0); }
+                                }
+                                SpikeChip {
+                                    label: "Biru Malam";
+                                    active: root.active-palette == 1;
+                                    clicked => { root.active-palette = 1; root.select-spike-palette(1); }
+                                }
+                                SpikeChip {
+                                    label: "Emas Hangat";
+                                    active: root.active-palette == 2;
+                                    clicked => { root.active-palette = 2; root.select-spike-palette(2); }
+                                }
+                            }
+                        }
+                    }
+
+                    // Sliding Tab Indicator Demo inside Large Panel
+                    Rectangle {
+                        property <int> tab-count: 3;
+                        property <length> slot-w: max(0px, (self.width - 8px) / tab-count);
+                        height: 44px;
+                        border-radius: 22px;
+                        background: rgba(255, 255, 255, 0.05);
+                        border-width: 1px;
+                        border-color: rgba(255, 255, 255, 0.10);
+
+                        Rectangle {
+                            x: 4px + root.active-tab * slot-w;
+                            y: 4px;
+                            width: slot-w;
+                            height: 36px;
+                            border-radius: 18px;
+                            background: rgba(255, 255, 255, 0.15);
+                            border-width: 1px;
+                            border-color: rgba(255, 255, 255, 0.20);
+                            animate x { duration: 250ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+                        }
+
+                        for tab[tidx] in ["Ikhtisar", "Kualitas Kaca", "Diagnostik"]: Rectangle {
+                            x: 4px + tidx * slot-w;
+                            y: 4px;
+                            width: slot-w;
+                            height: 36px;
+                            ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.active-tab = tidx; }
+                            }
+                            Text {
+                                width: 100%;
+                                height: 100%;
+                                text: tab;
+                                font-size: 13px;
+                                font-weight: root.active-tab == tidx ? 600 : 500;
+                                color: root.active-tab == tidx ? #FFFFFF : rgba(255, 255, 255, 0.68);
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+                }
+            }
+
+            // 2. Medium GlassPanel (radius 16px, no drop shadow)
+            med-panel := GlassPanel {
+                horizontal-stretch: 2;
+                corner-radius: 16px;
+                elevation: "medium";
+                backdrop: root.backdrop;
+                prev-backdrop: root.prev-backdrop;
+                backdrop-fade: root.backdrop-fade;
+                reduce-transparency: root.reduce-transparency;
+                abs-x: self.absolute-position.x;
+                abs-y: self.absolute-position.y;
+                win-w: root.win-w;
+                win-h: root.win-h;
+
+                VerticalLayout {
+                    x: 0px;
+                    y: 0px;
+                    width: 100%;
+                    height: 100%;
+                    padding: 24px;
+                    spacing: 12px;
+
+                    Text {
+                        text: "Panel Sedang (16px)";
+                        font-size: 20px;
+                        font-weight: 700;
+                        color: #FFFFFF;
+                    }
+                    Text {
+                        text: "Status Vibrancy: " + root.vibrancy-status;
+                        font-size: 13px;
+                        color: rgba(255, 255, 255, 0.85);
+                    }
+                    Text {
+                        text: "Renderer: " + root.renderer-backend + "  |  DPI: " + root.window-dpi + " (" + Math.round(root.window-dpi * 100 / 96) + "%)";
+                        font-size: 12px;
+                        color: rgba(255, 255, 255, 0.68);
+                    }
+                    Text {
+                        text: "Ukuran Window: " + Math.round(root.win-w / 1px) + " x " + Math.round(root.win-h / 1px) + " px";
+                        font-size: 12px;
+                        color: rgba(255, 255, 255, 0.68);
+                    }
+                    Text {
+                        text: "Posisi Panel Besar: (" + Math.round(large-panel.abs-x / 1px) + ", " + Math.round(large-panel.abs-y / 1px) + ")";
+                        font-size: 12px;
+                        color: rgba(255, 255, 255, 0.68);
+                    }
+                    Text {
+                        text: "Posisi Panel Sedang: (" + Math.round(med-panel.abs-x / 1px) + ", " + Math.round(med-panel.abs-y / 1px) + ")";
+                        font-size: 12px;
+                        color: rgba(255, 255, 255, 0.68);
+                    }
+                }
+            }
+        }
+    }
+}

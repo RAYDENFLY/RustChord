@@ -154,12 +154,14 @@ pub struct InnertubeArtist {
     pub subscriber_count: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct InnertubeHomeShelf {
     pub title: String,
     pub strapline: Option<String>,
     pub tracks: Vec<InnertubeTrack>,
     pub items: Vec<InnertubeBrowseItem>,
+    pub more_browse_id: Option<String>,
+    pub more_params: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -196,5 +198,8 @@ pub struct InnertubePlaylistPage {
 pub struct InnertubeArtistPage {
     pub artist: Option<InnertubeArtist>,
     pub top_songs: Vec<InnertubeTrack>,
+    pub all_songs: Vec<InnertubeTrack>,
+    pub songs_browse_id: Option<String>,
+    pub songs_params: Option<String>,
     pub shelves: Vec<InnertubeHomeShelf>,
 }

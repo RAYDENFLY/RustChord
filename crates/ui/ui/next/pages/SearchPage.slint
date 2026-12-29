@@ -1,0 +1,270 @@
+import { NextTokens } from "../tokens.slint";
+import { NextIcon, NextIconPaths } from "../icons.slint";
+import { NextTrackItem } from "../models.slint";
+import { NextPageContainer } from "../components/PageContainer.slint";
+import { NextListHeader, NextEmptyState, NextSkeleton } from "../components/Feedback.slint";
+import { NextSongRow } from "../components/Media.slint";
+import { NextButton, NextIconButton } from "../components/Controls.slint";
+import { NextGlassPanel } from "../components/GlassPanel.slint";
+import { NextBanner } from "../components/Overlays.slint";
+
+export component NextSearchPage inherits Rectangle {
+    in-out property <string> query: "";
+    in property <bool> loading: false;
+    in property <string> error-message: "";
+    in property <[NextTrackItem]> results;
+    in property <[string]> recent-queries;
+    in property <[NextTrackItem]> recent-played;
+    in property <image> backdrop;
+    in property <length> win-w: 1280px;
+    in property <length> win-h: 720px;
+
+    callback query-edited(string);      // debounced 300ms in Rust, does NOT save history
+    callback query-submitted(string);   // Enter key: executes & saves history
+    callback select-result(int);        // Click result: plays & saves history
+    callback play-recent-item(int);
+    callback pick-recent-query(string);
+    callback delete-recent-query(string);
+    callback clear-recent-queries();
+    callback toggle-like(string);
+    callback open-song-menu(NextTrackItem);
+    callback artist-clicked(string, string);
+
+    public function focus-input() {
+        search-input.focus();
+    }
+
+    background: transparent;
+
+    NextPageContainer {
+        width: 100%;
+        height: 100%;
+
+        NextListHeader {
+            title: "Pencarian";
+        }
+
+        // Spotlight / macOS-style Search Input
+        Rectangle {
+            height: 44px;
+            border-radius: 12px;
+            background: search-input.has-focus ? rgba(255, 255, 255, 0.12) : rgba(255, 255, 255, 0.08);
+            border-width: 1px;
+            border-color: search-input.has-focus ? NextTokens.border-focus : NextTokens.border-subtle;
+            animate background { duration: NextTokens.dur-fast; easing: NextTokens.ease-out; }
+            animate border-color { duration: NextTokens.dur-fast; easing: NextTokens.ease-out; }
+
+            HorizontalLayout {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
+                padding-left: 14px;
+                padding-right: NextTokens.s8;
+                spacing: 10px;
+
+                VerticalLayout {
+                    alignment: center;
+                    NextIcon {
+                        icon-size: 18px;
+                        path-data: NextIconPaths.search;
+                        icon-color: search-input.has-focus ? NextTokens.text-primary : NextTokens.text-secondary;
+                    }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    search-input := TextInput {
+                        width: 100%;
+                        height: 100%;
+                        text <=> root.query;
+                        font-size: NextTokens.font-item;
+                        color: NextTokens.text-primary;
+                        vertical-alignment: center;
+                        edited => { root.query-edited(self.text); }
+                        accepted => { root.query-submitted(self.text); }
+                    }
+                    if root.query == "" && !search-input.has-focus: Text {
+                        width: 100%;
+                        height: 100%;
+                        text: "Cari lagu, artis, atau album...";
+                        font-size: NextTokens.font-item;
+                        color: NextTokens.text-muted;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+
+                if root.query != "": VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 28px;
+                        height: 28px;
+                        border-radius: 14px;
+                        background: clr-ta.pressed
+                            ? NextTokens.bg-pressed
+                            : (clr-ta.has-hover ? rgba(255, 255, 255, 0.14) : rgba(255, 255, 255, 0.08));
+                        animate background { duration: NextTokens.dur-fast; easing: NextTokens.ease-out; }
+
+                        clr-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.query = "";
+                                root.query-edited("");
+                            }
+                        }
+
+                        NextIcon {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            icon-size: 14px;
+                            path-data: NextIconPaths.close;
+                            icon-color: NextTokens.text-secondary;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Idle Search State: Recent Queries + Recently Played from Search
+        if root.query == "": VerticalLayout {
+            spacing: NextTokens.s24;
+
+            if root.recent-queries.length > 0: VerticalLayout {
+                spacing: NextTokens.s12;
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text {
+                        text: "Pencarian terbaru";
+                        font-size: NextTokens.font-section;
+                        font-weight: 700;
+                        color: NextTokens.text-primary;
+                        vertical-alignment: center;
+                    }
+                    NextButton {
+                        label: "Hapus semua";
+                        btn-height: 30px;
+                        clicked => { root.clear-recent-queries(); }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: NextTokens.s8;
+                    alignment: start;
+                    for q[qidx] in root.recent-queries: Rectangle {
+                        height: 34px;
+                        width: qidx < 6 ? (qrow.preferred-width + NextTokens.s12) : 0px;
+                        visible: qidx < 6;
+                        border-radius: NextTokens.radius-pill;
+                        background: qta.has-hover ? NextTokens.bg-hover : rgba(255, 255, 255, 0.06);
+                        border-width: 1px;
+                        border-color: NextTokens.border-subtle;
+                        clip: true;
+                        qta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.query = q;
+                                root.pick-recent-query(q);
+                            }
+                        }
+                        qrow := HorizontalLayout {
+                            padding-left: NextTokens.s12;
+                            padding-right: NextTokens.s4;
+                            spacing: 4px;
+                            Text {
+                                text: q;
+                                font-size: NextTokens.font-caption;
+                                color: NextTokens.text-primary;
+                                vertical-alignment: center;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 24px;
+                                    height: 24px;
+                                    border-radius: 12px;
+                                    background: del-ta.has-hover ? NextTokens.bg-pressed : transparent;
+                                    del-ta := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.delete-recent-query(q); }
+                                    }
+                                    NextIcon {
+                                        x: 5px; y: 5px; icon-size: 14px;
+                                        path-data: NextIconPaths.close;
+                                        icon-color: NextTokens.text-secondary;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if root.recent-played.length > 0: VerticalLayout {
+                spacing: NextTokens.s8;
+                Text {
+                    text: "Terakhir diputar dari pencarian";
+                    font-size: NextTokens.font-section;
+                    font-weight: 700;
+                    color: NextTokens.text-primary;
+                }
+                for tr[idx] in root.recent-played: NextSongRow {
+                    item: tr;
+                    play-clicked => { root.play-recent-item(idx); }
+                    like-clicked => { root.toggle-like(tr.track-key); }
+                    more-clicked => { root.open-song-menu(tr); }
+                    artist-clicked(n, id) => { root.artist-clicked(n, id); }
+                }
+            }
+
+            if root.recent-queries.length == 0 && root.recent-played.length == 0: NextEmptyState {
+                icon-path: NextIconPaths.search;
+                title: "Mulai mencari musik";
+                subtitle: "Ketik judul lagu, nama artis, atau album, lalu tekan Enter.";
+            }
+        }
+
+        // Active Search Results
+        if root.query != "": VerticalLayout {
+            spacing: NextTokens.s12;
+
+            if root.error-message != "": NextBanner {
+                is-error: true;
+                message: root.error-message;
+            }
+
+            if root.loading: VerticalLayout {
+                spacing: NextTokens.s12;
+                for i in [0, 1, 2, 3, 4]: HorizontalLayout {
+                    spacing: NextTokens.s12;
+                    NextSkeleton { width: 40px; height: 40px; corner-radius: 8px; }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        spacing: 6px;
+                        NextSkeleton { width: 62%; height: 12px; }
+                        NextSkeleton { width: 38%; height: 10px; }
+                    }
+                }
+            }
+
+            if !root.loading && root.results.length == 0 && root.error-message == "": NextEmptyState {
+                icon-path: NextIconPaths.search;
+                title: "Tidak ada hasil untuk \"" + root.query + "\"";
+                subtitle: "Periksa ejaan kata kunci atau coba kata lain.";
+            }
+
+            if !root.loading && root.results.length > 0: VerticalLayout {
+                spacing: 2px;
+                for tr[idx] in root.results: NextSongRow {
+                    item: tr;
+                    row-index: idx;
+                    play-clicked => { root.select-result(idx); }
+                    like-clicked => { root.toggle-like(tr.track-key); }
+                    more-clicked => { root.open-song-menu(tr); }
+                    artist-clicked(n, id) => { root.artist-clicked(n, id); }
+                }
+            }
+        }
+    }
+}

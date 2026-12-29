@@ -1,0 +1,92 @@
+import { NextTokens } from "../tokens.slint";
+import { NextIcon } from "../icons.slint";
+import { NextButton } from "Controls.slint";
+
+export component NextEmptyState inherits VerticalLayout {
+    in property <string> icon-path;
+    in property <string> title;
+    in property <string> subtitle: "";
+    in property <string> action-label: "";
+    callback action-clicked();
+
+    alignment: center;
+    spacing: NextTokens.s12;
+    padding: NextTokens.s24;
+
+    HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            width: 52px;
+            height: 52px;
+            border-radius: 26px;
+            background: rgba(255, 255, 255, 0.06);
+            border-width: 1px;
+            border-color: NextTokens.border-subtle;
+            NextIcon {
+                x: 16px;
+                y: 16px;
+                icon-size: 20px;
+                path-data: root.icon-path;
+                icon-color: NextTokens.text-secondary;
+            }
+        }
+    }
+
+    Text {
+        text: root.title;
+        font-size: NextTokens.font-item;
+        font-weight: 600;
+        color: NextTokens.text-primary;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+
+    if root.subtitle != "": Text {
+        text: root.subtitle;
+        font-size: NextTokens.font-caption;
+        color: NextTokens.text-secondary;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+
+    if root.action-label != "": HorizontalLayout {
+        alignment: center;
+        NextButton {
+            label: root.action-label;
+            primary: true;
+            clicked => { root.action-clicked(); }
+        }
+    }
+}
+
+export component NextSkeleton inherits Rectangle {
+    in property <length> corner-radius: 8px;
+    border-radius: corner-radius;
+    background: rgba(255, 255, 255, 0.06);
+}
+
+export component NextListHeader inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle: "";
+
+    height: subtitle != "" ? 68px : 48px;
+    background: transparent;
+
+    VerticalLayout {
+        alignment: center;
+        spacing: NextTokens.s4;
+        Text {
+            text: root.title;
+            font-size: NextTokens.font-display;
+            font-weight: 700;
+            color: NextTokens.text-primary;
+            overflow: elide;
+        }
+        if root.subtitle != "": Text {
+            text: root.subtitle;
+            font-size: NextTokens.font-caption;
+            color: NextTokens.text-secondary;
+            overflow: elide;
+        }
+    }
+}

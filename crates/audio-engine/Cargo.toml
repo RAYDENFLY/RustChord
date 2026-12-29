@@ -6,6 +6,8 @@ license.workspace = true
 
 [dependencies]
 bitchord-streaming = { path = "../streaming" }
+rubato.workspace = true
+rustfft = "6.4"
 symphonia.workspace = true
 symphonia-opus.workspace = true
 thiserror.workspace = true

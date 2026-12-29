@@ -1,0 +1,34 @@
+import { NextMockData } from "../mock_data.slint";
+import { NextAppShell } from "../shell/AppShell.slint";
+
+export component FullscreenNextPreview inherits Window {
+    title: "RustCord UI Next - Fullscreen Player Preview";
+    preferred-width: 1280px;
+    preferred-height: 820px;
+
+    NextAppShell {
+        width: 100%;
+        height: 100%;
+        fullscreen-open: true;
+        mesh-backdrop: NextMockData.mesh-burgundy;
+        prev-mesh-backdrop: NextMockData.mesh-burgundy;
+        track-title: "Judul Lagu Sangat Panjang Sekali Untuk Menguji Elide Di Lebar Seribu Piksel Agar Tidak Meluber Keluar Baris";
+        track-artist: "Rantau, vander!, Pierre Lynx & Kelompok Uji Tipografi Indonesia";
+        track-artwork: NextMockData.demo-covers[1];
+        has-track-artwork: true;
+        is-playing: true;
+        is-favorite: true;
+        progress: 0.36;
+        elapsed-text: "1:14";
+        duration-text: "3:24";
+        quality-badge-text: "FLAC 44.1 kHz · 16-bit";
+        lyrics-lines: NextMockData.demo-lyrics;
+        active-lyric-index: 2;
+        lyrics-synced: true;
+        lyrics-translate-enabled: true;
+        lyrics-translate-lang-code: "id";
+        lyrics-translate-lang-label: "Indonesia";
+        lyrics-translate-bilingual: true;
+        queue-items: NextMockData.demo-tracks;
+    }
+}

@@ -1,0 +1,330 @@
+import { NextTokens } from "../tokens.slint";
+import { NextIcon, NextIconPaths } from "../icons.slint";
+import { NextTrackItem, NextAlbumItem } from "../models.slint";
+import { NextIconButton, NextHeartButton } from "Controls.slint";
+
+export component NextCover inherits Rectangle {
+    in property <image> source;
+    in property <bool> has-artwork: false;
+    in property <length> corner-radius: NextTokens.radius-control;
+    in property <string> fallback-icon: NextIconPaths.songs;
+
+    border-radius: root.corner-radius;
+    background: NextTokens.bg-artwork;
+    border-width: 1px;
+    border-color: NextTokens.border-subtle;
+    clip: true;
+
+    if !root.has-artwork: NextIcon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        icon-size: min(28px, parent.width * 0.42);
+        path-data: root.fallback-icon;
+        icon-color: NextTokens.text-muted;
+    }
+
+    if root.has-artwork: Image {
+        width: 100%;
+        height: 100%;
+        source: root.source;
+        image-fit: cover;
+        image-rendering: smooth;
+    }
+}
+
+export component NextArtistLink inherits Rectangle {
+    in property <string> artist-text;
+    in property <string> artist-id: "";
+    in property <length> font-size: NextTokens.font-caption;
+    in property <color> text-color: NextTokens.text-secondary;
+    in property <bool> clickable: true;
+    out property <length> text-preferred-width: txt.preferred-width;
+    callback artist-clicked(string, string);
+
+    height: txt.preferred-height;
+    background: transparent;
+
+    ta := TouchArea {
+        enabled: root.clickable && root.artist-text != "";
+        mouse-cursor: self.enabled ? pointer : default;
+        clicked => { root.artist-clicked(root.artist-text, root.artist-id); }
+    }
+
+    txt := Text {
+        width: 100%;
+        text: root.artist-text;
+        font-size: root.font-size;
+        color: ta.has-hover ? NextTokens.text-primary : root.text-color;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+}
+
+export component NextSongRow inherits Rectangle {
+    in property <NextTrackItem> item;
+    in property <int> row-index: -1;
+    callback play-clicked();
+    callback like-clicked();
+    callback more-clicked();
+    callback artist-clicked(string, string);
+
+    height: 56px;
+    border-radius: NextTokens.radius-control;
+    background: item.is-playing
+        ? NextTokens.accent-soft
+        : (row-ta.pressed ? NextTokens.bg-pressed : (row-ta.has-hover ? NextTokens.bg-hover : transparent));
+    animate background { duration: NextTokens.dur-fast; easing: NextTokens.ease-out; }
+
+    row-ta := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.right) {
+                root.more-clicked();
+            }
+        }
+        clicked => { root.play-clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: NextTokens.s12;
+        padding-right: NextTokens.s8;
+        spacing: NextTokens.s12;
+
+        if root.row-index >= 0: VerticalLayout {
+            alignment: center;
+            width: 24px;
+            Text {
+                text: (root.row-index + 1);
+                font-size: NextTokens.font-caption;
+                font-weight: item.is-playing ? 700 : 500;
+                color: item.is-playing ? NextTokens.accent : NextTokens.text-muted;
+                horizontal-alignment: center;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            NextCover {
+                width: 40px;
+                height: 40px;
+                corner-radius: 8px;
+                source: item.artwork;
+                has-artwork: item.has-artwork;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+
+            Text {
+                text: item.title;
+                font-size: NextTokens.font-item;
+                font-weight: 600;
+                color: item.is-playing ? NextTokens.accent : NextTokens.text-primary;
+                overflow: elide;
+            }
+
+            NextArtistLink {
+                artist-text: item.artist;
+                artist-id: item.artist-id;
+                clickable: item.artist != "";
+                artist-clicked(n, id) => { root.artist-clicked(n, id); }
+            }
+        }
+
+        if item.duration-text != "": VerticalLayout {
+            alignment: center;
+            width: 42px;
+            Text {
+                width: 100%;
+                text: item.duration-text;
+                font-size: NextTokens.font-caption;
+                color: NextTokens.text-secondary;
+                horizontal-alignment: right;
+            }
+        }
+
+        // Action buttons (their TouchArea sits above row-ta and swallows clicks)
+        HorizontalLayout {
+            spacing: 2px;
+            VerticalLayout {
+                alignment: center;
+                NextHeartButton {
+                    liked: item.is-liked;
+                    clicked => { root.like-clicked(); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                NextIconButton {
+                    icon-path: NextIconPaths.more;
+                    icon-sz: 18px;
+                    clicked => { root.more-clicked(); }
+                }
+            }
+        }
+    }
+}
+
+export component NextAlbumCard inherits Rectangle {
+    in property <NextAlbumItem> item;
+    in property <length> card-width: 168px;
+    callback clicked();
+    callback more-clicked();
+
+    width: card-width;
+    height: card-width + 52px;
+    border-radius: NextTokens.radius-card;
+    background: card-ta.has-hover ? NextTokens.bg-hover : transparent;
+    border-width: card-ta.has-hover ? 1px : 0px;
+    border-color: rgba(255, 255, 255, 0.14);
+    animate background { duration: NextTokens.dur-fast; easing: NextTokens.ease-out; }
+
+    card-ta := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(ev) => {
+            if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.right) {
+                root.more-clicked();
+            }
+        }
+        clicked => { root.clicked(); }
+    }
+
+    VerticalLayout {
+        padding: NextTokens.s8;
+        spacing: NextTokens.s8;
+
+        NextCover {
+            width: root.card-width - NextTokens.s16;
+            height: root.card-width - NextTokens.s16;
+            corner-radius: item.kind == "artist" ? (root.card-width - NextTokens.s16) / 2 : 12px;
+            fallback-icon: item.kind == "artist" ? NextIconPaths.artists : NextIconPaths.playlists;
+            source: item.artwork;
+            has-artwork: item.has-artwork;
+        }
+
+        VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: item.title;
+                font-size: NextTokens.font-item;
+                font-weight: 600;
+                color: NextTokens.text-primary;
+                overflow: elide;
+                horizontal-alignment: item.kind == "artist" ? center : left;
+            }
+            if item.subtitle != "": Text {
+                text: item.subtitle;
+                font-size: NextTokens.font-caption;
+                color: NextTokens.text-secondary;
+                overflow: elide;
+                horizontal-alignment: item.kind == "artist" ? center : left;
+            }
+        }
+    }
+}
+
+export component NextShelf inherits VerticalLayout {
+    in property <string> title;
+    in property <[NextAlbumItem]> items;
+    in property <length> card-width: 168px;
+    callback item-clicked(NextAlbumItem);
+
+    property <length> gap: NextTokens.s12;
+    property <length> stride: card-width + gap;
+    property <bool> dragging: false;
+    property <bool> drag-moved: false;
+    property <length> press-x: 0px;
+    property <length> start-x: 0px;
+
+    spacing: NextTokens.s12;
+
+    HorizontalLayout {
+        alignment: space-between;
+        Text {
+            text: root.title;
+            font-size: NextTokens.font-section;
+            font-weight: 700;
+            color: NextTokens.text-primary;
+            vertical-alignment: center;
+        }
+
+        if flick.content-width > flick.width: HorizontalLayout {
+            spacing: NextTokens.s4;
+            NextIconButton {
+                icon-path: NextIconPaths.chevron-left;
+                enabled: flick.content-x < -2px;
+                clicked => { flick.content-x = min(0px, flick.content-x + root.stride * 2); }
+            }
+            NextIconButton {
+                icon-path: NextIconPaths.chevron-right;
+                enabled: flick.content-x > -(flick.content-width - flick.width - 2px);
+                clicked => { flick.content-x = max(-(flick.content-width - flick.width), flick.content-x - root.stride * 2); }
+            }
+        }
+    }
+
+    Rectangle {
+        height: root.card-width + 52px;
+        clip: true;
+
+        // Ancestor TouchArea handles Shift+Wheel / horizontal trackpad / gap-drag WITHOUT blocking NextAlbumCard hover or clicks
+        TouchArea {
+            width: 100%;
+            height: 100%;
+            pointer-event(ev) => {
+                if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                    root.press-x = self.mouse-x;
+                    root.start-x = flick.content-x;
+                    root.drag-moved = false;
+                } else if (ev.kind == PointerEventKind.up || ev.kind == PointerEventKind.cancel) {
+                    root.dragging = false;
+                }
+            }
+            moved => {
+                if (self.pressed && abs(self.mouse-x - root.press-x) > 6px && flick.content-width > flick.width) {
+                    root.dragging = true;
+                    root.drag-moved = true;
+                    let max_s = max(0px, flick.content-width - flick.width);
+                    flick.content-x = clamp(root.start-x + (self.mouse-x - root.press-x), -max_s, 0px);
+                }
+            }
+            scroll-event(ev) => {
+                if (ev.modifiers.shift || abs(ev.delta-x) > abs(ev.delta-y)) {
+                    let delta = abs(ev.delta-x) > abs(ev.delta-y) ? ev.delta-x : ev.delta-y;
+                    let max_s = max(0px, flick.content-width - flick.width);
+                    flick.content-x = clamp(flick.content-x + delta, -max_s, 0px);
+                    return accept;
+                }
+                reject
+            }
+
+            flick := Flickable {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                interactive: false;
+                content-width: row.preferred-width;
+                content-height: parent.height;
+                animate content-x { duration: root.dragging ? 0ms : NextTokens.dur-slow; easing: NextTokens.ease-out; }
+
+                row := HorizontalLayout {
+                    spacing: root.gap;
+                    for it in root.items: NextAlbumCard {
+                        item: it;
+                        card-width: root.card-width;
+                        clicked => {
+                            if (!root.drag-moved) {
+                                root.item-clicked(it);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+}

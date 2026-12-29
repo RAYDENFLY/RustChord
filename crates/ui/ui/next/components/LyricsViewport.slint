@@ -1,0 +1,198 @@
+import { NextTokens } from "../tokens.slint";
+import { NextLyricLine } from "../models.slint";
+import { NextButton } from "Controls.slint";
+
+// Single shared synced-lyrics viewport for both SidePanel and Fullscreen Player.
+// Centers active line smoothly, pauses 3s on manual wheel scroll, and jumps cleanly via "Ikuti lirik".
+export component NextLyricsViewport inherits Rectangle {
+    in property <[NextLyricLine]> lines;
+    in property <int> active-index: -1;
+    in property <length> font-size: 18px;
+    in property <bool> synced: true;
+    in property <bool> fullscreen-mode: false;
+    in property <bool> is-instrumental: false;
+    in property <bool> is-loading: false;
+    callback seek-line(float);
+
+    property <bool> user-scrolling: false;
+    property <length> active-row-y: 0px;
+    property <length> active-row-h: 36px;
+
+    clip: true;
+    background: transparent;
+
+    pause-timer := Timer {
+        interval: 3s;
+        running: root.user-scrolling;
+        triggered => { root.user-scrolling = false; }
+    }
+
+    function target-y-for(ry: length, rh: length) -> length {
+        let max_s = max(0px, flick.content-height - flick.height);
+        let centered = ry + (rh / 2) - (flick.height / 2);
+        return -clamp(centered, 0px, max_s);
+    }
+
+    changed active-index => {
+        if (root.synced && !root.user-scrolling && root.active-index >= 0) {
+            flick.content-y = root.target-y-for(root.active-row-y, root.active-row-h);
+        }
+    }
+
+    changed active-row-y => {
+        if (root.synced && !root.user-scrolling && root.active-index >= 0) {
+            flick.content-y = root.target-y-for(root.active-row-y, root.active-row-h);
+        }
+    }
+
+    flick := Flickable {
+        width: 100%;
+        height: 100%;
+        content-height: col.preferred-height;
+        animate content-y { duration: NextTokens.dur-slow; easing: NextTokens.ease-out; }
+
+        col := VerticalLayout {
+            padding-top: root.fullscreen-mode ? NextTokens.s24 : NextTokens.s16;
+            padding-bottom: root.fullscreen-mode ? NextTokens.s32 : NextTokens.s16;
+            spacing: root.fullscreen-mode ? 20px : NextTokens.s12;
+
+            for line[idx] in root.lines: Rectangle {
+                property <bool> is-active: idx == root.active-index;
+                property <int> dist: abs(idx - root.active-index);
+                property <bool> is-dots: line.text == "..." || line.text == "• • •";
+                property <bool> has-tr: !is-dots && line.translated-text != "";
+                height: (is-dots ? 28px : (ltxt.preferred-height + (has-tr ? trtxt.preferred-height + 4px : 0px))) + NextTokens.s8;
+                border-radius: NextTokens.radius-control;
+                background: lta.has-hover ? NextTokens.bg-hover : transparent;
+
+                init => {
+                    if (self.is-active) {
+                        root.active-row-y = self.y;
+                        root.active-row-h = self.height;
+                    }
+                }
+                changed is-active => {
+                    if (self.is-active) {
+                        root.active-row-y = self.y;
+                        root.active-row-h = self.height;
+                    }
+                }
+                changed y => {
+                    if (self.is-active) {
+                        root.active-row-y = self.y;
+                    }
+                }
+                changed height => {
+                    if (self.is-active) {
+                        root.active-row-h = self.height;
+                    }
+                }
+
+                lta := TouchArea {
+                    mouse-cursor: line.has-timestamp ? pointer : default;
+                    clicked => {
+                        if (line.has-timestamp) {
+                            root.user-scrolling = false;
+                            root.seek-line(line.start-secs);
+                        }
+                    }
+                }
+
+                // Instrumental pause: three subtle dots at line position
+                if is-dots: HorizontalLayout {
+                    x: root.fullscreen-mode ? 0px : NextTokens.s8;
+                    y: (parent.height - 10px) / 2;
+                    spacing: 8px;
+                    height: 10px;
+                    for d in [0, 1, 2]: Rectangle {
+                        width: 8px;
+                        height: 8px;
+                        border-radius: 4px;
+                        background: NextTokens.text-primary;
+                        opacity: idx == root.active-index ? 0.90 : 0.30;
+                    }
+                }
+
+                ltxt := Text {
+                    x: root.fullscreen-mode ? 0px : NextTokens.s8;
+                    y: NextTokens.s4;
+                    width: max(0px, parent.width - (root.fullscreen-mode ? 0px : NextTokens.s16));
+                    visible: !is-dots;
+                    text: line.text;
+                    font-size: root.font-size;
+                    font-weight: root.fullscreen-mode ? 700 : (idx == root.active-index ? 700 : 500);
+                    color: idx == root.active-index ? NextTokens.text-primary : (root.fullscreen-mode ? rgba(255, 255, 255, 0.60) : NextTokens.text-secondary);
+                    opacity: !root.synced ? 0.88 : (idx == root.active-index ? 1.0 : (dist == 1 ? 0.50 : (dist == 2 ? 0.30 : 0.18)));
+                    wrap: word-wrap;
+                }
+
+                trtxt := Text {
+                    x: root.fullscreen-mode ? 0px : NextTokens.s8;
+                    y: NextTokens.s4 + ltxt.preferred-height + 4px;
+                    width: max(0px, parent.width - (root.fullscreen-mode ? 0px : NextTokens.s16));
+                    visible: has-tr;
+                    text: line.translated-text;
+                    font-size: root.fullscreen-mode ? max(15px, root.font-size * 0.54) : max(12px, root.font-size * 0.78);
+                    font-weight: 500;
+                    color: idx == root.active-index ? #FFFFFF : NextTokens.text-secondary;
+                    opacity: !root.synced ? 0.70 : (idx == root.active-index ? 0.78 : (dist == 1 ? 0.38 : (dist == 2 ? 0.22 : 0.14)));
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+
+    // Loading shimmer 4-line skeleton
+    if root.is-loading: VerticalLayout {
+        y: (parent.height - self.preferred-height) / 2;
+        spacing: 16px;
+        for w_frac in [0.78, 0.62, 0.85, 0.50]: Rectangle {
+            width: parent.width * w_frac;
+            height: 28px;
+            border-radius: 8px;
+            background: rgba(255, 255, 255, 0.10);
+        }
+    }
+
+    // Instrumental song centered one-sentence state
+    if !root.is-loading && root.is-instrumental: Text {
+        x: 0px;
+        y: (parent.height - self.preferred-height) / 2;
+        width: parent.width;
+        text: "Lagu instrumental — tanpa lirik.";
+        font-size: 20px;
+        font-weight: 600;
+        color: NextTokens.text-secondary;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+
+    // Manual wheel detection overlay
+    TouchArea {
+        scroll-event(ev) => {
+            root.user-scrolling = true;
+            pause-timer.restart();
+            let max_s = max(0px, flick.content-height - flick.height);
+            flick.content-y = clamp(flick.content-y + ev.delta-y, -max_s, 0px);
+            accept
+        }
+    }
+
+    // "Ikuti lirik" button appears only while user-scrolling; jumps directly from current content-y
+    if root.user-scrolling && root.synced && root.active-index >= 0: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - NextTokens.s12;
+        width: follow-btn.preferred-width;
+        height: 36px;
+
+        follow-btn := NextButton {
+            label: "Ikuti lirik";
+            primary: true;
+            clicked => {
+                let target = root.target-y-for(root.active-row-y, root.active-row-h);
+                root.user-scrolling = false;
+                flick.content-y = target;
+            }
+        }
+    }
+}

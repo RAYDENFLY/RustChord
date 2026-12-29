@@ -668,6 +668,32 @@ fn parse_shelf(shelf: &Value, is_carousel: bool) -> Option<InnertubeHomeShelf> {
         }
     }
 
+    let more_endpoint = if is_carousel {
+        shelf
+            .get("header")
+            .and_then(|h| h.get("musicCarouselShelfBasicHeaderRenderer"))
+            .and_then(|r| r.get("moreContentButton"))
+            .and_then(|b| b.get("buttonRenderer"))
+            .and_then(|b| b.get("navigationEndpoint"))
+            .and_then(|n| n.get("browseEndpoint"))
+    } else {
+        shelf
+            .get("bottomEndpoint")
+            .and_then(|n| n.get("browseEndpoint"))
+    };
+    let more_browse_id = more_endpoint
+        .and_then(|ep| ep.get("browseId"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let more_params = more_endpoint
+        .and_then(|ep| ep.get("params"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
     if tracks.is_empty() && items.is_empty() {
         return None;
     }
@@ -677,6 +703,8 @@ fn parse_shelf(shelf: &Value, is_carousel: bool) -> Option<InnertubeHomeShelf> {
         strapline,
         tracks,
         items,
+        more_browse_id,
+        more_params,
     })
 }
 
@@ -911,10 +939,10 @@ pub fn parse_artist_page(root: &Value, browse_id: &str) -> InnertubeArtistPage {
     let mut shelves = Vec::new();
     collect_shelves(root, &mut shelves);
 
-    if let Some(first_plain) = shelves.first()
-        && !first_plain.tracks.is_empty()
-    {
-        page.top_songs = first_plain
+    if let Some(song_shelf) = shelves.iter().find(|s| !s.tracks.is_empty()) {
+        page.songs_browse_id = song_shelf.more_browse_id.clone();
+        page.songs_params = song_shelf.more_params.clone();
+        page.top_songs = song_shelf
             .tracks
             .iter()
             .cloned()
@@ -1103,5 +1131,89 @@ mod tests {
         let page = parse_watch_next_page(&payload);
         assert_eq!(page.tracks.len(), 1);
         assert_eq!(page.continuation.as_deref(), Some("RADIO_CONT_TOKEN_123"));
+    }
+
+    #[test]
+    fn parse_artist_page_extracts_songs_browse_and_carousel_more_endpoints() {
+        let payload = serde_json::json!({
+            "header": {
+                "musicImmersiveHeaderRenderer": {
+                    "title": { "runs": [{ "text": "Rantau" }] }
+                }
+            },
+            "contents": {
+                "singleColumnBrowseResultsRenderer": {
+                    "tabs": [{
+                        "tabRenderer": {
+                            "content": {
+                                "sectionListRenderer": {
+                                    "contents": [
+                                        {
+                                            "musicCarouselShelfRenderer": {
+                                                "header": {
+                                                    "musicCarouselShelfBasicHeaderRenderer": {
+                                                        "title": { "runs": [{ "text": "Albums" }] },
+                                                        "moreContentButton": {
+                                                            "buttonRenderer": {
+                                                                "navigationEndpoint": {
+                                                                    "browseEndpoint": {
+                                                                        "browseId": "MPAD_ALBUMS_1",
+                                                                        "params": "ALB_PARAMS"
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                "contents": [{
+                                                    "musicTwoRowItemRenderer": {
+                                                        "title": { "runs": [{ "text": "Sore di Selatan" }] },
+                                                        "subtitle": { "runs": [{ "text": "2025" }] },
+                                                        "navigationEndpoint": {
+                                                            "browseEndpoint": { "browseId": "MPREb_1" }
+                                                        }
+                                                    }
+                                                }]
+                                            }
+                                        },
+                                        {
+                                            "musicShelfRenderer": {
+                                                "title": { "runs": [{ "text": "Songs" }] },
+                                                "bottomEndpoint": {
+                                                    "browseEndpoint": {
+                                                        "browseId": "VL_ALL_SONGS",
+                                                        "params": "SONG_PARAMS"
+                                                    }
+                                                },
+                                                "contents": [{
+                                                    "musicResponsiveListItemRenderer": {
+                                                        "playlistItemData": { "videoId": "vid_a" },
+                                                        "flexColumns": [{
+                                                            "musicResponsiveListItemFlexColumnRenderer": {
+                                                                "text": { "runs": [{ "text": "Lagu Satu" }] }
+                                                            }
+                                                        }]
+                                                    }
+                                                }]
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }]
+                }
+            }
+        });
+        let page = parse_artist_page(&payload, "UC_TEST");
+        assert_eq!(page.top_songs.len(), 1);
+        assert_eq!(page.top_songs[0].video_id, "vid_a");
+        assert_eq!(page.songs_browse_id.as_deref(), Some("VL_ALL_SONGS"));
+        assert_eq!(page.songs_params.as_deref(), Some("SONG_PARAMS"));
+        assert_eq!(
+            page.shelves[0].more_browse_id.as_deref(),
+            Some("MPAD_ALBUMS_1")
+        );
+        assert_eq!(page.shelves[0].more_params.as_deref(), Some("ALB_PARAMS"));
     }
 }

@@ -39,7 +39,9 @@ tracing-subscriber.workspace = true
 url.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
+raw-window-handle = "0.6"
 webview2-com.workspace = true
+window-vibrancy = "0.9"
 windows.workspace = true
 mimalloc = { workspace = true, optional = true }
 

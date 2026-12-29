@@ -20,12 +20,7 @@ pub struct PcmResampler {
 
 impl PcmResampler {
     pub fn new(src_rate_hz: u32, dst_rate_hz: u32, channels: u8) -> Result<Self, OutputError> {
-        Self::with_preset(
-            src_rate_hz,
-            dst_rate_hz,
-            channels,
-            ResamplerPreset::Balanced,
-        )
+        Self::with_preset(src_rate_hz, dst_rate_hz, channels, ResamplerPreset::High)
     }
 
     pub fn with_preset(

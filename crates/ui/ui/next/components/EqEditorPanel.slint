@@ -1,0 +1,609 @@
+import { NextTokens } from "../tokens.slint";
+import { NextTabItem, NextEqFilterItem, NextGeqBandItem, NextAutoEqItem } from "../models.slint";
+import { NextButton, NextToggle, NextSegmentedTabBar } from "Controls.slint";
+import { NextGlassPanel } from "GlassPanel.slint";
+
+export component EqEditorPanel inherits VerticalLayout {
+    in property <image> backdrop;
+    in property <length> win-w: 1280px;
+    in property <length> win-h: 820px;
+    in property <bool> disabled: false;
+    in property <float> text-scale: 1.0;
+
+    in-out property <bool> eq-enabled: true;
+    in-out property <string> active-preset: "Harman IEM 2019";
+    in-out property <bool> auto-preset-per-device: true;
+    in-out property <bool> ab-bypass: false;
+    in property <string> level-vs-orig-text: "+0.0 LU";
+    in-out property <bool> auto-headroom: true;
+    in property <string> headroom-text: "-6.2 dB";
+    in property <string> active-device-name: "Speakers (USB-C DAC)";
+
+    // Tabs: "parametric", "graphic", "convolution", "text", "autoeq"
+    in-out property <string> editor-tab: "parametric";
+    // Channels: "all", "L", "R", "M", "S"
+    in-out property <string> channel-tab: "all";
+
+    // Filter table & interactive graph
+    in-out property <[NextEqFilterItem]> filters: [
+        { id: 1, enabled: true, channel: "all", filter-type: "LSC", freq-hz: 105, gain-db: 5.5, q: 0.71, x-norm: 0.240, y-norm: 0.385 },
+        { id: 2, enabled: true, channel: "all", filter-type: "PK", freq-hz: 240, gain-db: -2.2, q: 1.40, x-norm: 0.360, y-norm: 0.546 },
+        { id: 3, enabled: true, channel: "all", filter-type: "PK", freq-hz: 2800, gain-db: -3.4, q: 2.10, x-norm: 0.715, y-norm: 0.571 },
+        { id: 4, enabled: true, channel: "all", filter-type: "HSC", freq-hz: 9500, gain-db: 2.8, q: 0.70, x-norm: 0.892, y-norm: 0.442 },
+    ];
+    in-out property <int> selected-filter-id: 1;
+    in property <string> combined-curve-svg: "M 0 38 L 40 38 L 80 42 L 130 50 L 180 54 L 240 50 L 320 50 L 410 57 L 480 49 L 540 44 L 600 44";
+
+    // Graphic EQ
+    in-out property <bool> geq-31-mode: true;
+    in-out property <[NextGeqBandItem]> geq-bands: [
+        { freq-label: "20", gain-db: 0.0 }, { freq-label: "31", gain-db: 1.5 },
+        { freq-label: "63", gain-db: 3.0 }, { freq-label: "125", gain-db: 1.0 },
+        { freq-label: "250", gain-db: -1.5 }, { freq-label: "500", gain-db: -0.5 },
+        { freq-label: "1k", gain-db: 0.0 }, { freq-label: "2k", gain-db: -2.0 },
+        { freq-label: "4k", gain-db: -1.0 }, { freq-label: "8k", gain-db: 2.0 },
+        { freq-label: "12k", gain-db: 2.5 }, { freq-label: "16k", gain-db: 1.0 },
+    ];
+
+    // Convolution
+    in-out property <bool> conv-enabled: false;
+    in property <string> conv-file-name: "HD600_Harman_48k.wav";
+    in-out property <string> conv-channel-mode: "Stereo -> Stereo";
+    in-out property <bool> conv-normalize: true;
+    in property <string> conv-norm-level-text: "-3.4 dB";
+
+    // Raw APO Text
+    in-out property <string> raw-apo-text: "Preamp: -6.2 dB\nFilter 1: ON LSC Fc 105 Hz Gain 5.5 dB Q 0.71\nFilter 2: ON PK Fc 240 Hz Gain -2.2 dB Q 1.40\nFilter 3: ON PK Fc 2800 Hz Gain -3.4 dB Q 2.10\nFilter 4: ON HSC Fc 9500 Hz Gain 2.8 dB Q 0.70";
+    in property <string> raw-apo-validation: "Valid · 4 filter aktif";
+    in property <bool> raw-apo-has-error: false;
+
+    // AutoEQ search
+    in-out property <string> autoeq-query: "";
+    in property <[NextAutoEqItem]> autoeq-results: [
+        { name: "Sennheiser HD 600", target: "Harman Over-Ear 2018", preamp-db: -6.4, source-label: "Lokal" },
+        { name: "Moondrop Blessing 2", target: "Harman In-Ear 2019", preamp-db: -5.8, source-label: "Lokal" },
+        { name: "Sony WH-1000XM5", target: "Harman Over-Ear 2018", preamp-db: -7.1, source-label: "Unduh (tanpa pelacakan)" },
+    ];
+
+    callback toggle-eq();
+    callback toggle-ab();
+    callback toggle-auto-headroom();
+    callback toggle-auto-preset-per-device();
+    callback preset-action(string);
+    callback drag-filter(int, float, float);
+    callback finish-filter-drag();
+    callback wheel-filter-q(int, float);
+    callback toggle-filter-enabled(int);
+    callback add-filter();
+    callback duplicate-filter(int);
+    callback delete-filter(int);
+    callback sort-filters();
+    callback toggle-geq-mode();
+    callback set-geq-band(int, float);
+    callback toggle-conv-enabled();
+    callback pick-ir-file();
+    callback cycle-conv-channel-mode();
+    callback toggle-conv-normalize();
+    callback apply-raw-apo();
+    callback export-rew();
+    callback search-autoeq(string);
+    callback apply-autoeq(int);
+
+    spacing: NextTokens.s16;
+    opacity: root.disabled ? 0.52 : 1.0;
+
+    // 1. Top Bar: Preset, A/B Level-Matched, Headroom
+    NextGlassPanel {
+        width: 100%;
+        height: top-col.preferred-height;
+        backdrop: root.backdrop;
+        win-w: root.win-w;
+        win-h: root.win-h;
+        corner-radius: NextTokens.radius-card;
+        top-col := VerticalLayout {
+            width: 100%;
+            padding: NextTokens.s16;
+            spacing: NextTokens.s12;
+
+            HorizontalLayout {
+                spacing: NextTokens.s12;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    Text {
+                        text: "Preset: " + root.active-preset;
+                        font-size: 14px * root.text-scale;
+                        font-weight: 600;
+                        color: NextTokens.text-primary;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: "Perangkat: " + root.active-device-name + " · Headroom: " + root.headroom-text;
+                        font-size: 11px * root.text-scale;
+                        color: NextTokens.text-secondary;
+                        overflow: elide;
+                    }
+                }
+                NextButton {
+                    label: root.ab-bypass ? "A/B: Asli" : "A/B: EQ";
+                    primary: !root.ab-bypass;
+                    enabled: !root.disabled;
+                    clicked => { root.ab-bypass = !root.ab-bypass; root.toggle-ab(); }
+                }
+                NextToggle {
+                    checked <=> root.eq-enabled;
+                    enabled: !root.disabled;
+                    toggled(v) => { root.toggle-eq(); }
+                }
+            }
+
+            // Preset actions
+            HorizontalLayout {
+                spacing: NextTokens.s8;
+                NextButton { label: "Simpan"; enabled: !root.disabled; clicked => { root.preset-action("save"); } }
+                NextButton { label: "Duplikat"; enabled: !root.disabled; clicked => { root.preset-action("duplicate"); } }
+                NextButton { label: "Ganti Nama"; enabled: !root.disabled; clicked => { root.preset-action("rename"); } }
+                NextButton { label: "Hapus"; enabled: !root.disabled; clicked => { root.preset-action("delete"); } }
+                NextButton { label: "Impor"; enabled: !root.disabled; clicked => { root.preset-action("import"); } }
+                NextButton { label: "Ekspor"; enabled: !root.disabled; clicked => { root.preset-action("export"); } }
+                Rectangle { horizontal-stretch: 1; }
+            }
+
+            HorizontalLayout {
+                spacing: NextTokens.s16;
+                HorizontalLayout {
+                    spacing: NextTokens.s8;
+                    Text { text: "Auto-preset per perangkat"; font-size: 12px * root.text-scale; color: NextTokens.text-secondary; vertical-alignment: center; }
+                    NextToggle { checked <=> root.auto-preset-per-device; enabled: !root.disabled; toggled(v) => { root.toggle-auto-preset-per-device(); } }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Text {
+                    text: "Level vs asli: " + root.level-vs-orig-text;
+                    font-size: 11px * root.text-scale;
+                    color: NextTokens.text-secondary;
+                    vertical-alignment: center;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                HorizontalLayout {
+                    spacing: NextTokens.s8;
+                    Text { text: "Headroom otomatis"; font-size: 12px * root.text-scale; color: NextTokens.text-secondary; vertical-alignment: center; }
+                    NextToggle { checked <=> root.auto-headroom; enabled: !root.disabled; toggled(v) => { root.toggle-auto-headroom(); } }
+                }
+            }
+        }
+    }
+
+    // 2. Interactive Log-Scale Frequency Response Graph (20 Hz - 20 kHz, +/-24 dB)
+    NextGlassPanel {
+        width: 100%;
+        height: graph-col.preferred-height;
+        backdrop: root.backdrop;
+        win-w: root.win-w;
+        win-h: root.win-h;
+        corner-radius: NextTokens.radius-card;
+        graph-col := VerticalLayout {
+            width: 100%;
+            padding: NextTokens.s16;
+            spacing: NextTokens.s8;
+
+            HorizontalLayout {
+                Text {
+                    text: "Respons Frekuensi (20 Hz – 20 kHz · ±24 dB)";
+                    font-size: 12px * root.text-scale;
+                    font-weight: 600;
+                    color: NextTokens.text-secondary;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: "Seret titik untuk Frek/Gain · Gulir mouse untuk Q";
+                    font-size: 11px * root.text-scale;
+                    color: NextTokens.text-muted;
+                }
+            }
+
+            graph := Rectangle {
+                property <int> active-drag-id: -1;
+                height: 196px;
+                border-radius: NextTokens.radius-control;
+                background: rgba(8, 8, 12, 0.55);
+                border-width: 1px;
+                border-color: rgba(255, 255, 255, 0.10);
+                clip: true;
+
+                // Horizontal dB lines (+12, 0, -12)
+                Rectangle { x: 0px; y: parent.height * 0.25; width: 100%; height: 1px; background: rgba(255, 255, 255, 0.06); }
+                Rectangle { x: 0px; y: parent.height * 0.50; width: 100%; height: 1px; background: rgba(255, 255, 255, 0.16); }
+                Rectangle { x: 0px; y: parent.height * 0.75; width: 100%; height: 1px; background: rgba(255, 255, 255, 0.06); }
+
+                // Vertical log grid lines (50, 100, 200, 500, 1k, 2k, 5k, 10k)
+                for frac in [0.133, 0.233, 0.333, 0.466, 0.566, 0.666, 0.799, 0.899]: Rectangle {
+                    x: parent.width * frac;
+                    y: 0px;
+                    width: 1px;
+                    height: 100%;
+                    background: rgba(255, 255, 255, 0.06);
+                }
+
+                // Combined response curve
+                Path {
+                    width: 100%;
+                    height: 100%;
+                    viewbox-x: 0; viewbox-y: 0; viewbox-width: 600; viewbox-height: 100;
+                    stroke: NextTokens.accent;
+                    stroke-width: 2.2px;
+                    fill: transparent;
+                    commands: root.combined-curve-svg;
+                }
+
+                // Draggable filter nodes (28x28 transparent hitbox with 12-16px visual dot centered inside)
+                for f in root.filters: Rectangle {
+                    property <bool> is-sel: f.id == root.selected-filter-id;
+                    property <length> dot-sz: is-sel ? 16px : 12px;
+                    x: clamp(f.x-norm, 0.02, 0.98) * parent.width - self.width / 2;
+                    y: clamp(f.y-norm, 0.06, 0.94) * parent.height - self.height / 2;
+                    width: 28px;
+                    height: 28px;
+                    background: transparent;
+
+                    Rectangle {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: parent.dot-sz;
+                        height: parent.dot-sz;
+                        border-radius: self.width / 2;
+                        background: f.enabled ? (parent.is-sel ? #FFFFFF : NextTokens.accent) : rgba(255, 255, 255, 0.30);
+                        border-width: 2px;
+                        border-color: parent.is-sel ? NextTokens.accent : rgba(255, 255, 255, 0.85);
+                    }
+
+                    node-ta := TouchArea {
+                        enabled: !root.disabled;
+                        mouse-cursor: pointer;
+                        clicked => { root.selected-filter-id = f.id; }
+                        pointer-event(ev) => {
+                            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                                root.selected-filter-id = f.id;
+                                graph.active-drag-id = f.id;
+                            } else if ((ev.kind == PointerEventKind.up && ev.button == PointerEventButton.left) || ev.kind == PointerEventKind.cancel) {
+                                if (graph.active-drag-id != -1) {
+                                    graph.active-drag-id = -1;
+                                    root.finish-filter-drag();
+                                }
+                            }
+                        }
+                        moved => {
+                            if (self.pressed && graph.active-drag-id == f.id) {
+                                root.selected-filter-id = f.id;
+                                root.drag-filter(
+                                    f.id,
+                                    clamp((self.mouse-x + parent.x) / max(1px, graph.width), 0.0, 1.0),
+                                    clamp((self.mouse-y + parent.y) / max(1px, graph.height), 0.0, 1.0)
+                                );
+                            }
+                        }
+                        scroll-event(ev) => {
+                            root.wheel-filter-q(f.id, ev.delta-y > 0px ? 0.1 : -0.1);
+                            accept
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                for lbl in ["20 Hz", "100 Hz", "500 Hz", "1 kHz", "5 kHz", "20 kHz"]: Text {
+                    text: lbl;
+                    font-size: 10px;
+                    color: NextTokens.text-muted;
+                    horizontal-stretch: 1;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+    }
+
+    // 3. Channel Selector + Editor Mode Tabs
+    NextSegmentedTabBar {
+        tabs: [
+            { id: "all", label: "Semua" },
+            { id: "L", label: "Kiri" },
+            { id: "R", label: "Kanan" },
+            { id: "M", label: "Mid" },
+            { id: "S", label: "Side" },
+        ];
+        active-index: root.channel-tab == "L" ? 1 : (root.channel-tab == "R" ? 2 : (root.channel-tab == "M" ? 3 : (root.channel-tab == "S" ? 4 : 0)));
+        tab-selected(idx, id) => { root.channel-tab = id; }
+    }
+
+    NextSegmentedTabBar {
+        tabs: [
+            { id: "parametric", label: "Filter" },
+            { id: "graphic", label: "Graphic EQ" },
+            { id: "convolution", label: "Konvolusi" },
+            { id: "text", label: "Teks APO" },
+            { id: "autoeq", label: "AutoEQ" },
+        ];
+        active-index: root.editor-tab == "graphic" ? 1 : (root.editor-tab == "convolution" ? 2 : (root.editor-tab == "text" ? 3 : (root.editor-tab == "autoeq" ? 4 : 0)));
+        tab-selected(idx, id) => { root.editor-tab = id; }
+    }
+
+    // 4a. Parametric Filter Table
+    if root.editor-tab == "parametric": NextGlassPanel {
+        width: 100%;
+        height: param-col.preferred-height;
+        backdrop: root.backdrop;
+        win-w: root.win-w;
+        win-h: root.win-h;
+        corner-radius: NextTokens.radius-card;
+        param-col := VerticalLayout {
+            width: 100%;
+            padding: NextTokens.s16;
+            spacing: NextTokens.s8;
+
+            HorizontalLayout {
+                spacing: NextTokens.s8;
+                Text { text: "Daftar Filter (" + root.channel-tab + ")"; font-size: 13px * root.text-scale; font-weight: 600; color: NextTokens.text-primary; horizontal-stretch: 1; vertical-alignment: center; }
+                NextButton { label: "Urutkan Hz"; enabled: !root.disabled; clicked => { root.sort-filters(); } }
+                NextButton { label: "+ Tambah Filter"; primary: true; enabled: !root.disabled; clicked => { root.add-filter(); } }
+            }
+
+            // Table Header
+            HorizontalLayout {
+                spacing: NextTokens.s8;
+                padding-top: NextTokens.s4;
+                Text { text: "Aktif"; width: 46px; font-size: 11px; color: NextTokens.text-muted; }
+                Text { text: "Tipe"; width: 64px; font-size: 11px; color: NextTokens.text-muted; }
+                Text { text: "Frek (Hz)"; width: 84px; font-size: 11px; color: NextTokens.text-muted; }
+                Text { text: "Gain (dB)"; width: 76px; font-size: 11px; color: NextTokens.text-muted; }
+                Text { text: "Q"; width: 60px; font-size: 11px; color: NextTokens.text-muted; }
+                Text { text: "Aksi"; horizontal-stretch: 1; font-size: 11px; color: NextTokens.text-muted; horizontal-alignment: right; }
+            }
+
+            for f in root.filters: Rectangle {
+                height: 38px;
+                border-radius: NextTokens.radius-control;
+                background: f.id == root.selected-filter-id ? rgba(255, 255, 255, 0.08) : rgba(255, 255, 255, 0.03);
+                HorizontalLayout {
+                    padding-left: NextTokens.s8;
+                    padding-right: NextTokens.s8;
+                    spacing: NextTokens.s8;
+                    VerticalLayout { alignment: center; width: 46px; NextToggle { checked: f.enabled; enabled: !root.disabled; toggled(v) => { root.toggle-filter-enabled(f.id); } } }
+                    Text { text: f.filter-type; width: 64px; font-size: 12px * root.text-scale; font-weight: 600; color: NextTokens.text-primary; vertical-alignment: center; }
+                    Text { text: Math.round(f.freq-hz) + " Hz"; width: 84px; font-size: 12px * root.text-scale; color: NextTokens.text-primary; vertical-alignment: center; }
+                    Text { text: (f.gain-db >= 0 ? "+" : "") + (Math.round(f.gain-db * 10) / 10) + " dB"; width: 76px; font-size: 12px * root.text-scale; color: NextTokens.text-primary; vertical-alignment: center; }
+                    Text { text: (Math.round(f.q * 100) / 100) + ""; width: 60px; font-size: 12px * root.text-scale; color: NextTokens.text-secondary; vertical-alignment: center; }
+                    HorizontalLayout {
+                        horizontal-stretch: 1;
+                        alignment: end;
+                        spacing: NextTokens.s4;
+                        NextButton { label: "Duplikat"; enabled: !root.disabled; clicked => { root.duplicate-filter(f.id); } }
+                        NextButton { label: "Hapus"; enabled: !root.disabled; clicked => { root.delete-filter(f.id); } }
+                    }
+                }
+            }
+        }
+    }
+
+    // 4b. Graphic EQ Tab (31 / 15 Band)
+    if root.editor-tab == "graphic": NextGlassPanel {
+        width: 100%;
+        height: geq-col.preferred-height;
+        backdrop: root.backdrop;
+        win-w: root.win-w;
+        win-h: root.win-h;
+        corner-radius: NextTokens.radius-card;
+        geq-col := VerticalLayout {
+            width: 100%;
+            padding: NextTokens.s16;
+            spacing: NextTokens.s12;
+            HorizontalLayout {
+                Text { text: root.geq-31-mode ? "Graphic EQ 31-Band (1/3 Oktaf)" : "Graphic EQ 15-Band (2/3 Oktaf)"; font-size: 13px * root.text-scale; font-weight: 600; color: NextTokens.text-primary; horizontal-stretch: 1; vertical-alignment: center; }
+                NextButton { label: root.geq-31-mode ? "Mode 15-Band" : "Mode 31-Band"; enabled: !root.disabled; clicked => { root.geq-31-mode = !root.geq-31-mode; root.toggle-geq-mode(); } }
+                NextButton { label: "Impor GraphicEQ AutoEQ"; enabled: !root.disabled; clicked => { root.preset-action("import-geq"); } }
+            }
+            HorizontalLayout {
+                height: 140px;
+                spacing: NextTokens.s4;
+                for b[bidx] in root.geq-bands: VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: NextTokens.s4;
+                    Text { text: (b.gain-db >= 0 ? "+" : "") + (Math.round(b.gain-db * 10) / 10); font-size: 10px; color: NextTokens.text-secondary; horizontal-alignment: center; }
+                    Rectangle {
+                        vertical-stretch: 1;
+                        geq-ta := TouchArea {
+                            enabled: !root.disabled;
+                            mouse-cursor: pointer;
+                            pointer-event(ev) => {
+                                if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                                    root.set-geq-band(bidx, clamp((0.5 - (self.mouse-y / max(1px, parent.height))) * 48.0, -24.0, 24.0));
+                                }
+                            }
+                            moved => {
+                                if (self.pressed) {
+                                    root.set-geq-band(bidx, clamp((0.5 - (self.mouse-y / max(1px, parent.height))) * 48.0, -24.0, 24.0));
+                                }
+                            }
+                            clicked => {
+                                root.set-geq-band(bidx, clamp((0.5 - (self.mouse-y / max(1px, parent.height))) * 48.0, -24.0, 24.0));
+                            }
+                        }
+                        Rectangle {
+                            width: 6px;
+                            height: 100%;
+                            x: (parent.width - self.width) / 2;
+                            border-radius: 3px;
+                            background: rgba(255, 255, 255, 0.14);
+                        }
+                        Rectangle {
+                            width: 14px;
+                            height: 14px;
+                            border-radius: 7px;
+                            x: (parent.width - self.width) / 2;
+                            y: clamp(0.5 - b.gain-db / 48.0, 0.0, 1.0) * (parent.height - self.height);
+                            background: NextTokens.accent;
+                        }
+                    }
+                    Text { text: b.freq-label; font-size: 10px; color: NextTokens.text-muted; horizontal-alignment: center; }
+                }
+            }
+        }
+    }
+
+    // 4c. Convolution Tab
+    if root.editor-tab == "convolution": NextGlassPanel {
+        width: 100%;
+        height: conv-col.preferred-height;
+        backdrop: root.backdrop;
+        win-w: root.win-w;
+        win-h: root.win-h;
+        corner-radius: NextTokens.radius-card;
+        conv-col := VerticalLayout {
+            width: 100%;
+            padding: NextTokens.s16;
+            spacing: NextTokens.s12;
+            HorizontalLayout {
+                spacing: NextTokens.s12;
+                Text { text: "Konvolusi Impulse Response (WAV / FLAC)"; font-size: 13px * root.text-scale; font-weight: 600; color: NextTokens.text-primary; horizontal-stretch: 1; vertical-alignment: center; }
+                NextToggle { checked <=> root.conv-enabled; enabled: !root.disabled; toggled(v) => { root.toggle-conv-enabled(); } }
+            }
+            HorizontalLayout {
+                spacing: NextTokens.s8;
+                Text { text: "Berkas IR: " + root.conv-file-name; font-size: 12px * root.text-scale; color: NextTokens.text-secondary; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                NextButton { label: "Pilih IR..."; primary: true; enabled: !root.disabled; clicked => { root.pick-ir-file(); } }
+            }
+            HorizontalLayout {
+                spacing: NextTokens.s12;
+                NextButton { label: "Kanal: " + root.conv-channel-mode; enabled: !root.disabled; clicked => { root.cycle-conv-channel-mode(); } }
+                HorizontalLayout {
+                    spacing: NextTokens.s8;
+                    Text { text: "Normalisasi (" + root.conv-norm-level-text + ")"; font-size: 12px * root.text-scale; color: NextTokens.text-secondary; vertical-alignment: center; }
+                    NextToggle { checked <=> root.conv-normalize; enabled: !root.disabled; toggled(v) => { root.toggle-conv-normalize(); } }
+                }
+            }
+            // IR Waveform preview placeholder
+            Rectangle {
+                height: 76px;
+                border-radius: NextTokens.radius-control;
+                background: rgba(8, 8, 12, 0.55);
+                border-width: 1px;
+                border-color: rgba(255, 255, 255, 0.10);
+                Path {
+                    width: 100%; height: 100%;
+                    viewbox-x: 0; viewbox-y: 0; viewbox-width: 400; viewbox-height: 60;
+                    stroke: NextTokens.accent;
+                    stroke-width: 1.6px;
+                    fill: transparent;
+                    commands: "M 12 30 L 18 6 L 24 54 L 30 14 L 38 44 L 48 22 L 62 36 L 80 27 L 110 32 L 160 29 L 240 30 L 388 30";
+                }
+            }
+        }
+    }
+
+    // 4d. Raw Equalizer APO Text Tab
+    if root.editor-tab == "text": NextGlassPanel {
+        width: 100%;
+        height: txt-col.preferred-height;
+        backdrop: root.backdrop;
+        win-w: root.win-w;
+        win-h: root.win-h;
+        corner-radius: NextTokens.radius-card;
+        txt-col := VerticalLayout {
+            width: 100%;
+            padding: NextTokens.s16;
+            spacing: NextTokens.s12;
+            HorizontalLayout {
+                Text { text: "Konfigurasi Equalizer APO (Teks Mentah)"; font-size: 13px * root.text-scale; font-weight: 600; color: NextTokens.text-primary; horizontal-stretch: 1; vertical-alignment: center; }
+                Text { text: root.raw-apo-validation; font-size: 11px * root.text-scale; color: root.raw-apo-has-error ? #FF6B6B : #5CE08A; vertical-alignment: center; }
+            }
+            Rectangle {
+                height: 128px;
+                border-radius: NextTokens.radius-control;
+                background: rgba(8, 8, 12, 0.60);
+                border-width: 1px;
+                border-color: rgba(255, 255, 255, 0.12);
+                HorizontalLayout {
+                    padding: NextTokens.s8;
+                    spacing: NextTokens.s8;
+                    Text {
+                        text: "1\n2\n3\n4\n5";
+                        font-size: 12px;
+                        color: NextTokens.text-muted;
+                        width: 20px;
+                    }
+                    TextInput {
+                        text <=> root.raw-apo-text;
+                        font-size: 12px;
+                        color: NextTokens.text-primary;
+                        single-line: false;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                        enabled: !root.disabled;
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: NextTokens.s8;
+                Rectangle { horizontal-stretch: 1; }
+                NextButton { label: "Ekspor REW"; enabled: !root.disabled; clicked => { root.export-rew(); } }
+                NextButton { label: "Terapkan Teks"; primary: true; enabled: !root.disabled; clicked => { root.apply-raw-apo(); } }
+            }
+        }
+    }
+
+    // 4e. AutoEQ Search Tab
+    if root.editor-tab == "autoeq": NextGlassPanel {
+        width: 100%;
+        height: aeq-col.preferred-height;
+        backdrop: root.backdrop;
+        win-w: root.win-w;
+        win-h: root.win-h;
+        corner-radius: NextTokens.radius-card;
+        aeq-col := VerticalLayout {
+            width: 100%;
+            padding: NextTokens.s16;
+            spacing: NextTokens.s12;
+            Rectangle {
+                height: 36px;
+                border-radius: NextTokens.radius-control;
+                background: rgba(255, 255, 255, 0.06);
+                border-width: 1px;
+                border-color: rgba(255, 255, 255, 0.12);
+                HorizontalLayout {
+                    padding-left: NextTokens.s12;
+                    padding-right: NextTokens.s12;
+                    TextInput {
+                        text <=> root.autoeq-query;
+                        font-size: 12px * root.text-scale;
+                        color: NextTokens.text-primary;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        edited => { root.search-autoeq(self.text); }
+                    }
+                }
+                if root.autoeq-query == "": Text {
+                    x: NextTokens.s12;
+                    text: "Cari headphone / IEM (mis. HD 600, Blessing 2)...";
+                    font-size: 12px * root.text-scale;
+                    color: NextTokens.text-muted;
+                    vertical-alignment: center;
+                }
+            }
+            for item[idx] in root.autoeq-results: Rectangle {
+                height: 44px;
+                border-radius: NextTokens.radius-control;
+                background: rgba(255, 255, 255, 0.04);
+                HorizontalLayout {
+                    padding-left: NextTokens.s12;
+                    padding-right: NextTokens.s12;
+                    spacing: NextTokens.s8;
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Text { text: item.name + " · " + item.target; font-size: 12px * root.text-scale; font-weight: 600; color: NextTokens.text-primary; overflow: elide; }
+                        Text { text: "Preamp disarankan: " + item.preamp-db + " dB · " + item.source-label; font-size: 11px * root.text-scale; color: NextTokens.text-secondary; overflow: elide; }
+                    }
+                    NextButton { label: "Terapkan"; primary: true; enabled: !root.disabled; clicked => { root.apply-autoeq(idx); } }
+                }
+            }
+        }
+    }
+}

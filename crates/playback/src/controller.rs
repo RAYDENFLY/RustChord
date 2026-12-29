@@ -112,17 +112,43 @@ impl PlaybackController {
             .spawn(move || {
                 #[cfg(windows)]
                 {
+                    #[repr(C)]
+                    struct ThreadPowerThrottlingState {
+                        version: u32,
+                        control_mask: u32,
+                        state_mask: u32,
+                    }
                     unsafe extern "system" {
                         fn GetCurrentThread() -> *mut std::ffi::c_void;
                         fn SetThreadPriority(
                             h_thread: *mut std::ffi::c_void,
                             n_priority: i32,
                         ) -> i32;
+                        fn SetThreadInformation(
+                            h_thread: *mut std::ffi::c_void,
+                            thread_information_class: i32,
+                            thread_information: *const std::ffi::c_void,
+                            thread_information_size: u32,
+                        ) -> i32;
                     }
-                    // Keep single-thread decode/DSP below normal so it never preempts foreground games.
-                    const THREAD_PRIORITY_BELOW_NORMAL: i32 = -1;
+                    // Audio decode/DSP must never be throttled by EcoQoS or starved under load.
+                    const THREAD_PRIORITY_ABOVE_NORMAL: i32 = 1;
+                    const THREAD_POWER_THROTTLING: i32 = 4;
+                    const THREAD_POWER_THROTTLING_CURRENT_VERSION: u32 = 1;
+                    const THREAD_POWER_THROTTLING_EXECUTION_SPEED: u32 = 0x1;
+                    let state = ThreadPowerThrottlingState {
+                        version: THREAD_POWER_THROTTLING_CURRENT_VERSION,
+                        control_mask: THREAD_POWER_THROTTLING_EXECUTION_SPEED,
+                        state_mask: 0,
+                    };
                     unsafe {
-                        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+                        let _ = SetThreadInformation(
+                            GetCurrentThread(),
+                            THREAD_POWER_THROTTLING,
+                            (&state as *const ThreadPowerThrottlingState).cast(),
+                            std::mem::size_of::<ThreadPowerThrottlingState>() as u32,
+                        );
+                        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
                     }
                 }
                 decoder_worker_loop(
