@@ -166,8 +166,8 @@ pub fn parse_side_panel(id: &str) -> SidePanelKind {
     match id {
         "queue" => SidePanelKind::Queue,
         "lyrics" => SidePanelKind::Lyrics,
-        "track-info" => SidePanelKind::TrackInfo,
-        "audio-output" => SidePanelKind::AudioOutput,
+        "track-info" | "info" => SidePanelKind::TrackInfo,
+        "audio-output" | "audio" => SidePanelKind::AudioOutput,
         _ => SidePanelKind::None,
     }
 }

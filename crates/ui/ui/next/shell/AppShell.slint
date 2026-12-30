@@ -483,7 +483,7 @@ component SidePanelContent inherits VerticalLayout {
             ];
             active-index: root.active-panel == "queue" ? 0
                 : (root.active-panel == "lyrics" ? 1
-                : (root.active-panel == "info" ? 2 : 3));
+                : ((root.active-panel == "info" || root.active-panel == "track-info") ? 2 : 3));
             tab-selected(idx, id) => { root.tab-selected(id); }
         }
     }
@@ -617,22 +617,6 @@ component SidePanelContent inherits VerticalLayout {
                 seek-line(s) => { root.seek-lyric(s); }
             }
 
-            // Soft top and bottom edge fades so scrolling lyrics never clip harshly
-            if root.lyrics-lines.length > 0: Rectangle {
-                x: 0px;
-                y: 0px;
-                width: 100%;
-                height: 24px;
-                background: @linear-gradient(180deg, rgba(16, 12, 18, 0.86) 0%, rgba(16, 12, 18, 0.0) 100%);
-            }
-            if root.lyrics-lines.length > 0: Rectangle {
-                x: 0px;
-                y: parent.height - self.height;
-                width: 100%;
-                height: 28px;
-                background: @linear-gradient(0deg, rgba(16, 12, 18, 0.88) 0%, rgba(16, 12, 18, 0.0) 100%);
-            }
-
             if root.lyrics-lines.length > 0: Rectangle {
                 x: parent.width - self.width - NextTokens.s12;
                 y: parent.height - self.height - NextTokens.s12;
@@ -669,7 +653,7 @@ component SidePanelContent inherits VerticalLayout {
             }
         }
 
-        if root.active-panel == "info": Rectangle {
+        if root.active-panel == "info" || root.active-panel == "track-info": Rectangle {
             width: 100%;
             height: 100%;
 
@@ -752,7 +736,7 @@ component SidePanelContent inherits VerticalLayout {
             }
         }
 
-        if root.active-panel == "audio": TouchArea {
+        if root.active-panel == "audio" || root.active-panel == "audio-output": TouchArea {
             width: 100%;
             height: 100%;
             scroll-event(ev) => {
@@ -2222,7 +2206,7 @@ export component NextAppShell inherits Rectangle {
             backdrop-fade: root.mesh-fade;
             win-w: root.width;
             win-h: root.height;
-            tint-color: rgba(16, 12, 20, 0.72);
+            tint-color: rgba(10, 8, 12, 0.54);
             animate x { duration: 250ms; easing: NextTokens.ease-out; }
             animate width { duration: 250ms; easing: NextTokens.ease-out; }
 
@@ -2352,7 +2336,7 @@ export component NextAppShell inherits Rectangle {
                     spacing: 2px;
                     VerticalLayout { alignment: center; NextIconButton { icon-path: NextIconPaths.lyrics; active: root.active-panel == "lyrics"; icon-sz: 18px; clicked => { root.toggle-panel("lyrics"); } } }
                     VerticalLayout { alignment: center; NextIconButton { icon-path: NextIconPaths.queue; active: root.active-panel == "queue"; icon-sz: 18px; clicked => { root.toggle-panel("queue"); } } }
-                    VerticalLayout { alignment: center; NextIconButton { icon-path: NextIconPaths.audio-output; active: root.active-panel == "audio"; icon-sz: 18px; clicked => { root.toggle-panel("audio"); } } }
+                    VerticalLayout { alignment: center; NextIconButton { icon-path: NextIconPaths.audio-output; active: root.active-panel == "audio" || root.active-panel == "audio-output"; icon-sz: 18px; clicked => { root.toggle-panel("audio"); } } }
                     if (!root.is-narrow && root.active-panel != "none") ? (root.width >= 1320px) : (root.width >= 940px): VerticalLayout {
                         alignment: center;
                         NextVolumeSlider {

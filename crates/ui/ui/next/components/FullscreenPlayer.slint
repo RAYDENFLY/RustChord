@@ -83,11 +83,12 @@ export component NextFullscreenPlayer inherits Rectangle {
     property <bool> aa-popover-open: false;
     property <bool> menu-popover-open: false;
     property <length> drag-offset-y: 0px;
+    property <bool> is-dragging: false;
     property <bool> has-lyrics: root.lyrics-lines.length > 0 || root.lyrics-loading || root.lyrics-instrumental;
     property <bool> show-right-col: !root.narrow-mode && (root.right-tab == "queue" || root.has-lyrics);
 
     y: root.drag-offset-y;
-    animate y { duration: NextTokens.dur-base; easing: NextTokens.ease-out; }
+    animate y { duration: root.is-dragging ? 0ms : NextTokens.dur-base; easing: NextTokens.ease-out; }
 
     callback close-fullscreen();
     callback toggle-play();
@@ -206,7 +207,10 @@ export component NextFullscreenPlayer inherits Rectangle {
         height: 32px;
         mouse-cursor: pointer;
         pointer-event(ev) => {
-            if (ev.kind == PointerEventKind.up && ev.button == PointerEventButton.left) {
+            if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
+                root.is-dragging = true;
+            } else if ((ev.kind == PointerEventKind.up && ev.button == PointerEventButton.left) || ev.kind == PointerEventKind.cancel) {
+                root.is-dragging = false;
                 if (root.drag-offset-y > 40px || (abs(self.mouse-x - self.pressed-x) < 4px && abs(self.mouse-y - self.pressed-y) < 4px)) {
                     root.drag-offset-y = 0px;
                     root.close-fullscreen();
@@ -217,10 +221,8 @@ export component NextFullscreenPlayer inherits Rectangle {
         }
         moved => {
             if (self.pressed) {
-                let dy = self.mouse-y - self.pressed-y;
-                if (dy > 0px) {
-                    root.drag-offset-y = dy;
-                }
+                // Compensate for root.y moving with the drag so cursor tracking is 1:1 without oscillation
+                root.drag-offset-y = max(0px, root.drag-offset-y + (self.mouse-y - self.pressed-y));
             }
         }
 

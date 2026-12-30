@@ -45,7 +45,18 @@ export component NextLyricsViewport inherits Rectangle {
         }
     }
 
-    flick := Flickable {
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        scroll-event(ev) => {
+            root.user-scrolling = true;
+            pause-timer.restart();
+            let max_s = max(0px, flick.content-height - flick.height);
+            flick.content-y = clamp(flick.content-y + ev.delta-y, -max_s, 0px);
+            accept
+        }
+
+        flick := Flickable {
         width: 100%;
         height: 100%;
         content-height: col.preferred-height;
@@ -141,6 +152,7 @@ export component NextLyricsViewport inherits Rectangle {
             }
         }
     }
+    }
 
     // Loading shimmer 4-line skeleton
     if root.is-loading: VerticalLayout {
@@ -165,17 +177,6 @@ export component NextLyricsViewport inherits Rectangle {
         color: NextTokens.text-secondary;
         horizontal-alignment: center;
         wrap: word-wrap;
-    }
-
-    // Manual wheel detection overlay
-    TouchArea {
-        scroll-event(ev) => {
-            root.user-scrolling = true;
-            pause-timer.restart();
-            let max_s = max(0px, flick.content-height - flick.height);
-            flick.content-y = clamp(flick.content-y + ev.delta-y, -max_s, 0px);
-            accept
-        }
     }
 
     // "Ikuti lirik" button appears only while user-scrolling; jumps directly from current content-y
