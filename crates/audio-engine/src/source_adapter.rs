@@ -15,9 +15,13 @@ use tokio_util::sync::CancellationToken;
 
 use crate::error::DecodeError;
 
-/// Bounded rolling window: 10 x 1 MiB = 10 MiB max per active HTTP stream
+/// Bounded rolling window: 10 x 1 MiB = 10 MiB max per active YouTube HTTP stream
 /// (~8 MiB ahead + ~2 MiB behind for short seeks).
 const MAX_CACHED_CHUNKS: usize = 10;
+/// Larger initial buffer for Addon streams (up to 50% of track, capped at 24 MiB)
+/// so weak connections buffer upfront rather than stalling mid-song.
+const MAX_ADDON_CACHED_CHUNKS: usize = 24;
+const MIN_ADDON_PREBUFFER_CHUNKS: u64 = 4;
 
 static STREAM_BUFFER_BYTES: AtomicUsize = AtomicUsize::new(0);
 
@@ -40,6 +44,7 @@ pub struct ProgressiveHttpMediaSource {
     seekable: bool,
     chunks: HashMap<u64, (u64, Vec<u8>)>,
     access_seq: u64,
+    max_chunks: usize,
 }
 
 impl Drop for ProgressiveHttpMediaSource {
@@ -60,7 +65,8 @@ impl ProgressiveHttpMediaSource {
         rt_handle: Handle,
         cancel: CancellationToken,
     ) -> Self {
-        Self {
+        let is_addon = stream.source_id != "youtube-music";
+        let mut src = Self {
             url,
             headers: stream.headers.clone(),
             source_id: stream.source_id.clone(),
@@ -72,6 +78,42 @@ impl ProgressiveHttpMediaSource {
             seekable: stream.metadata.seekable,
             chunks: HashMap::new(),
             access_seq: 0,
+            max_chunks: if is_addon {
+                MAX_ADDON_CACHED_CHUNKS
+            } else {
+                MAX_CACHED_CHUNKS
+            },
+        };
+        if is_addon {
+            src.prebuffer_addon_initial();
+        }
+        src
+    }
+
+    fn prebuffer_addon_initial(&mut self) {
+        if self.ensure_chunk_at(0).is_err() {
+            return;
+        }
+        let target_chunks = match self.total_len {
+            Some(total) if total > 0 => {
+                let half_bytes = total / 2;
+                let half_chunks = half_bytes.div_ceil(DEFAULT_RANGE_CHUNK_BYTES);
+                half_chunks.clamp(MIN_ADDON_PREBUFFER_CHUNKS, MAX_ADDON_CACHED_CHUNKS as u64)
+            }
+            _ => MIN_ADDON_PREBUFFER_CHUNKS,
+        };
+        for chunk_idx in 1..target_chunks {
+            if self.cancel.is_cancelled() {
+                break;
+            }
+            if let Some(total) = self.total_len
+                && chunk_idx.saturating_mul(DEFAULT_RANGE_CHUNK_BYTES) >= total
+            {
+                break;
+            }
+            if self.ensure_chunk_at(chunk_idx).is_err() {
+                break;
+            }
         }
     }
 
@@ -118,7 +160,7 @@ impl ProgressiveHttpMediaSource {
                     self.seekable = false;
                 }
                 let current_chunk = self.pos / DEFAULT_RANGE_CHUNK_BYTES;
-                while self.chunks.len() >= MAX_CACHED_CHUNKS {
+                while self.chunks.len() >= self.max_chunks {
                     // Prefer evicting chunks more than 2 chunks behind current playback position,
                     // otherwise evict least-recently-used.
                     let victim = self

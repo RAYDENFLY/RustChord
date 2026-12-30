@@ -221,6 +221,7 @@ fn decoder_worker_loop(
     let mut volume: f32 = 0.75;
     let mut muted = false;
     let mut pending_cmd: Option<PlaybackEngineCommand> = None;
+    let mut resume_after_output_reconfig = false;
 
     loop {
         let cmd = if let Some(c) = pending_cmd.take() {
@@ -246,16 +247,82 @@ fn decoder_worker_loop(
                 }
             }
             PlaybackEngineCommand::SetOutputConfig(cfg) => {
+                let needs_reopen = output_config.mode != cfg.mode
+                    || output_config.preferred_device_id != cfg.preferred_device_id
+                    || output_config.bypass_software_volume != cfg.bypass_software_volume
+                    || active_output
+                        .as_ref()
+                        .is_some_and(|o| o.shared.is_disconnected());
                 output_config = cfg;
                 let mut effective_dsp = dsp_config.clone();
                 if output_config.profile == OutputProfile::BitPerfect {
                     effective_dsp.bit_perfect_bypass = true;
                 }
-                let sr = active_output
-                    .as_ref()
-                    .map(|o| o.negotiated.sample_rate_hz)
-                    .unwrap_or(48_000);
-                dsp.update_config(effective_dsp, sr);
+                if needs_reopen && let Some(dec) = decoder.as_ref() {
+                    let was_playing = std::mem::take(&mut resume_after_output_reconfig);
+                    if let Some(old_out) = active_output.take() {
+                        old_out.stream.stop();
+                    }
+                    let fmt = dec.source_format();
+                    let pcm_spec = expected_pcm_spec(&fmt);
+                    match open_negotiated_output(
+                        backend.as_ref(),
+                        &pcm_spec,
+                        &output_config,
+                        volume,
+                        muted,
+                    ) {
+                        Ok(out) => {
+                            dsp.reset();
+                            dsp.update_config(effective_dsp, fmt.sample_rate_hz);
+                            let status = out.stream.status();
+                            let diag = build_bit_perfect_diagnostics(
+                                &fmt,
+                                &pcm_spec,
+                                &output_config,
+                                &out.negotiated,
+                            );
+                            let ring_bytes = out.ring_bytes;
+                            active_output = Some(out);
+                            update_snapshot(&snapshot, |s| {
+                                s.state = if was_playing {
+                                    PlaybackState::Playing
+                                } else {
+                                    PlaybackState::Paused
+                                };
+                                s.output_attached = true;
+                                s.output_status = Some(status);
+                                s.diagnostics = Some(diag);
+                                s.ring_buffer_bytes = ring_bytes;
+                            });
+                            if was_playing {
+                                pending_cmd = Some(PlaybackEngineCommand::Play);
+                            }
+                        }
+                        Err(err) => {
+                            update_snapshot(&snapshot, |s| {
+                                s.state = PlaybackState::Error(err.to_string());
+                                s.output_attached = false;
+                                s.output_status = Some(OutputStatus {
+                                    connected: false,
+                                    backend: backend.kind(),
+                                    mode: output_config.mode,
+                                    last_error: Some(err.to_string()),
+                                    ..Default::default()
+                                });
+                            });
+                        }
+                    }
+                } else {
+                    let sr = active_output
+                        .as_ref()
+                        .map(|o| o.negotiated.sample_rate_hz)
+                        .unwrap_or(48_000);
+                    dsp.update_config(effective_dsp, sr);
+                    if std::mem::take(&mut resume_after_output_reconfig) {
+                        pending_cmd = Some(PlaybackEngineCommand::Play);
+                    }
+                }
             }
             PlaybackEngineCommand::SetDspConfig(cfg) => {
                 dsp_config = cfg;
@@ -378,7 +445,56 @@ fn decoder_worker_loop(
                 }
             }
             PlaybackEngineCommand::Play => {
-                let (Some(dec), Some(out)) = (decoder.as_mut(), active_output.as_mut()) else {
+                let Some(dec) = decoder.as_mut() else {
+                    continue;
+                };
+                let disconnected = active_output
+                    .as_ref()
+                    .is_none_or(|o| o.shared.is_disconnected());
+                if disconnected {
+                    if let Some(old_out) = active_output.take() {
+                        old_out.stream.stop();
+                    }
+                    let fmt = dec.source_format();
+                    let pcm_spec = expected_pcm_spec(&fmt);
+                    match open_negotiated_output(
+                        backend.as_ref(),
+                        &pcm_spec,
+                        &output_config,
+                        volume,
+                        muted,
+                    ) {
+                        Ok(out) => {
+                            let mut effective_dsp = dsp_config.clone();
+                            if output_config.profile == OutputProfile::BitPerfect {
+                                effective_dsp.bit_perfect_bypass = true;
+                            }
+                            dsp.reset();
+                            dsp.update_config(effective_dsp, fmt.sample_rate_hz);
+                            let diag = build_bit_perfect_diagnostics(
+                                &fmt,
+                                &pcm_spec,
+                                &output_config,
+                                &out.negotiated,
+                            );
+                            let ring_bytes = out.ring_bytes;
+                            active_output = Some(out);
+                            update_snapshot(&snapshot, |s| {
+                                s.output_attached = true;
+                                s.diagnostics = Some(diag);
+                                s.ring_buffer_bytes = ring_bytes;
+                            });
+                        }
+                        Err(err) => {
+                            update_snapshot(&snapshot, |s| {
+                                s.state = PlaybackState::Error(err.to_string());
+                                s.output_attached = false;
+                            });
+                            continue;
+                        }
+                    }
+                }
+                let Some(out) = active_output.as_mut() else {
                     continue;
                 };
                 out.stream.resume();
@@ -448,6 +564,11 @@ fn decoder_worker_loop(
                                         break;
                                     }
                                 }
+                            }
+                            PlaybackEngineCommand::SetOutputConfig(cfg) => {
+                                resume_after_output_reconfig = true;
+                                pending_cmd = Some(PlaybackEngineCommand::SetOutputConfig(cfg));
+                                break;
                             }
                             other => {
                                 pending_cmd = Some(other);

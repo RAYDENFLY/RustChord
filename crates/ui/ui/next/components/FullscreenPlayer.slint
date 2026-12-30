@@ -2,8 +2,9 @@ import { NextTokens } from "../tokens.slint";
 import { NextI18n } from "../i18n.slint";
 import { NextIcon, NextIconPaths } from "../icons.slint";
 import { NextTrackItem, NextLyricLine } from "../models.slint";
+import { TrackDetailsModel, AudioOutputUiModel } from "../../components/SidePanel.slint";
 import { NextCover } from "Media.slint";
-import { NextIconButton, NextHeartButton, NextSeekBar, NextVolumeSlider } from "Controls.slint";
+import { NextIconButton, NextHeartButton, NextSeekBar, NextVolumeSlider, NextButton } from "Controls.slint";
 import { NextGlassPanel } from "GlassPanel.slint";
 import { NextLyricsViewport } from "LyricsViewport.slint";
 
@@ -53,13 +54,15 @@ export component NextFullscreenPlayer inherits Rectangle {
     in property <bool> is-favorite: false;
     in property <bool> shuffle-enabled: false;
     in property <int> repeat-mode: 0;
-    in property <float> progress: 0.0;
+    in-out property <float> progress: 0.0;
     in property <string> elapsed-text: "0:00";
     in property <string> duration-text: "0:00";
     in-out property <float> volume: 0.75;
     in-out property <bool> muted: false;
     in property <bool> bit-perfect-exclusive: false;
-    in property <string> quality-badge-text: "FLAC 44.1 kHz · 16-bit";
+    in property <string> quality-badge-text: "FLAC · 44.1 kHz · 1024 kbps";
+    in property <TrackDetailsModel> track-details;
+    in property <AudioOutputUiModel> audio-output;
 
     // Lyrics & Queue
     in-out property <string> right-tab: "lyrics";
@@ -82,6 +85,7 @@ export component NextFullscreenPlayer inherits Rectangle {
     property <bool> narrow-right-open: false;
     property <bool> aa-popover-open: false;
     property <bool> menu-popover-open: false;
+    in-out property <bool> audio-info-popover-open: false;
     property <length> drag-offset-y: 0px;
     property <bool> is-dragging: false;
     property <bool> has-lyrics: root.lyrics-lines.length > 0 || root.lyrics-loading || root.lyrics-instrumental;
@@ -330,7 +334,7 @@ export component NextFullscreenPlayer inherits Rectangle {
                 spacing: 4px;
                 NextSeekBar {
                     width: 100%;
-                    value: root.progress;
+                    value <=> root.progress;
                     seeked(r) => { root.seek-requested(r); }
                 }
                 HorizontalLayout {
@@ -348,25 +352,32 @@ export component NextFullscreenPlayer inherits Rectangle {
                 }
             }
 
-            // Honest centered quality badge (clickable)
+            // Honest centered quality badge (clickable -> iOS Audio Info Popup)
             HorizontalLayout {
                 alignment: center;
                 Rectangle {
-                    height: 22px;
-                    width: q-txt.preferred-width + 16px;
-                    border-radius: 11px;
-                    background: q-ta.has-hover ? rgba(255, 255, 255, 0.10) : transparent;
+                    height: 24px;
+                    width: q-txt.preferred-width + 20px;
+                    border-radius: 12px;
+                    background: (q-ta.has-hover || root.audio-info-popover-open) ? rgba(255, 255, 255, 0.14) : rgba(255, 255, 255, 0.06);
+                    border-width: 1px;
+                    border-color: root.audio-info-popover-open ? rgba(255, 255, 255, 0.28) : rgba(255, 255, 255, 0.10);
+                    animate background, border-color { duration: NextTokens.dur-fast; }
                     q-ta := TouchArea {
                         mouse-cursor: pointer;
-                        clicked => { root.open-audio-pipeline(); }
+                        clicked => {
+                            root.aa-popover-open = false;
+                            root.menu-popover-open = false;
+                            root.audio-info-popover-open = !root.audio-info-popover-open;
+                        }
                     }
                     q-txt := Text {
-                        x: 8px;
+                        x: 10px;
                         y: (parent.height - self.preferred-height) / 2;
                         text: root.quality-badge-text;
                         font-size: 11px;
-                        font-weight: 500;
-                        color: NextTokens.text-secondary;
+                        font-weight: 600;
+                        color: root.audio-info-popover-open ? NextTokens.text-primary : NextTokens.text-secondary;
                     }
                 }
             }
@@ -697,6 +708,125 @@ export component NextFullscreenPlayer inherits Rectangle {
                     font-size: 12px;
                     color: NextTokens.text-primary;
                     vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    // iOS-style Audio Info Popover (triggered by clicking the quality badge)
+    if root.audio-info-popover-open: Rectangle {
+        width: 100%;
+        height: 100%;
+        background: rgba(0, 0, 0, 0.30);
+        TouchArea { clicked => { root.audio-info-popover-open = false; } }
+
+        NextGlassPanel {
+            x: root.narrow-mode
+                ? max(16px, (parent.width - self.width) / 2)
+                : max(48px, 48px + ((parent.width - 96px) * (root.show-right-col ? 0.44 : 1.0) - self.width) / 2);
+            y: max(48px, parent.height * 0.28);
+            width: min(336px, parent.width - 32px);
+            height: audio-pop-col.preferred-height;
+            corner-radius: 18px;
+            elevation: "large";
+            backdrop: root.mesh-backdrop;
+            win-w: root.width;
+            win-h: root.height;
+            tint-color: rgba(16, 14, 20, 0.84);
+
+            TouchArea { }
+
+            audio-pop-col := VerticalLayout {
+                width: 100%;
+                padding: 16px;
+                spacing: 12px;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: space-between;
+                    VerticalLayout {
+                        spacing: 2px;
+                        horizontal-stretch: 1;
+                        Text {
+                            text: root.track-details.codec != "" && root.track-details.codec != "--"
+                                ? root.track-details.codec
+                                : "Audio Info";
+                            font-size: 15px;
+                            font-weight: 700;
+                            color: NextTokens.text-primary;
+                        }
+                        Text {
+                            text: root.track-details.resolved-quality != "" && root.track-details.resolved-quality != "--"
+                                ? root.track-details.resolved-quality
+                                : root.quality-badge-text;
+                            font-size: 12px;
+                            color: NextTokens.text-secondary;
+                            overflow: elide;
+                        }
+                    }
+                    NextIconButton {
+                        icon-path: NextIconPaths.close;
+                        btn-size: 28px;
+                        icon-sz: 14px;
+                        clicked => { root.audio-info-popover-open = false; }
+                    }
+                }
+
+                // iOS grouped inset card
+                Rectangle {
+                    border-radius: 12px;
+                    background: rgba(255, 255, 255, 0.06);
+                    border-width: 1px;
+                    border-color: rgba(255, 255, 255, 0.08);
+                    height: info-rows.preferred-height;
+
+                    info-rows := VerticalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        spacing: 8px;
+
+                        for row in [
+                            { k: "Codec", v: root.track-details.codec != "" ? root.track-details.codec : "--" },
+                            { k: "Bitrate", v: root.track-details.bitrate != "" ? root.track-details.bitrate : "--" },
+                            { k: "Sample Rate", v: root.track-details.sample-rate != "" ? root.track-details.sample-rate : "--" },
+                            { k: "Bit Depth", v: root.track-details.bit-depth != "" ? root.track-details.bit-depth : "--" },
+                            { k: "Output", v: root.audio-output.device-name != "" ? root.audio-output.device-name : "--" },
+                            { k: "Mode Output", v: root.audio-output.mode != "" ? (root.audio-output.mode + " · " + root.audio-output.sample-rate + " " + root.audio-output.sample-format) : "--" },
+                        ]: HorizontalLayout {
+                            spacing: 12px;
+                            Text {
+                                text: row.k;
+                                font-size: 12px;
+                                color: NextTokens.text-secondary;
+                                horizontal-stretch: 1;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: row.v;
+                                font-size: 12px;
+                                font-weight: 600;
+                                color: NextTokens.text-primary;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                max-width: 185px;
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    NextButton {
+                        label: "Buka Panel Audio";
+                        clicked => {
+                            root.audio-info-popover-open = false;
+                            root.open-audio-pipeline();
+                        }
+                    }
                 }
             }
         }

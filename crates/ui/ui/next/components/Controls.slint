@@ -255,7 +255,10 @@ export component NextSeekBar inherits Rectangle {
     in property <bool> enabled: true;
     callback seeked(float);
 
-    property <float> clamped: clamp(value, 0.0, 1.0);
+    property <bool> is-dragging: false;
+    property <float> drag-value: 0.0;
+    property <float> effective-value: root.is-dragging ? root.drag-value : root.value;
+    property <float> clamped: clamp(effective-value, 0.0, 1.0);
     property <length> thumb-sz: (ta.has-hover || ta.pressed) && enabled ? 12px : 8px;
     property <length> usable-w: max(0px, self.width - 12px);
     property <length> thumb-center-x: 6px + clamped * usable-w;
@@ -270,15 +273,21 @@ export component NextSeekBar inherits Rectangle {
         pointer-event(ev) => {
             if (ev.kind == PointerEventKind.down && ev.button == PointerEventButton.left) {
                 let r = clamp((self.mouse-x - 6px) / max(1px, root.usable-w), 0.0, 1.0);
-                root.value = r;
-                root.seeked(r);
+                root.is-dragging = true;
+                root.drag-value = r;
+            } else if ((ev.kind == PointerEventKind.up && ev.button == PointerEventButton.left) || ev.kind == PointerEventKind.cancel) {
+                if (root.is-dragging) {
+                    let r = clamp((self.mouse-x - 6px) / max(1px, root.usable-w), 0.0, 1.0);
+                    root.is-dragging = false;
+                    root.drag-value = r;
+                    root.value = r;
+                    root.seeked(r);
+                }
             }
         }
         moved => {
-            if (self.pressed) {
-                let r = clamp((self.mouse-x - 6px) / max(1px, root.usable-w), 0.0, 1.0);
-                root.value = r;
-                root.seeked(r);
+            if (self.pressed && root.is-dragging) {
+                root.drag-value = clamp((self.mouse-x - 6px) / max(1px, root.usable-w), 0.0, 1.0);
             }
         }
     }

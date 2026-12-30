@@ -598,7 +598,7 @@ checksum = "b71798fca2c1fe1086445a7258a4bc81e6e49dcd24c8d0dd9a1e57395b603f51"
 
 [[package]]
 name = "bitchord-app"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "async-trait",
  "bitchord-audio-engine",
@@ -635,7 +635,7 @@ dependencies = [
 
 [[package]]
 name = "bitchord-audio-engine"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "bitchord-streaming",
  "rubato",
@@ -651,7 +651,7 @@ dependencies = [
 
 [[package]]
 name = "bitchord-audio-output"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "bitchord-audio-engine",
  "bitchord-streaming",
@@ -665,7 +665,7 @@ dependencies = [
 
 [[package]]
 name = "bitchord-integrations"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "bitchord-playback",
  "bitchord-storage",
@@ -684,7 +684,7 @@ dependencies = [
 
 [[package]]
 name = "bitchord-library"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "async-trait",
  "bitchord-storage",
@@ -702,7 +702,7 @@ dependencies = [
 
 [[package]]
 name = "bitchord-lyrics"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "async-trait",
  "bitchord-settings",
@@ -721,7 +721,7 @@ dependencies = [
 
 [[package]]
 name = "bitchord-playback"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "bitchord-audio-engine",
  "bitchord-audio-output",
@@ -738,7 +738,7 @@ dependencies = [
 
 [[package]]
 name = "bitchord-settings"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -748,7 +748,7 @@ dependencies = [
 
 [[package]]
 name = "bitchord-storage"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "rusqlite",
  "serde",
@@ -758,7 +758,7 @@ dependencies = [
 
 [[package]]
 name = "bitchord-streaming"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -782,7 +782,7 @@ dependencies = [
 
 [[package]]
 name = "bitchord-ui"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "bitchord-settings",
  "slint",

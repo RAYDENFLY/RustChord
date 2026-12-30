@@ -684,7 +684,11 @@ export component MainWindow inherits Window {
             muted <=> root.muted;
             bit-perfect-exclusive: root.bit-perfect-exclusive;
             fullscreen-open <=> root.fullscreen-open;
-            quality-badge-text: root.audio-output.sample-rate != "--" ? (root.audio-output.sample-rate + " · " + root.audio-output.sample-format) : root.audio-output.quality-verdict;
+            quality-badge-text: (root.track-details.codec != "" && root.track-details.codec != "--")
+                ? (root.track-details.codec
+                    + (root.track-details.sample-rate != "" && root.track-details.sample-rate != "--" ? " · " + root.track-details.sample-rate : "")
+                    + (root.track-details.bitrate != "" && root.track-details.bitrate != "--" ? " · " + root.track-details.bitrate : ""))
+                : (root.audio-output.sample-rate != "--" ? (root.audio-output.sample-rate + " · " + root.audio-output.sample-format) : root.audio-output.quality-verdict);
             lyrics-instrumental: root.lyrics-instrumental;
             queue-items: root.next-queue-items;
             lyrics-lines: root.next-lyrics-lines;
